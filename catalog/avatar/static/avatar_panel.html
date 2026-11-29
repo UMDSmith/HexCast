@@ -151,6 +151,12 @@
   .lcard .f{grid-template-columns:86px minmax(0,1fr);margin:5px 0}
   .pchip.sel{box-shadow:0 0 0 2px var(--accent-soft)}
   .ilist .it{display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:8px;margin:6px 0;background:#0e0e14}
+  .thgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+  .thit{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px;border-radius:9px;border:2px solid var(--line);background:#0e0e14;color:var(--dim);cursor:pointer;font:inherit;font-size:11px;min-width:0}
+  .thit .pic{width:100%;height:56px;background:center/contain no-repeat}
+  .thit .nm{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .thit:hover{border-color:var(--accent)}
+  .thit.on{border-color:var(--good);color:var(--ink);background:#101a14}
   .thumb{width:44px;height:44px;border-radius:7px;background:#0a0a0e center/contain no-repeat;border:1px solid var(--line)}
   .it .ctls{grid-column:1/-1;display:none}
   .it.open .ctls{display:block}
@@ -317,6 +323,7 @@
           <button data-p="png" id="tab-png" style="display:none">PNGtuber</button>
           <button data-p="params">Parameters</button>
           <button data-p="items">Items</button>
+          <button data-p="throw">Throw</button>
           <button data-p="clips">Clips</button>
           <button data-p="colors">Colors</button>
           <button data-p="light">Light</button>
@@ -467,6 +474,21 @@
           <p class="hint" style="margin-top:0">A pin point is a named spot on the art - the top of the head, a hand. Items, another avatar (a mini model on a head) and soundboard clips are glued to one by name, and then move with that part. A bot says <span class="mono">"anchor": "head_top"</span>.</p>
           <div class="btns" id="an-list"></div>
           <div class="row" style="margin-top:6px"><input id="an-name" class="grow" placeholder="Name, e.g. head_top" maxlength="40"><button class="sm pick" id="an-pick" title="Then click the spot on the preview">Pick on the model</button></div>
+        </div>
+
+        <div class="pane" data-p="throw">
+          <p class="hint" style="margin-top:0">Things thrown at this avatar: each one flies in from off screen, knocks the head and drops away. Tick what can be thrown - one is picked at random for each thing in a throw. Pictures, GIFs and frame animations of the item library can be thrown; add more in the library below. A bot throws with <span class="mono">POST .../throw</span> (see the API tab).</p>
+          <div class="row"><button id="th-1">Throw one</button><button id="th-10">Throw 10</button><button id="th-40">Throw 40</button><span class="dim" style="font-size:12px" id="th-note"></span></div>
+          <h3>What gets thrown</h3>
+          <div class="thgrid" id="th-items"></div>
+          <h3>How</h3>
+          <div class="f"><span>Size</span><div class="ctl"><input type="range" min="0.05" max="2" step="0.01" data-k="throw.size"><span class="val" data-v="throw.size"></span></div></div>
+          <div class="f"><span>Knock</span><div class="ctl"><input type="range" min="0" max="3" step="0.05" data-k="throw.force" title="How hard a hit pushes the head (0 = the head stays still)"><span class="val" data-v="throw.force"></span></div></div>
+          <div class="f"><span>Speed</span><div class="ctl"><input type="range" min="0.3" max="3" step="0.05" data-k="throw.speed"><span class="val" data-v="throw.speed"></span></div></div>
+          <div class="f"><span>Comes from</span><div class="ctl"><select data-k="throw.from"><option value="sides">left or right</option><option value="left">the left</option><option value="right">the right</option><option value="top">above</option><option value="random">anywhere</option></select></div></div>
+          <div class="f"><span>Aimed at</span><div class="ctl"><select id="th-at" class="grow" title="The head, the middle of the model, or one of the model's pin points (made in the Items tab)"></select></div></div>
+          <div class="f"><span>Flinch</span><div class="ctl"><label class="sw"><input type="checkbox" data-k="throw.flinch"> The eyes shut for a moment at each hit</label></div></div>
+          <div class="f"><span>Hit sound</span><div class="ctl"><select id="th-sound" class="grow" title="A Soundboard sound played at each hit (it plays on the Soundboard overlay, so OBS has to show the avatar)"></select></div></div>
         </div>
 
         <div class="pane" data-p="clips">
@@ -1011,7 +1033,7 @@
       : "(the model's own - several can be on)";
     if (!isPng && paneSel === 'png') document.querySelector('#tabs [data-p=place]').click();
     if (isPng && paneSel === 'png') loadPng();
-    renderMood(); renderMouth(); renderItems(); renderAttach(); renderLight(); renderBg(); renderApi(); renderColors();
+    renderMood(); renderMouth(); renderItems(); renderThrow(); renderAttach(); renderLight(); renderBg(); renderApi(); renderColors();
     if (paneSel === 'clips') { if (CL.index) renderClips(); else loadClips(); }
     if (paneSel === 'params' || (paneSel === 'colors' && !S.info[a.name])) loadInfo();
   }
@@ -1044,6 +1066,7 @@
     stopPick();
     if (paneSel === 'params' || paneSel === 'colors') loadInfo();
     if (paneSel === 'clips') loadClips();
+    if (paneSel === 'throw') renderThrow();
     if (paneSel === 'mouth') loadDevices();
     if (paneSel === 'png') loadPng();
   });
@@ -1499,6 +1522,49 @@
       if (r && 'pin' in e.patch) toast(e.patch.pin ? 'Glued to ' + e.patch.pin.mesh : 'Dropped off the model - glued to a free spot');
     });
   }
+
+  /* ---------------------------------------------------------------- things thrown at the avatar */
+  var TH = { index: null, asked: false };
+  function throwOf(a) { return a.throw || (a.throw = { items: [], size: 0.4, force: 1, speed: 1, from: 'sides', at: '', sound: '', flinch: true }); }
+  function throwable(it) { return it.ok && it.kind !== 'live2d'; }
+  async function loadThrowSounds() {
+    TH.asked = true;
+    TH.index = await fetch('/index', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }) || {};
+    renderThrow();
+  }
+  function renderThrow() {
+    var a = cur(); if (!a) return;
+    var t = throwOf(a), picked = {}, can = S.items.filter(throwable);
+    t.items.forEach(function (id) { picked[id] = 1; });
+    $('th-items').innerHTML = can.map(function (it) {
+      return '<button type="button" class="thit' + (picked[it.id] ? ' on' : '') + '" data-id="' + esc(it.id) + '" title="' + esc(it.name) + '">' +
+        '<span class="pic" style="background-image:url(\'' + esc(it.icon || it.url || '') + '\')"></span><span class="nm">' + esc(it.name) + '</span></button>';
+    }).join('') || '<div class="empty">The item library has no pictures yet - add some below (Items), then tick them here.</div>';
+    var n = t.items.filter(function (id) { return can.some(function (it) { return it.id === id; }); }).length;
+    $('th-note').textContent = n ? '' : can.length ? 'Tick at least one picture below first.' : '';
+    ['th-1', 'th-10', 'th-40'].forEach(function (id) { $(id).disabled = !n; });
+    var names = Object.keys(anchorsOf(a)).sort(ci), at = t.at || '';
+    $('th-at').innerHTML = '<option value="">the head</option><option value="body"' + (at === 'body' ? ' selected' : '') + '>the middle of the model</option>' +
+      names.map(function (nm) { return '<option value="' + esc(nm) + '"' + (nm === at ? ' selected' : '') + '>pin point: ' + esc(nm) + '</option>'; }).join('') +
+      (at && at !== 'body' && at !== 'head' && names.indexOf(at) < 0 ? '<option value="' + esc(at) + '" selected>' + esc(at) + ' (this model has no such pin point - the head is used)</option>' : '');
+    var sounds = ((TH.index && TH.index.audio) || []).map(function (c) { return c.name || String(c.file || '').replace(/\.[^.]+$/, ''); }).filter(Boolean);
+    $('th-sound').innerHTML = '<option value="">none</option>' + sounds.map(function (s) { return '<option value="' + esc(s) + '"' + (s === t.sound ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') +
+      (t.sound && sounds.indexOf(t.sound) < 0 ? '<option value="' + esc(t.sound) + '" selected>' + esc(t.sound) + (TH.index ? ' (not on the Soundboard)' : '') + '</option>' : '');
+    if (!TH.asked && paneSel === 'throw') loadThrowSounds();
+  }
+  function saveThrow(a) { return api('POST', '/avatar/api/avatars/' + encodeURIComponent(a.name), { throw: throwOf(a) }); }
+  $('th-items').onclick = function (e) {
+    var b = e.target.closest('.thit'), a = cur(); if (!b || !a) return;
+    var t = throwOf(a), i = t.items.indexOf(b.dataset.id);
+    if (i >= 0) t.items.splice(i, 1); else t.items.push(b.dataset.id);
+    renderThrow();
+    saveThrow(a);
+  };
+  $('th-at').onchange = function () { var a = cur(); if (a) { throwOf(a).at = this.value; saveThrow(a); } };
+  $('th-sound').onchange = function () { var a = cur(); if (a) { throwOf(a).sound = this.value; saveThrow(a); } };
+  [['th-1', 1], ['th-10', 10], ['th-40', 40]].forEach(function (p) {
+    $(p[0]).onclick = function () { cmd('throw', { count: p[1] }); };
+  });
 
   /* ---------------------------------------------------------------- soundboard clips locked to the avatar */
   var CL = { index: null, open: {} };
@@ -2607,6 +2673,7 @@
       ['Release it', 'curl -X POST ' + b + '/release -H "Content-Type: application/json" -d "{}"'],
       ['Look at a point', 'curl -X POST ' + b + '/look -H "Content-Type: application/json" -d "{\\"x\\": 0.6, \\"y\\": 0.2, \\"for\\": 3}"'],
       ['Gesture', 'curl -X POST ' + b + '/gesture -H "Content-Type: application/json" -d "{\\"name\\": \\"nod\\"}"'],
+      ['Throw 10 things at the avatar (what and how: the Throw tab; or send "item", "size", "force", "from", "at", "sound")', 'curl -X POST ' + b + '/throw -H "Content-Type: application/json" -d "{\\"count\\": 10}"'],
       ['Recolour a part for 10 seconds (multiply / overlay / alpha; "meshes" and "all" too; null lets go; "save": true keeps it)', 'curl -X POST ' + b + '/colors -H "Content-Type: application/json" -d "{\\"parts\\": {\\"' + ((((S.info[a.name] || {}).parts || [])[0] || {}).id || 'PartHair') + '\\": {\\"multiply\\": \\"#ff8800\\", \\"overlay\\": \\"#202040\\", \\"alpha\\": 0.9}}, \\"for\\": 10}"'],
       ['Hide an art mesh (a prop, a hat ...)', 'curl -X POST ' + b + '/colors -H "Content-Type: application/json" -d "{\\"meshes\\": {\\"' + (((S.info[a.name] || {}).art_meshes || [])[0] || 'ArtMesh12') + '\\": {\\"alpha\\": 0}}}"'],
       ['Colour preset of the model, like a hotkey (on / off / toggle; several can be on)', 'curl -X POST ' + b + '/color_preset -H "Content-Type: application/json" -d "{\\"name\\": \\"' + ((S.models[a.model] || {}).color_presets || ['Night'])[0] + '\\", \\"state\\": \\"toggle\\"}"'],

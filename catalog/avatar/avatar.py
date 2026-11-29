@@ -31,6 +31,7 @@ import base64
 import itertools
 import json
 import os
+import random
 import re
 import tempfile
 import time
@@ -130,7 +131,12 @@ AVATAR_DEFAULTS: dict[str, Any] = {
     # named backgrounds drawn behind every avatar of the overlay (see norm_backgrounds); `background` is the one that is on
     "backgrounds": [],
     "background": "",
+    # things thrown at the avatar (the `throw` command; see norm_throw): what a throw that says nothing else uses
+    "throw": {"items": [], "size": 0.4, "force": 1.0, "speed": 1.0, "from": "sides", "at": "", "sound": "", "flinch": True},
 }
+
+THROW_FROM = ["sides", "left", "right", "top", "random"]
+MAX_THROW = 60                                  # things in one throw
 
 STAGE_DEFAULTS = {"fps": 60, "quality": "high", "show_fps": False}
 
@@ -341,6 +347,25 @@ def _norm_item(it: Any) -> dict | None:
     }
 
 
+def norm_throw(d: Any) -> dict:
+    """An avatar's throw settings: `items` (ids of the item library - one is picked for each thing thrown), `size` (1 = a
+    quarter of the stage's height, like an item), `force` (how hard a hit knocks the head; 0 = not at all), `speed`,
+    `from` (THROW_FROM), `at` (a pin point of the model; empty = the head), `sound` (a Soundboard clip played at each
+    hit) and `flinch` (the eyes shut for a moment)."""
+    d = d if isinstance(d, dict) else {}
+    items = d.get("items")
+    ids = []
+    for i in (items if isinstance(items, list) else []):
+        s = library.slug(str(i), "")
+        if s and s not in ids and len(ids) < 40:
+            ids.append(s)
+    src = str(d.get("from") or "")
+    return {"items": ids, "size": _num(d.get("size"), 0.03, 4, 0.4), "force": _num(d.get("force"), 0, 3, 1),
+            "speed": _num(d.get("speed"), 0.2, 4, 1), "from": src if src in THROW_FROM else "sides",
+            "at": _anchor_name(d.get("at")), "sound": str(d.get("sound") or "").strip()[:120],
+            "flinch": bool(d.get("flinch", True))}
+
+
 def norm_attach(d: Any, own: str = "") -> dict | None:
     """Where an avatar is glued to another avatar on the same overlay (a mini model on a head), or None for free-standing:
     {to, anchor, pin, x, y, dx, dy, layer, follow_angle, mirror}. It rides the parent's pin point (a named `anchor` of the
@@ -402,6 +427,7 @@ def norm_avatar(d: dict, existing: dict | None = None) -> dict:
     bgs = d.get("backgrounds") if d and "backgrounds" in d else (existing or {}).get("backgrounds")
     out["backgrounds"] = norm_backgrounds(bgs)
     out["background"] = _background_name(out["backgrounds"], a.get("background"))
+    out["throw"] = norm_throw(a.get("throw"))
     return out
 
 
@@ -1467,6 +1493,8 @@ async def _command_one(name: str, kind: str, cmd: dict, source: str) -> dict:
             raise CommandError(f"gesture is one of: {', '.join(GESTURES)}")
         out.update({"name": g, "amount": _num(cmd.get("amount", 1), 0, 3, 1),
                     "duration": _num(cmd.get("duration", 0), 0, 30, 0)})
+    elif kind == "throw":
+        out.update(_throw_command(a, cmd))
     elif kind == "transform":
         t = {}
         for k, lo, hi in (("x", -100, 200), ("y", -100, 200), ("scale", 0.02, 20), ("rotation", -360, 360)):
@@ -1536,6 +1564,86 @@ async def _command_one(name: str, kind: str, cmd: dict, source: str) -> dict:
     if source != "panel":
         await _activity(name, kind, out, now)
     return {"ok": True, "avatar": name, **out}
+
+
+def _throwable(iid: Any) -> str:
+    """An item of the library that can be thrown (a picture, a GIF, a frame animation), by id."""
+    meta = library.item_meta(library.slug(str(iid or ""), "item"))
+    if not meta.get("ok") or meta.get("kind") == "live2d":
+        raise CommandError(f"item {meta['id']!r} can't be thrown: a throw takes a picture, a GIF or a frame animation")
+    return meta["id"]
+
+
+def _throw_command(a: dict, cmd: dict) -> dict:
+    """`throw`: things of the item library fly in from off screen, hit the avatar (its head, or a pin point) and drop away;
+    each hit knocks the head. What the call leaves out comes from the avatar's own throw settings (its Throw tab). Nothing is
+    saved: the renderers get the whole throw - with a seed, so OBS and the tab's preview draw the same one."""
+    d = a.get("throw") or norm_throw(None)
+    if cmd.get("items") is not None and not isinstance(cmd.get("items"), list):
+        raise CommandError("`items` is a list of item ids (or send one as `item`)")
+    asked = cmd.get("items") or ([cmd["item"]] if cmd.get("item") else None)
+    if asked:
+        items = [_throwable(i) for i in asked[:40]]
+    else:                                        # the avatar's own: the ones that are still in the library
+        items = []
+        for i in d["items"]:
+            try:
+                items.append(_throwable(i))
+            except (CommandError, library.LibraryError):
+                pass
+    if not items:
+        raise CommandError(f"nothing to throw at {a['name']}: send `item` (ids: GET /avatar/api/items), or pick what gets "
+                           f"thrown in the avatar's Throw tab", 404)
+    src = str(cmd.get("from") or d["from"])
+    if src not in THROW_FROM:
+        raise CommandError(f"from is one of: {', '.join(THROW_FROM)}")
+    at = _anchor_name(cmd["at"]) if "at" in cmd else d["at"]
+    if at.lower() in ("head", "body"):
+        at = at.lower()
+    elif at:
+        try:
+            at = _check_anchor(a, at)            # (an error that lists the model's pin points)
+        except CommandError:
+            if "at" in cmd:
+                raise
+            at = ""                              # the saved one is of another model: the head
+    return {"id": uuid.uuid4().hex[:8], "items": items, "count": int(_num(cmd.get("count"), 1, MAX_THROW, 1)),
+            "interval": _num(cmd.get("interval"), 0, 5, 0.09), "size": _num(cmd.get("size"), 0.03, 4, d["size"]),
+            "force": _num(cmd.get("force"), 0, 3, d["force"]), "speed": _num(cmd.get("speed"), 0.2, 4, d["speed"]),
+            "from": src, "at": at, "sound": str(cmd["sound"] or "").strip()[:120] if "sound" in cmd else d["sound"],
+            "flinch": bool(cmd["flinch"]) if "flinch" in cmd else d["flinch"], "seed": random.randrange(1, 2 ** 31)}
+
+
+# A hit plays the throw's Soundboard clip: the OBS source says when (`throw_hit`), the core plays it like any other
+# /api/play call. Each hit once (two OBS sources may draw the same overlay), and not more often than HIT_SOUND_GAP.
+HIT_SOUND_GAP = 0.06
+_HITS_HEARD: dict[tuple[str, int], float] = {}
+_HIT_TASKS: set = set()
+_last_hit_sound = 0.0
+
+
+async def _play_clip(name: str) -> None:
+    if APP is None:
+        return
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=APP), base_url="http://hexcast") as cl:
+            await cl.get("/api/play/" + quote(name, safe=""))
+    except Exception:
+        pass
+
+
+def _hit_sound(ev: dict) -> None:
+    global _last_hit_sound
+    sound, now = str(ev.get("sound") or "").strip(), time.time()
+    key = (str(ev.get("id")), int(_num(ev.get("n"), 0, 1e6, 0)))
+    if not sound or key in _HITS_HEARD or now - _last_hit_sound < HIT_SOUND_GAP:
+        return
+    _HITS_HEARD[key] = _last_hit_sound = now
+    for k in [k for k, t in _HITS_HEARD.items() if now - t > 60]:
+        del _HITS_HEARD[k]
+    task = asyncio.create_task(_play_clip(sound))
+    _HIT_TASKS.add(task)
+    task.add_done_callback(_HIT_TASKS.discard)
 
 
 async def _items_command(a: dict, kind: str, cmd: dict) -> dict:
@@ -1857,8 +1965,10 @@ async def on_render_message(c: Client, msg: dict) -> None:
     if t == "event":
         ev = {k: v for k, v in msg.items() if k != "type"}
         ev["role"] = c.role
-        if c.role != "obs" and ev.get("event") in ("speech_start", "speech_end", "speech_error", "motion_end"):
+        if c.role != "obs" and ev.get("event") in ("speech_start", "speech_end", "speech_error", "motion_end", "throw_hit"):
             return                               # the preview mirrors; OBS is what happened on stream
+        if ev.get("event") == "throw_hit":
+            _hit_sound(ev)
         if ev.get("event") in ("speech_end", "speech_error"):
             fut = WAITERS.get(str(ev.get("id")))
             if fut and not fut.done():
@@ -2442,6 +2552,9 @@ async def api_item_delete(iid: str, request: Request):
         keep = [x for x in a["items"] if x["item"] != iid]
         if len(keep) != len(a["items"]):
             a["items"], changed = keep, True
+        if iid in (a.get("throw") or {}).get("items", []):
+            a["throw"]["items"].remove(iid)
+            changed = True
     if changed:
         save_config()
         await broadcast_config()
@@ -2680,7 +2793,7 @@ async def api_avatar_live_params(name: str):
 
 # every command, also as its own route: POST /avatar/api/avatars/<name>/<command>
 COMMANDS = ["params", "release", "parts", "release_parts", "colors", "release_colors", "color_preset", "clear_color_presets", "expression", "clear_expressions", "motion", "stop_motion", "emotion", "face",
-            "look", "gesture", "transform", "visible", "stop_speaking", "lipsync", "light", "outline", "background", "item_add", "item_remove",
+            "look", "gesture", "throw", "transform", "visible", "stop_speaking", "lipsync", "light", "outline", "background", "item_add", "item_remove",
             "item_update", "items_clear", "attach", "detach", "reload"]
 
 
@@ -2758,6 +2871,8 @@ API_ROUTES = [
     "POST /avatar/api/avatars/<name>/face          {smile, brows, eyes, mouth_open, cheek, mouth_x, tilt, wink_left, wink_right}",
     "POST /avatar/api/avatars/<name>/look          {x,y} -1..1, {at:camera|left|...}, {stage_x,stage_y} or {release:true}",
     "POST /avatar/api/avatars/<name>/gesture       {name:nod|shake|tilt|bounce|lean_left|lean_right|look_away|double_nod}",
+    "POST /avatar/api/avatars/<name>/throw         {item or items:[...], count, interval, size, force, speed, from:sides|left|right|top|random, at:head|body|<pin point>, sound, flinch} - "
+    "throw things of the item library at the avatar: each one flies in, knocks the head and drops away ({} uses the avatar's Throw tab)",
     "POST /avatar/api/avatars/<name>/transform     {x,y,scale,rotation,flip, duration, save}",
     "POST /avatar/api/avatars/<name>/show | hide   {fade, save}  |  .../visible {state:on|off|toggle, fade, save} - the answer has visible",
     "POST /avatar/api/avatars/<name>/speak         audio (multipart / raw / {url} / {audio_b64}), ?wait=1",

@@ -1,0 +1,636 @@
+"""
+HexCast - Chips overlay module
+===============================
+
+A Hexcast plugin (see plugin.py): install it from the + tab and it adds:
+    http://localhost:4747/chips          -> control panel (chips + placement + look)
+    http://localhost:4747/chips/overlay  -> OBS browser source
+
+A chip is a small label you put anywhere on the 1920x1080 stage, with an optional
+countdown: "RAID 4:12", "BRB", "DOUBLE XP 0:45".
+
+  * The panel adds them by hand and you drag each one to its spot on the live preview.
+  * A bot pushes the whole list (PUT /chips/api/chips) or one chip at a time
+    (/chips/api/set, /remove, /clear).
+  * Every chip has its own spot. A spot is remembered by the chip's name, so a chip
+    that comes back later lands where it was put. Chips nobody has placed stack
+    under the "landing spot".
+  * A countdown runs in the overlay from `ends_at`; nobody pushes every second. A
+    chip that reaches 0:00 drops off by itself.
+  * A chip with no colour of its own takes the next one from the default palette,
+    which is a setting.
+
+There is no background task: expired chips are dropped whenever the list is read.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from hexcast_core import paths
+try:
+    from hexcast_core.sockets import send as ws_send          # Hexcast 2.3+: gives up on a client that stopped reading
+except ImportError:                                          # an older Hexcast: a plain send, as before
+    async def ws_send(ws, data):
+        await (ws.send_bytes(data) if isinstance(data, bytes) else ws.send_text(data))
+
+# --------------------------------------------------------------------------
+# paths
+# --------------------------------------------------------------------------
+
+BASE_DIR = Path(__file__).resolve().parent          # this plugin's folder
+STATIC_DIR = BASE_DIR / "static"
+CONFIG_DIR = paths.CONFIG_DIR
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_PATH = CONFIG_DIR / "chips.json"              # the look
+STATE_PATH = CONFIG_DIR / "chips_list.json"          # the chips on screen + remembered spots
+
+
+def _read_static(name: str) -> str:
+    path = STATIC_DIR / name
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Static file '{name}' not found at {path}. The Chips module needs "
+            f"chips_panel.html and chips_overlay.html in the plugin's static/ folder."
+        )
+    return path.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------
+# style config
+# --------------------------------------------------------------------------
+
+DEFAULT_COLORS = ["#22d3ee", "#4ade80", "#a78bfa"]   # cyan / green / violet
+MAX_COLORS = 12
+_HEX_RE = re.compile(r"^#(?:[0-9a-f]{3}|[0-9a-f]{6})$")
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "visible": True,               # master show/hide (also /chips/api/show|hide)
+    "colors": DEFAULT_COLORS,      # default palette: a chip with no colour takes the next one
+
+    # --- where chips nobody has placed appear (percent of the stage); they stack downward ---
+    "home_x": 2.0, "home_y": 8.0,
+    "stack_gap": 10,               # stage px between stacked chips
+
+    # --- text ---
+    "font_family": "Inter",
+    "font_size": 34,
+    "font_weight": 700,
+    "letter_spacing": 0,
+    "uppercase": True,
+    "time_color": "#ffffff",       # the countdown digits (the label is in the chip's colour)
+    "outline": False,
+    "outline_color": "#000000",
+    "outline_width": 2,
+    "shadow": True,
+
+    # --- the chip itself ---
+    "bg_style": "solid",           # none | solid | glass
+    "bg_color": "#0b0b10",
+    "bg_opacity": 0.8,
+    "bg_blur": 8,
+    "border_width": 2,             # drawn in the chip's colour (0 = none)
+    "radius": 12,
+    "pad_x": 18, "pad_y": 8,       # stage px
+    "opacity": 1.0,                # every chip, text included
+}
+
+_CHOICES = {"bg_style": ("none", "solid", "glass")}
+
+
+def _palette(v: Any) -> list[str]:
+    """A list of hex colours from a list or a "#a,#b" string; never empty."""
+    if isinstance(v, str):
+        v = re.split(r"[,\s]+", v)
+    out: list[str] = []
+    for c in v if isinstance(v, (list, tuple)) else []:
+        c = str(c or "").strip().lower()
+        if _HEX_RE.match(c) and len(out) < MAX_COLORS:
+            out.append(c)
+    return out or list(DEFAULT_COLORS)
+
+
+def _clean_config(cfg: dict) -> dict:
+    """Keep only known keys, coerced to the default's type; drop anything else."""
+    out: dict[str, Any] = {}
+    for k, dv in DEFAULT_CONFIG.items():
+        v = cfg.get(k, dv)
+        try:
+            if isinstance(dv, list):
+                v = _palette(v)
+            elif isinstance(dv, bool):
+                v = v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
+            elif isinstance(dv, int):
+                v = int(float(v))
+            elif isinstance(dv, float):
+                v = float(v)
+                if not math.isfinite(v):
+                    v = dv
+            else:
+                v = "" if v is None else str(v)
+        except (TypeError, ValueError, OverflowError):
+            v = dv
+        if k in _CHOICES and v not in _CHOICES[k]:
+            v = dv
+        out[k] = v
+    out["opacity"] = max(0.0, min(1.0, out["opacity"]))
+    out["bg_opacity"] = max(0.0, min(1.0, out["bg_opacity"]))
+    out["font_size"] = max(8, min(300, out["font_size"]))
+    for k in ("home_x", "home_y"):
+        out[k] = round(max(0.0, min(100.0, out[k])), 2)
+    return out
+
+
+def load_config() -> dict:
+    raw: Any = {}
+    if CONFIG_PATH.exists():
+        try:
+            raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            raw = {}
+    return _clean_config({**DEFAULT_CONFIG, **(raw if isinstance(raw, dict) else {})})
+
+
+def save_config(cfg: dict) -> dict:
+    clean = _clean_config(cfg)
+    CONFIG_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+CONFIG = load_config()
+
+
+# --------------------------------------------------------------------------
+# chips
+# --------------------------------------------------------------------------
+# A chip: {"id", "label", "ends_at", "color", "x", "y", "slot"}
+#   id       what it is known by: the `id` it was sent with, else its label (lowercased).
+#            Writing the same id again changes that chip; its spot is remembered under it.
+#   ends_at  Unix seconds the countdown runs to, or None for a plain label.
+#   color    its own colour, or None to take palette[slot].
+#   x, y     top-left corner in percent of the stage, or None = stacked at the landing spot.
+#   slot     which palette colour it takes; kept while the chip lives, so the others
+#            keep their colour when one drops off.
+
+MAX_CHIPS = 24
+MAX_LABEL = 60
+MAX_PLACES = 300
+
+CHIPS: list[dict] = []
+PLACES: dict[str, list[float]] = {}     # id -> [x, y], where a chip was dragged to
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _num(v: Any) -> float | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _key(v: Any) -> str:
+    return " ".join(str(v if v is not None else "").split()).lower()[:80]
+
+
+def _pct(v: float) -> float:
+    return round(max(0.0, min(100.0, v)), 2)
+
+
+def _norm_chip(raw: Any, now: float) -> dict | None:
+    if isinstance(raw, str):
+        raw = {"label": raw}
+    if not isinstance(raw, dict):
+        return None
+    label = " ".join(str(raw.get("label") or raw.get("text") or "").split())[:MAX_LABEL]
+    ends = _num(raw.get("ends_at"))
+    if ends is not None and ends > 1e11:          # milliseconds by mistake
+        ends /= 1000.0
+    secs = _num(raw.get("seconds"))
+    if ends is None and secs is not None:         # "seconds from now", for a caller whose clock may be off
+        ends = now + max(0.0, secs)
+    key = _key(raw.get("id")) or _key(label)
+    if not key:
+        if ends is None:
+            return None
+        key = "timer"                              # a bare countdown with no label
+    x, y = _num(raw.get("x")), _num(raw.get("y"))
+    placed = x is not None and y is not None
+    return {
+        "id": key,
+        "label": label,
+        "ends_at": ends,
+        "color": str(raw.get("color") or "").strip()[:32] or None,
+        "x": _pct(x) if placed else None,
+        "y": _pct(y) if placed else None,
+        "slot": None,
+    }
+
+
+def _free_slot(used: set[int]) -> int:
+    n = 0
+    while n in used:
+        n += 1
+    return n
+
+
+def _find(key: str) -> dict | None:
+    for c in CHIPS:
+        if c["id"] == key:
+            return c
+    return None
+
+
+def live() -> list[dict]:
+    """The chips still on screen; ones whose countdown ran out are dropped here."""
+    now = _now()
+    keep = [c for c in CHIPS if c["ends_at"] is None or c["ends_at"] > now]
+    if len(keep) != len(CHIPS):
+        CHIPS[:] = keep
+    return CHIPS
+
+
+def replace_chips(raws: list) -> list[dict]:
+    """The list replaces the current one. A chip that was already there keeps its colour slot."""
+    now = _now()
+    prev = {c["id"]: c for c in live()}
+    out: dict[str, dict] = {}
+    for raw in raws:
+        c = _norm_chip(raw, now)
+        if not c or (c["ends_at"] is not None and c["ends_at"] <= now):
+            continue
+        out.pop(c["id"], None)                    # the same id twice: the last one wins
+        out[c["id"]] = c
+        if len(out) >= MAX_CHIPS:
+            break
+    chips = list(out.values())
+    used: set[int] = set()
+    for c in chips:
+        old = prev.get(c["id"])
+        if old is not None and old["slot"] not in used:
+            c["slot"] = old["slot"]
+            used.add(c["slot"])
+    for c in chips:
+        if c["slot"] is None:
+            c["slot"] = _free_slot(used)
+            used.add(c["slot"])
+        if c["x"] is None and c["id"] in PLACES:
+            c["x"], c["y"] = PLACES[c["id"]]
+    CHIPS[:] = chips
+    return CHIPS
+
+
+def load_state() -> None:
+    raw: Any = {}
+    if STATE_PATH.exists():
+        try:
+            raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print(f"[chips] could not read {STATE_PATH.name}: {exc} - starting with no chips", flush=True)
+            raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    PLACES.clear()
+    places = raw.get("places")
+    for k, v in (places.items() if isinstance(places, dict) else []):
+        if isinstance(v, (list, tuple)) and len(v) == 2:
+            x, y = _num(v[0]), _num(v[1])
+            if _key(k) and x is not None and y is not None:
+                PLACES[_key(k)] = [_pct(x), _pct(y)]
+    CHIPS.clear()
+    saved = raw.get("chips")
+    saved = saved if isinstance(saved, list) else []
+    replace_chips(saved)
+    slots = {_key(r.get("id")): r.get("slot") for r in saved if isinstance(r, dict)}
+    used: set[int] = set()
+    for c in CHIPS:                                # the colours they had before the restart
+        s = slots.get(c["id"])
+        if isinstance(s, int) and not isinstance(s, bool) and 0 <= s < 1000 and s not in used:
+            c["slot"] = s
+        else:
+            c["slot"] = None
+        if c["slot"] is not None:
+            used.add(c["slot"])
+    for c in CHIPS:
+        if c["slot"] is None:
+            c["slot"] = _free_slot(used)
+            used.add(c["slot"])
+
+
+def save_state() -> None:
+    tmp = STATE_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"chips": live(), "places": PLACES}, indent=2), encoding="utf-8")
+    os.replace(tmp, STATE_PATH)
+
+
+load_state()
+
+
+# --------------------------------------------------------------------------
+# websocket hub
+# --------------------------------------------------------------------------
+
+class Hub:
+    def __init__(self) -> None:
+        self.overlay: set[WebSocket] = set()
+        self.preview: set[WebSocket] = set()   # the panel's embedded preview (not counted)
+        self.panel: set[WebSocket] = set()
+
+    def overlay_count(self) -> int:
+        return len(self.overlay - self.preview)
+
+    async def _send(self, group: set[WebSocket], payload: dict) -> None:
+        dead = []
+        text = json.dumps(payload)
+        for ws in list(group):
+            try:
+                await ws_send(ws, text)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            group.discard(ws)
+
+    async def broadcast(self, payload: dict) -> None:
+        await self._send(self.overlay, payload)
+        await self._send(self.panel, payload)
+
+
+HUB = Hub()
+
+
+def _chips_msg() -> dict:
+    # `now` is this server's clock: the overlay counts down against it, not its own,
+    # so a streaming PC whose clock is off still shows the right time left.
+    return {"type": "chips", "chips": live(), "now": _now()}
+
+
+def _config_msg() -> dict:
+    return {"type": "config", "config": CONFIG}
+
+
+async def _changed() -> None:
+    save_state()
+    await HUB.broadcast(_chips_msg())
+
+
+# --------------------------------------------------------------------------
+# request helpers
+# --------------------------------------------------------------------------
+
+async def _params(request: Request) -> dict:
+    """Query string merged with a JSON (or form) body; the body wins. Lets a bot
+    use plain GETs (`/chips/api/set?label=BRB`) or POST JSON interchangeably."""
+    out: dict[str, Any] = dict(request.query_params)
+    if request.method in ("POST", "PUT", "PATCH"):
+        try:
+            if "form" in request.headers.get("content-type", ""):
+                form = await request.form()
+                out.update({k: v for k, v in form.items()})
+            else:
+                raw = (await request.body()).decode("utf-8", "replace").strip()
+                if raw:
+                    body = json.loads(raw)
+                    if isinstance(body, dict):
+                        out.update(body)
+                    elif isinstance(body, list):
+                        out["chips"] = body
+        except Exception:
+            pass
+    return out
+
+
+def _err(msg: str, code: int = 400, **extra) -> JSONResponse:
+    return JSONResponse({"ok": False, "error": msg, **extra}, status_code=code)
+
+
+def _listing() -> dict:
+    return {"ok": True, "chips": live(), "now": _now()}
+
+
+# --------------------------------------------------------------------------
+# routes
+# --------------------------------------------------------------------------
+
+router = APIRouter(prefix="/chips", tags=["chips"])
+_NOCACHE = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
+
+
+@router.get("", response_class=HTMLResponse)
+@router.get("/", response_class=HTMLResponse)
+async def panel():
+    return HTMLResponse(_read_static("chips_panel.html"), headers=_NOCACHE)
+
+
+@router.get("/overlay", response_class=HTMLResponse)
+async def overlay():
+    return HTMLResponse(_read_static("chips_overlay.html"), headers=_NOCACHE)
+
+
+@router.get("/api/status")
+async def api_status():
+    return {
+        "connected": True,
+        "overlays": HUB.overlay_count(),
+        "visible": CONFIG["visible"],
+        "chips": len(live()),
+    }
+
+
+@router.get("/api/config")
+async def api_get_config():
+    return CONFIG
+
+
+@router.post("/api/config")
+async def api_set_config(request: Request):
+    global CONFIG
+    try:
+        incoming = await request.json()
+    except Exception:
+        incoming = None
+    if not isinstance(incoming, dict):
+        return _err("expected a JSON object")
+    CONFIG = save_config({**CONFIG, **incoming})
+    await HUB.broadcast(_config_msg())
+    return {"ok": True, "config": CONFIG}
+
+
+async def _set_visible(on: bool) -> dict:
+    global CONFIG
+    CONFIG = save_config({**CONFIG, "visible": on})
+    await HUB.broadcast(_config_msg())
+    return {"ok": True, "visible": on}
+
+
+@router.api_route("/api/show", methods=["GET", "POST"])
+async def api_show():
+    return await _set_visible(True)
+
+
+@router.api_route("/api/hide", methods=["GET", "POST"])
+async def api_hide():
+    return await _set_visible(False)
+
+
+@router.get("/api/chips")
+async def api_get_chips():
+    """The chips on screen right now, and this server's clock (`now`) to count down against."""
+    return _listing()
+
+
+@router.api_route("/api/chips", methods=["PUT", "POST"])
+async def api_put_chips(request: Request):
+    """Replace the whole list: {"chips": [{"label", "ends_at" | "seconds", "color", "x", "y", "id"}, ...]}.
+    An empty list clears the screen."""
+    p = await _params(request)
+    raws = p.get("chips")
+    if not isinstance(raws, list):
+        return _err("expected {\"chips\": [...]}")
+    replace_chips(raws)
+    await _changed()
+    return _listing()
+
+
+@router.api_route("/api/set", methods=["GET", "POST"])
+async def api_set(request: Request):
+    """Add one chip, or change the one with the same id / label; the others stay.
+    Params: label, seconds (from now) or ends_at (Unix seconds), color, x, y, id.
+    What you leave out of a change is kept."""
+    p = await _params(request)
+    now = _now()
+    c = _norm_chip(p, now)
+    if not c:
+        return _err("empty_chip", detail="send a label, and/or seconds / ends_at")
+    old = _find(c["id"]) if live() is not None else None
+    timed = any(p.get(k) not in (None, "") for k in ("ends_at", "seconds"))
+    if old is not None:
+        if not c["label"]:
+            c["label"] = old["label"]
+        if "color" not in p:
+            c["color"] = old["color"]
+        if not timed and "ends_at" not in p:
+            c["ends_at"] = old["ends_at"]
+        if c["x"] is None:
+            c["x"], c["y"] = old["x"], old["y"]
+        c["slot"] = old["slot"]
+    if c["ends_at"] is not None and c["ends_at"] <= now:      # already over: it just goes
+        if old is not None:
+            CHIPS.remove(old)
+            await _changed()
+        return {**_listing(), "chip": None}
+    if old is not None:
+        CHIPS[CHIPS.index(old)] = c
+    else:
+        if len(CHIPS) >= MAX_CHIPS:
+            return _err("too_many_chips", detail=f"at most {MAX_CHIPS} chips at once")
+        c["slot"] = _free_slot({x["slot"] for x in CHIPS})
+        if c["x"] is None and c["id"] in PLACES:
+            c["x"], c["y"] = PLACES[c["id"]]
+        CHIPS.append(c)
+    await _changed()
+    return {**_listing(), "chip": c}
+
+
+def _which(p: dict) -> str:
+    return _key(p.get("id")) or _key(p.get("label") or p.get("text"))
+
+
+@router.api_route("/api/remove", methods=["GET", "POST", "DELETE"])
+async def api_remove(request: Request):
+    """Take one chip off: ?label=... or ?id=..."""
+    p = await _params(request)
+    key = _which(p)
+    if not key:
+        return _err("nothing_to_match", detail="pass label or id")
+    old = _find(key) if live() is not None else None
+    if old is not None:
+        CHIPS.remove(old)
+        await _changed()
+    return {**_listing(), "removed": 1 if old is not None else 0}
+
+
+@router.api_route("/api/clear", methods=["GET", "POST", "DELETE"])
+async def api_clear():
+    removed = len(live())
+    CHIPS.clear()
+    await _changed()
+    return {**_listing(), "removed": removed}
+
+
+@router.api_route("/api/place", methods=["GET", "POST"])
+async def api_place(request: Request):
+    """Move a chip to x, y (percent of the stage, its top-left corner) and remember the
+    spot under its id, so it lands there next time too. Without x and y: forget the
+    spot and send the chip back to the stack. The chip does not have to be on screen."""
+    p = await _params(request)
+    key = _which(p)
+    if not key:
+        return _err("nothing_to_match", detail="pass label or id")
+    x, y = _num(p.get("x")), _num(p.get("y"))
+    chip = _find(key) if live() is not None else None
+    if x is None or y is None:
+        PLACES.pop(key, None)
+        spot = None
+    else:
+        spot = [_pct(x), _pct(y)]
+        PLACES.pop(key, None)
+        PLACES[key] = spot                                    # newest last
+        while len(PLACES) > MAX_PLACES:
+            PLACES.pop(next(iter(PLACES)))
+    if chip is not None:
+        chip["x"], chip["y"] = spot if spot else (None, None)
+    await _changed()
+    return {**_listing(), "id": key, "placed": spot is not None}
+
+
+async def _ws(ws: WebSocket, group: set[WebSocket]) -> None:
+    await ws.accept()
+    group.add(ws)
+    preview = group is HUB.overlay and ws.query_params.get("preview") == "1"
+    if preview:
+        HUB.preview.add(ws)
+    try:
+        await ws.send_text(json.dumps(_config_msg()))
+        await ws.send_text(json.dumps(_chips_msg()))
+        while True:
+            await ws.receive_text()
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
+        group.discard(ws)
+        HUB.preview.discard(ws)
+
+
+@router.websocket("/ws/overlay")
+async def ws_overlay(ws: WebSocket):
+    await _ws(ws, HUB.overlay)
+
+
+@router.websocket("/ws/panel")
+async def ws_panel(ws: WebSocket):
+    await _ws(ws, HUB.panel)
+
+
+# --------------------------------------------------------------------------
+# attach
+# --------------------------------------------------------------------------
+
+def attach_chips(app, port: int = 4747) -> None:
+    """Mount the Chips routes onto an existing FastAPI app."""
+    app.include_router(router)
+    print(f"  Chips panel:         http://localhost:{port}/chips", flush=True)
+    print(f"  Chips source:        http://localhost:{port}/chips/overlay", flush=True)

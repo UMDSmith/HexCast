@@ -1,0 +1,20 @@
+{
+  "id": "chips",
+  "name": "Chips",
+  "version": "1.0.0",
+  "description": "Small labels you place anywhere on the 1920x1080 stage, each with an optional countdown (RAID 4:12, BRB). Add them in the panel or let a bot push them; a chip drops off by itself at 0:00.",
+  "icon": "🏷️",
+  "color": "#22d3ee",
+  "category": "Overlays",
+  "author": "UMDSmith",
+  "nav": {
+    "label": "Chips",
+    "href": "/chips",
+    "order": 85,
+    "key": "chips",
+    "status_url": "/chips/api/status",
+    "status_js": "nav.js"
+  },
+  "help": { "file": "help.html", "toc": [ { "id": "chips", "label": "Chips" } ] },
+  "order": 85
+}

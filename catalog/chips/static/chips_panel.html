@@ -1,0 +1,458 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/hexcast.png">
+<link rel="stylesheet" href="/static/hexbar.css?v=2">
+<title>HexCast - Chips</title>
+<style>
+  :root{
+    --bg:var(--hb-bg); --panel:var(--hb-panel); --line:var(--hb-line); --ink:var(--hb-ink);
+    --dim:var(--hb-dim); --accent:var(--hb-accent); --good:var(--hb-good); --warn:var(--hb-warn);
+    --mono:var(--hb-mono);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.5 'Segoe UI',system-ui,-apple-system,sans-serif;}
+  main{padding:18px 22px 60px;max-width:1180px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h2{margin:0 0 4px;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+  .card p.hint{margin:0 0 14px;color:var(--dim);font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+  label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
+          letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  input,select{background:#08080c;border:1px solid var(--line);color:var(--ink);
+        border-radius:8px;padding:9px 10px;font:14px/1.3 inherit;width:100%}
+  input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  input[type=color]{padding:3px;height:38px;cursor:pointer}
+  input[type=range]{padding:0}
+  label.sw{flex-direction:row;align-items:center;gap:9px;text-transform:none;font-size:14px;color:var(--ink)}
+  label.sw input{width:auto}
+  button.act{background:var(--accent);color:#fff;border:0;border-radius:9px;padding:10px 16px;
+             font:700 14px inherit;cursor:pointer}
+  button.act:hover{filter:brightness(1.12)}
+  button.sec{background:#1c1c25;color:var(--ink);border:1px solid var(--line);border-radius:9px;
+             padding:9px 14px;font:600 13px inherit;cursor:pointer}
+  button.sec:hover{border-color:var(--accent)}
+  button.danger:hover{border-color:#ff5a5a;color:#ff8a8a}
+  button.sm{padding:5px 9px;font-size:12px}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  .url{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .url a{flex:1;background:#08080c;border:1px solid var(--line);border-radius:8px;
+            padding:9px 11px;font:13px var(--mono);color:var(--good);overflow:auto;white-space:nowrap;
+            text-decoration:none}
+  .url a:hover{border-color:var(--accent);text-decoration:underline}
+  .pill{font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;
+        border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .pill.on{color:var(--good);border-color:var(--good)}
+  .pill.warn{color:var(--warn);border-color:var(--warn)}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:var(--accent);
+         color:#fff;padding:11px 20px;border-radius:99px;font-weight:700;font-size:14px;
+         transition:transform .25s ease;z-index:20}
+  #toast.up{transform:translate(-50%,0)}
+
+  /* the live overlay; chips are dragged inside it */
+  #pl-stage{position:relative;width:100%;aspect-ratio:16/9;background:
+      repeating-linear-gradient(0deg,#0c0c11 0 39px,#141420 39px 40px),
+      repeating-linear-gradient(90deg,#0c0c11 0 39px,#141420 39px 40px),#0a0a0e;
+    border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  #pl-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent}
+
+  table.chips{width:100%;border-collapse:collapse}
+  table.chips th{font:600 11px inherit;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);
+                 text-align:left;padding:4px 8px}
+  table.chips td{padding:7px 8px;border-top:1px solid var(--line);vertical-align:middle}
+  table.chips td.left{font:14px var(--mono);white-space:nowrap}
+  table.chips td.where{color:var(--dim);font-size:13px;white-space:nowrap}
+  table.chips td.btns{text-align:right;white-space:nowrap}
+  .sw-dot{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:9px;
+          border:1px solid rgba(255,255,255,.25)}
+  #none{color:var(--dim);font-size:14px;padding:6px 0 2px}
+  .pal{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .pal .c{position:relative;width:64px}
+  .pal .c button{position:absolute;top:-7px;right:-7px;width:20px;height:20px;padding:0;border-radius:50%;
+                 font:700 11px/1 inherit;background:#1c1c25;color:var(--ink);border:1px solid var(--line);cursor:pointer}
+  .pal .c button:hover{border-color:#ff5a5a;color:#ff8a8a}
+  pre.api{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:12px;
+          font:12.5px/1.55 var(--mono);color:#cfd3ff;overflow:auto;white-space:pre}
+</style></head>
+<body>
+<div id="hexbar" data-section="Chips" data-key="chips"></div>
+
+<main>
+  <div class="card">
+    <h2>OBS browser source</h2>
+    <p class="hint">Add this as a Browser source in OBS (1920×1080) and stretch it over the whole canvas. It scales to whatever size you give it. Uncheck <b>Shutdown source when not visible</b>.</p>
+    <div class="url"><a id="u-overlay" target="_blank" rel="noopener"></a><button class="sec" id="copy-overlay">Copy</button></div>
+    <div class="row">
+      <span class="pill" id="vis-pill">—</span>
+      <span class="pill" id="ov-pill">—</span>
+      <span style="flex:1"></span>
+      <button class="act" id="btn-show">Show</button>
+      <button class="sec" id="btn-hide">Hide</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Chips on screen</h2>
+    <p class="hint">A chip is a small label with an optional countdown, like <b>RAID 4:12</b> or <b>BRB</b>. Add one here, or let a bot send them. A chip with a countdown takes itself off at 0:00; one without stays until you remove it.</p>
+    <div id="none">No chips on screen.</div>
+    <table class="chips" id="list" hidden>
+      <thead><tr><th>Chip</th><th>Time left</th><th>Where</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="row">
+      <input type="text" id="add-label" maxlength="60" placeholder="e.g. BRB" style="flex:1 1 240px;width:auto">
+      <label class="f" style="flex:0 0 150px">Minutes (blank = none)<input type="number" id="add-min" min="0" max="1440" step="any" placeholder="no countdown"></label>
+      <label class="f" style="flex:0 0 80px">Color<input type="color" id="add-color" value="#22d3ee"></label>
+      <label class="f sw" style="flex:0 0 auto;align-self:flex-end;margin-bottom:9px"><input type="checkbox" id="add-usecolor"> use this color</label>
+      <button class="act" id="add-send" style="align-self:flex-end">Add chip</button>
+      <button class="sec danger" id="clear-all" style="align-self:flex-end">Remove all</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Place the chips</h2>
+    <p class="hint">This is the real overlay, live. <b>Drag any chip to where you want it.</b> Its spot is remembered by the chip's name, so the next time that chip shows up (from you or a bot) it lands in the same place. A chip nobody has placed appears under the <b>New chips land here</b> marker, stacked one under another; drag the marker to move that spot.</p>
+    <div id="pl-stage"><iframe id="preview" title="Chips preview"></iframe></div>
+  </div>
+
+  <div class="card">
+    <h2>Default colors</h2>
+    <p class="hint">A chip that isn't given a color takes the next one from this list, in order, and keeps it for as long as it's on screen. Click a swatch to change it.</p>
+    <div class="pal" id="pal"></div>
+    <div class="row">
+      <button class="sec sm" id="pal-add">+ Add color</button>
+      <button class="sec sm" id="pal-reset">Back to cyan / green / violet</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Text</h2>
+    <p class="hint">The label is drawn in the chip's color; the countdown has its own color.</p>
+    <div class="grid" id="g-text"></div>
+  </div>
+
+  <div class="card">
+    <h2>Chip</h2>
+    <p class="hint">The border is drawn in the chip's color. <b>Background opacity</b> sets how see-through the chip is; <b>Overall opacity</b> fades everything, text included.</p>
+    <div class="grid" id="g-chip"></div>
+  </div>
+
+  <div class="card">
+    <h2>API for bots</h2>
+    <p class="hint">Push the whole list when it changes, or add and remove one chip at a time. Countdowns run in the overlay on their own, so nothing needs sending every second. The single-chip calls work as a plain GET with query parameters or as a POST with the same fields in JSON.</p>
+    <pre class="api" id="api"></pre>
+  </div>
+</main>
+
+<div id="toast">Saved</div>
+<script src="/static/hexbar.js?v=2"></script>
+<script>
+var $ = function(id){ return document.getElementById(id); };
+var CFG = null;
+var CHIPS = [];
+var OFFSET = 0;          // server clock minus this machine's, in seconds
+var ORIGIN = location.origin;
+var DEFAULT_COLORS = ['#22d3ee', '#4ade80', '#a78bfa'];
+
+// ---- toast + copy ------------------------------------------------------
+var _toastT = null;
+function toast(msg){
+  var t = $('toast'); t.textContent = msg; t.classList.add('up');
+  clearTimeout(_toastT); _toastT = setTimeout(function(){ t.classList.remove('up'); }, 1600);
+}
+function copyText(str){
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(str).then(function(){ toast('Copied'); }, function(){ _copyFallback(str); });
+  } else { _copyFallback(str); }
+}
+function _copyFallback(str){
+  var ta = document.createElement('textarea'); ta.value = str;
+  ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta);
+  ta.focus(); ta.select();
+  try{ document.execCommand('copy'); toast('Copied'); }catch(e){ toast('Copy failed'); }
+  document.body.removeChild(ta);
+}
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+async function api(path, body){
+  var r = await fetch(path, body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'},
+                                                       body: JSON.stringify(body)});
+  var d = {}; try{ d = await r.json(); }catch(e){}
+  if(!r.ok || d.ok === false) throw new Error(d.detail || d.error || ('HTTP ' + r.status));
+  return d;
+}
+
+// ---- style fields ------------------------------------------------------
+var TEXT_FIELDS = [
+  ['font_family','Font family (Google Fonts)',{t:'text',ph:'Inter'}],
+  ['font_size','Size (px)',{t:'num',min:8,max:300,step:1}],
+  ['font_weight','Weight',{t:'sel',opts:[['400','400'],['500','500'],['600','600'],['700','700'],['800','800'],['900','900']]}],
+  ['letter_spacing','Letter spacing (px)',{t:'num',min:-10,max:40,step:0.5}],
+  ['time_color','Countdown color',{t:'color'}],
+  ['uppercase','UPPERCASE',{t:'check'}],
+  ['shadow','Drop shadow',{t:'check'}],
+  ['outline','Outline',{t:'check'}],
+  ['outline_color','Outline color',{t:'color'}],
+  ['outline_width','Outline width (px)',{t:'num',min:0,max:20,step:0.5}]
+];
+var CHIP_FIELDS = [
+  ['bg_style','Background',{t:'sel',opts:[['none','None (text only)'],['solid','Solid'],['glass','Glass blur']]}],
+  ['bg_color','Background color',{t:'color'}],
+  ['bg_opacity','Background opacity',{t:'range',min:0,max:1,step:0.01}],
+  ['bg_blur','Glass blur (px)',{t:'num',min:0,max:40,step:1}],
+  ['border_width','Border width (px, 0 = none)',{t:'num',min:0,max:20,step:1}],
+  ['radius','Corner radius (px)',{t:'num',min:0,max:200,step:1}],
+  ['pad_x','Padding left/right (px)',{t:'num',min:0,max:200,step:1}],
+  ['pad_y','Padding top/bottom (px)',{t:'num',min:0,max:200,step:1}],
+  ['stack_gap','Gap between stacked chips (px)',{t:'num',min:0,max:200,step:1}],
+  ['opacity','Overall opacity',{t:'range',min:0,max:1,step:0.01}]
+];
+var ALL_FIELDS = TEXT_FIELDS.concat(CHIP_FIELDS);
+
+function fieldHTML(key, label, spec){
+  var id = 'f-' + key;
+  if(spec.t === 'check') return '<label class="f sw"><input type="checkbox" id="' + id + '"> ' + label + '</label>';
+  var inner;
+  if(spec.t === 'sel'){
+    inner = '<select id="' + id + '">' + spec.opts.map(function(o){
+      return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('') + '</select>';
+  } else if(spec.t === 'color'){
+    inner = '<input type="color" id="' + id + '">';
+  } else if(spec.t === 'num'){
+    inner = '<input type="number" id="' + id + '" min="' + spec.min + '" max="' + spec.max + '" step="' + spec.step + '">';
+  } else if(spec.t === 'range'){
+    inner = '<div style="display:flex;gap:8px;align-items:center"><input type="range" id="' + id + '" min="' + spec.min +
+            '" max="' + spec.max + '" step="' + spec.step + '"><span id="' + id + '-v" style="font:12px var(--mono);min-width:38px;color:var(--ink)"></span></div>';
+  } else {
+    inner = '<input type="text" id="' + id + '"' + (spec.ph ? ' placeholder="' + esc(spec.ph) + '"' : '') + '>';
+  }
+  return '<label class="f">' + label + inner + '</label>';
+}
+function renderGrid(host, fields){
+  host.innerHTML = fields.map(function(f){ return fieldHTML(f[0], f[1], f[2]); }).join('');
+}
+function showRange(key){ var v = $('f-' + key + '-v'); if(v) v.textContent = $('f-' + key).value; }
+function setField(key, spec, val){
+  var el = $('f-' + key); if(!el) return;
+  if(spec.t === 'check') el.checked = !!val;
+  else el.value = (val == null ? '' : val);
+  if(spec.t === 'range') showRange(key);
+}
+function getField(key, spec){
+  var el = $('f-' + key); if(!el) return undefined;
+  if(spec.t === 'check') return el.checked;
+  if(spec.t === 'num' || spec.t === 'range'){ var n = parseFloat(el.value); return isNaN(n) ? 0 : n; }
+  return el.value;
+}
+
+// ---- default colors ------------------------------------------------------
+var PAL = DEFAULT_COLORS.slice();
+function renderPal(){
+  $('pal').innerHTML = PAL.map(function(c, i){
+    return '<div class="c"><input type="color" data-i="' + i + '" value="' + esc(c) + '" title="Color ' + (i + 1) + '">' +
+           (PAL.length > 1 ? '<button type="button" data-x="' + i + '" title="Remove this color">✕</button>' : '') + '</div>';
+  }).join('');
+  $('pal-add').disabled = PAL.length >= 12;
+}
+// a color <input> only takes #rrggbb
+function hex6(c){
+  c = String(c || '').toLowerCase();
+  return /^#[0-9a-f]{3}$/.test(c) ? '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3] : c;
+}
+
+// ---- config load / collect / live apply ---------------------------------
+function loadConfig(cfg){
+  CFG = cfg;
+  ALL_FIELDS.forEach(function(f){ setField(f[0], f[2], cfg[f[0]]); });
+  PAL = (cfg.colors && cfg.colors.length ? cfg.colors : DEFAULT_COLORS).map(hex6);
+  renderPal();
+  reflectVisible(cfg.visible);
+  renderList(true);
+}
+function collectConfig(){
+  // only what this page edits: the landing spot is saved by dragging its marker in the preview
+  var out = {};
+  ALL_FIELDS.forEach(function(f){ out[f[0]] = getField(f[0], f[2]); });
+  out.font_weight = parseInt(out.font_weight, 10) || 700;
+  out.colors = PAL.slice();
+  return out;
+}
+var _applyT = null;
+function applySoon(){
+  clearTimeout(_applyT);
+  _applyT = setTimeout(applyNow, 250);
+}
+async function applyNow(){
+  clearTimeout(_applyT);
+  try{ var d = await api('/chips/api/config', collectConfig()); CFG = d.config; renderList(true); }
+  catch(e){ toast('Save failed: ' + e.message); }
+}
+function reflectVisible(on){
+  $('vis-pill').textContent = on ? 'visible' : 'hidden';
+  $('vis-pill').className = 'pill ' + (on ? 'on' : 'warn');
+}
+
+// ---- the list of chips ------------------------------------------------------
+function now(){ return Date.now() / 1000 + OFFSET; }
+function fmt(left){
+  var s = Math.max(0, Math.ceil(left));
+  var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  return (h ? h + ':' + (m < 10 ? '0' : '') + m : m) + ':' + (ss < 10 ? '0' : '') + ss;
+}
+function colorOf(c){
+  if(c.color) return c.color;
+  return PAL[(c.slot || 0) % PAL.length];
+}
+var _sig = null;
+function renderList(force){
+  var t = now();
+  var shown = CHIPS.filter(function(c){ return c.ends_at == null || c.ends_at > t; });
+  var sig = JSON.stringify(shown.map(function(c){ return [c.id, c.label, colorOf(c), c.x == null, c.ends_at == null]; }));
+  var body = $('list').tBodies[0];
+  if(force || sig !== _sig){
+    _sig = sig;
+    $('list').hidden = !shown.length;
+    $('none').hidden = !!shown.length;
+    body.innerHTML = shown.map(function(c){
+      return '<tr data-id="' + esc(c.id) + '">' +
+        '<td><span class="sw-dot" style="background:' + esc(colorOf(c)) + '"></span>' + esc(c.label || '(countdown only)') + '</td>' +
+        '<td class="left"></td>' +
+        '<td class="where">' + (c.x == null ? 'in the stack' : 'placed') + '</td>' +
+        '<td class="btns">' +
+          (c.x == null ? '' : '<button type="button" class="sec sm" data-act="unplace" title="Forget its spot and put it back in the stack">Back to the stack</button> ') +
+          '<button type="button" class="sec sm danger" data-act="remove">Remove</button></td></tr>';
+    }).join('');
+  }
+  shown.forEach(function(c, i){
+    var cell = body.rows[i] && body.rows[i].cells[1];
+    var text = c.ends_at == null ? '—' : fmt(c.ends_at - t);
+    if(cell && cell.textContent !== text) cell.textContent = text;
+  });
+}
+setInterval(renderList, 250);
+function onChips(m){
+  if(typeof m.now === 'number') OFFSET = m.now - Date.now() / 1000;
+  CHIPS = m.chips || [];
+  renderList();
+}
+
+// ---- status ---------------------------------------------------------------
+async function pollStatus(){
+  try{
+    var s = await (await fetch('/chips/api/status')).json();
+    $('ov-pill').textContent = s.overlays + ' overlay' + (s.overlays === 1 ? '' : 's') + ' · ' +
+                               s.chips + ' chip' + (s.chips === 1 ? '' : 's');
+    $('ov-pill').className = 'pill ' + (s.overlays > 0 ? 'on' : '');
+    reflectVisible(s.visible);
+  }catch(e){}
+}
+setInterval(pollStatus, 3000);
+
+// ---- API cheat sheet -------------------------------------------------------
+function renderApi(){
+  var b = ORIGIN + '/chips/api';
+  $('api').textContent = [
+    '# replace the whole list (an empty list clears the screen)',
+    'PUT  ' + b + '/chips',
+    '     {"chips":[{"label":"RAID","ends_at":1764122400.0,"color":"#22d3ee"},',
+    '               {"label":"DOUBLE XP","seconds":300},',
+    '               {"label":"BRB"}]}',
+    '',
+    '#   label    any short text',
+    '#   ends_at  Unix seconds to count down to   (or "seconds": that many from now)',
+    '#            leave both out for a label with no time',
+    '#   color    optional; without it the chip takes the next default color',
+    '#   x, y     optional spot, in percent of the screen (the chip\'s top-left corner);',
+    '#            without them the chip goes where it was last dragged to on this page',
+    '#   id       optional name to know the chip by when its label changes',
+    '',
+    '# read the current list (and this server\'s clock, "now")',
+    'GET  ' + b + '/chips',
+    '',
+    '# one chip at a time: add or change · remove · remove all',
+    'GET  ' + b + '/set?label=BRB&seconds=300',
+    'GET  ' + b + '/remove?label=BRB',
+    'GET  ' + b + '/clear',
+    '',
+    '# move a chip (and remember the spot) · show / hide every chip',
+    'GET  ' + b + '/place?label=BRB&x=80&y=5',
+    'GET  ' + b + '/show    GET ' + b + '/hide'
+  ].join('\n');
+}
+
+// ---- wiring --------------------------------------------------------------
+function connect(){
+  var proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  var ws = new WebSocket(proto + '://' + location.host + '/chips/ws/panel');
+  ws.onmessage = function(e){
+    var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
+    if(m.type === 'config'){
+      if(!CFG) loadConfig(m.config);        // load once; don't clobber edits in progress
+      else reflectVisible(m.config.visible);
+    }
+    else if(m.type === 'chips') onChips(m);
+  };
+  ws.onclose = function(){ setTimeout(connect, 1500); };
+  ws.onerror = function(){ try{ ws.close(); }catch(err){} };
+}
+
+renderGrid($('g-text'), TEXT_FIELDS);
+renderGrid($('g-chip'), CHIP_FIELDS);
+['g-text','g-chip'].forEach(function(id){
+  $(id).addEventListener('input', function(e){
+    if(e.target.type === 'range') showRange(e.target.id.slice(2));
+    applySoon();
+  });
+  $(id).addEventListener('change', applySoon);
+});
+renderPal();
+$('pal').addEventListener('input', function(e){
+  var i = e.target.dataset.i;
+  if(i != null){ PAL[+i] = e.target.value; _sig = null; applySoon(); }
+});
+$('pal').addEventListener('click', function(e){
+  var x = e.target.dataset.x;
+  if(x != null && PAL.length > 1){ PAL.splice(+x, 1); renderPal(); applyNow(); }
+});
+$('pal-add').onclick = function(){
+  if(PAL.length >= 12) return;
+  PAL.push('#ffd23f'); renderPal(); applyNow();
+};
+$('pal-reset').onclick = function(){ PAL = DEFAULT_COLORS.slice(); renderPal(); applyNow(); };
+
+$('list').addEventListener('click', function(e){
+  var act = e.target.dataset.act; if(!act) return;
+  var id = e.target.closest('tr').dataset.id;
+  var call = act === 'remove' ? api('/chips/api/remove', {id: id}) : api('/chips/api/place', {id: id});
+  call.catch(function(err){ toast(err.message); });
+});
+$('add-send').onclick = function(){
+  var label = $('add-label').value.trim();
+  var mins = parseFloat($('add-min').value);
+  if(!label && !(mins > 0)){ toast('Type a label first'); return; }
+  var body = {label: label};
+  if(mins > 0) body.seconds = mins * 60;
+  else if($('add-min').value.trim() === '') body.ends_at = null;     // a plain label, no countdown
+  if($('add-usecolor').checked) body.color = $('add-color').value;
+  api('/chips/api/set', body).then(function(){ $('add-label').value = ''; toast('Added. Drag it into place below'); })
+    .catch(function(err){ toast(err.message); });
+};
+$('add-label').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('add-send').click(); });
+$('add-color').addEventListener('input', function(){ $('add-usecolor').checked = true; });
+$('clear-all').onclick = function(){
+  api('/chips/api/clear', {}).then(function(d){ toast(d.removed ? 'Removed' : 'Nothing to remove'); })
+    .catch(function(err){ toast(err.message); });
+};
+$('btn-show').onclick = function(){ api('/chips/api/show', {}).then(function(){ reflectVisible(true); }); };
+$('btn-hide').onclick = function(){ api('/chips/api/hide', {}).then(function(){ reflectVisible(false); }); };
+$('copy-overlay').onclick = function(){ copyText(ORIGIN + '/chips/overlay'); };
+$('u-overlay').textContent = ORIGIN + '/chips/overlay';
+$('u-overlay').href = ORIGIN + '/chips/overlay';
+$('preview').src = '/chips/overlay?preview=1';
+renderApi();
+
+fetch('/chips/api/config').then(function(r){ return r.json(); }).then(function(cfg){ if(!CFG) loadConfig(cfg); });
+connect();
+pollStatus();
+</script></body></html>

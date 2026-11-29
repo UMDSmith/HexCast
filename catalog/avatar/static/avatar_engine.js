@@ -800,6 +800,8 @@
     this.look = null;
     this.gaze = { ex: 0, ey: 0, hx: 0, hy: 0, tx: 0, ty: 0 };
     this.gestures = [];
+    this.knocks = [];            // hits by something thrown: the head springs back from each (see _knock)
+    this.shots = [];             // the things in flight (the `throw` command)
     this.own = {};               // param index -> {w, to}: parameters the playing motion animates
     this.motionKey = '';
     this.motionNow = null;       // the motion the API started, until it ends: {key, name, id} (see _motionEnded)
@@ -826,6 +828,7 @@
   Avatar.prototype.destroy = function () {
     this.stopSpeaking(true);
     this._clearItems();
+    this._clearShots();
     this._dropLook();
     this._dropBg();
     if (this.model) { try { this.model.destroy(); } catch (e) {} }
@@ -1152,6 +1155,7 @@
   Avatar.prototype.update = function (dt, now) {
     var t0 = performance.now();
     this._tickTransform(now);
+    if (this.shots.length) this._shotsTick(dt, now);
     this.alpha.cur = approach(this.alpha.cur, this.alpha.to, dt, this.alpha.rate / 3);
     if (Math.abs(this.alpha.cur - this.alpha.to) < 0.002) this.alpha.cur = this.alpha.to;
     this.node.alpha = this.alpha.cur;
@@ -1298,6 +1302,20 @@
         case 'lean_right': lz += -10 * a * env; lx += 9 * a * env; px += 0.6 * a * env; break;
       }
     }
+    // something thrown hit the head: it goes the way the thing was going and springs back; the eyes shut for a moment
+    // (kept apart as well - `knock` in the frame: a parameter the idle animation is moving takes the knock on top of it,
+    // see _inputLayer - or a model with an animated head would never be seen to be hit)
+    var flinch = 1, kax = 0, kay = 0, kaz = 0, klx = 0, kpx = 0;
+    for (gi = this.knocks.length - 1; gi >= 0; gi--) {
+      var kn = this.knocks[gi], ku = now - kn.t0;
+      if (ku > 1.5) { this.knocks.splice(gi, 1); continue; }
+      if (ku < 0) continue;
+      var ks = Math.exp(-ku * 6.5) * Math.cos(ku * 14) * Math.min(1, ku / 0.03) * kn.a;
+      kax += kn.x * 30 * ks; kay += -kn.y * 18 * ks; kaz += -kn.x * 12 * ks;
+      klx += kn.x * 7 * ks; kpx += kn.x * 0.6 * ks;
+      if (kn.flinch && ku < 0.26) flinch = Math.min(flinch, ku < 0.1 ? 0 : (ku - 0.1) / 0.16);
+    }
+    ax += kax; ay += kay; az += kaz; lx += klx; px += kpx;
     az += -fn.tilt * 12;
     ax += gz.hx * 24;
     ay += gz.hy * 14;
@@ -1314,6 +1332,7 @@
         }
       }
     }
+    bl = Math.min(bl, flinch);
     var breath = idle.breath !== false ? (Math.sin(t * Math.PI * 2 / 3.6 + (this.seed % 100)) + 1) / 2 : 0;
     var talking = lip && lip.level > 0.02;
     var mopen = Math.max(lip ? lip.open : 0, fn.mouth_open);
@@ -1325,7 +1344,9 @@
       eyeL: fn.eyes * bl * (1 - fn.wink_left), eyeR: fn.eyes * bl * (1 - fn.wink_right),
       Brows: fn.brows * 0.5 + browLift * 0.5,
       MouthSmile: fn.smile * 0.5 + (talking ? lip.form * 0.32 : 0), MouthX: fn.mouth_x,
-      MouthOpen: mopen, CheekPuff: fn.cheek, lip: lip, breath: breath, blink: bl
+      MouthOpen: mopen, CheekPuff: fn.cheek, lip: lip, breath: breath, blink: bl,
+      knock: this.knocks.length ? { FaceAngleX: kax + klx, FaceAngleY: kay, FaceAngleZ: kaz, FacePositionX: kpx,
+                                    BodyAngleX: kax * 0.2 + klx, BodyAngleY: kay * 0.2, BodyAngleZ: kaz * 0.2 } : null
     };
   };
 
@@ -1415,8 +1436,14 @@
       if (mp.cout) out = clamp(out, mp.lo, mp.hi);
       mp.s = mp.s == null ? out : approach(mp.s, out, dt, mp.tau);
       var val = mp.s, own1 = own[mp.idx];
-      if (own1 && own1.w > 0 && !(MOUTH_KEEP[mp.input] && (idleAnim || talking)) && !(idleAnim && FACE_KEEP[mp.input]))
-        val = lerp(val, cm.getParameterValueByIndex(mp.idx), own1.w);
+      if (own1 && own1.w > 0 && !(MOUTH_KEEP[mp.input] && (idleAnim || talking)) && !(idleAnim && FACE_KEEP[mp.input])) {
+        var mv = cm.getParameterValueByIndex(mp.idx), kd = F.knock && F.knock[mp.input];
+        if (kd) {                                          // a hit shows on top of the animation (put back after the update, like anything added)
+          if (!(mp.idx in base)) base[mp.idx] = mv;
+          mv = clamp(mv + kd * 0.6 / (mp.in1 - mp.in0) * (mp.o1 - mp.o0), this.P.min[mp.idx], this.P.max[mp.idx]);
+        }
+        val = lerp(val, mv, own1.w);
+      }
       // "use blinking" on a row whose input is not EyeOpenLeft/Right (a custom eye input the API holds):
       // the blink closes its output (toward out[0]) on top of that value. The standard eye rows get
       // their blink through the input itself (kind 'factor').
@@ -1900,6 +1927,7 @@
         if (this.png && c.name === 'bounce') this.png.hop(c.amount == null ? 1 : c.amount);
         this.gestures.push({ name: c.name, amount: c.amount == null ? 1 : c.amount, t0: now,
                                            dur: c.duration || { nod: 0.7, double_nod: 0.9, shake: 0.9, tilt: 1.4, bounce: 0.8, lean_left: 1.8, lean_right: 1.8, look_away: 1.6 }[c.name] || 1 }); break;
+      case 'throw': this._throw(c); break;
       case 'transform': {
         var t = c.transform || {};
         if (c.save) this.tr.override = null;
@@ -2162,6 +2190,142 @@
   };
 
   HA.Item = Item;
+
+  /* -------------------------------------------- things thrown at the avatar (the `throw` command) */
+
+  /* One thing in flight. It waits its turn (`t0`), flies in from off screen on a shallow arc to where the target is right
+     now (the head, or a pin point - it is followed while the head moves), knocks the avatar there, and drops away under
+     gravity. Everything random about it comes from the throw's seed, so every page that draws the avatar draws the same throw.
+     Drawn in stage space, just over the avatar. */
+  var SHOT_SPEED = 1700, SHOT_GRAVITY = 3000;                // stage px / s, px / s2
+
+  function Shot(av, c, i, item, t0) {
+    this.av = av; this.c = c; this.i = i; this.item = item; this.t0 = t0;
+    this.state = 'wait';
+    this.ready = false;
+    this.dead = false;
+    var seed = (c.seed || 1) + i * 131, r = function (k) { return hash(seed, k); };
+    var side = c.from || 'sides';
+    if (side === 'sides') side = r(1) < 0.5 ? 'left' : 'right';
+    else if (side === 'random') side = ['left', 'right', 'top'][Math.floor(r(1) * 3) % 3];
+    this.side = side;
+    this.r2 = r(2); this.jx = r(3) * 2 - 1; this.jy = r(4) * 2 - 1; this.r5 = r(6);
+    this.spin = (r(5) * 2 - 1) * 9;                           // rad / s
+    this.h = H * 0.25 * (c.size || 0.4);                      // (size 1 = a quarter of the stage's height, like an item)
+    this.pos = { x: 0, y: 0 }; this.vel = { x: 0, y: 0 }; this.from = null;
+    this.node = new PIXI.Container();
+    this.node.visible = false;
+    this.node.zIndex = av.node.zIndex + 0.045;
+    av.stage.root.addChild(this.node);
+    this._load();
+  }
+
+  Shot.prototype._load = async function () {
+    var meta = this.av.stage.items[this.item], disp = null;
+    try { disp = await loadDisplay(meta, meta.fps); } catch (e) { this.dead = true; return; }
+    if (!disp || this.dead) { if (disp) { try { disp.destroy(); } catch (e2) {} } this.dead = true; return; }
+    if (disp.anchor) disp.anchor.set(0.5);
+    var natH = (disp.texture ? disp.texture.height : disp.height) || 1;
+    disp.scale.set(this.h / natH);
+    this.node.addChild(disp);
+    this.ready = true;
+  };
+
+  Shot.prototype.tick = function (dt, now) {
+    if (this.dead) return;
+    if (!this.ready) { if (this.t0 < now) this.t0 = now; return; }      // (a picture still loading is thrown when it is there)
+    if (now < this.t0) return;
+    var av = this.av, n = this.node;
+    if (this.state === 'wait') {
+      var pad = this.h;
+      this.from = this.side === 'top' ? { x: W * (0.12 + 0.76 * this.r2), y: -pad }
+        : { x: this.side === 'left' ? -pad : W + pad, y: H * (0.1 + 0.5 * this.r2) };
+      this.state = 'fly';
+      n.visible = true;
+    }
+    if (this.state === 'fly') {
+      var tp = av._throwPoint(this.c.at), spread = 26 * (av.tr.cur.scale || 1);
+      var tx = tp.x + this.jx * spread, ty = tp.y + this.jy * spread;
+      var dx = tx - this.from.x, dy = ty - this.from.y, dist = Math.hypot(dx, dy) || 1;
+      var dur = clamp(dist / (SHOT_SPEED * (this.c.speed || 1)), 0.16, 1.4), u = (now - this.t0) / dur;
+      var arc = this.side === 'top' ? 0 : dist * 0.11;
+      if (u < 1) {
+        this.pos.x = this.from.x + dx * u;
+        this.pos.y = this.from.y + dy * u - arc * 4 * u * (1 - u);
+      } else {                                                   // the hit: which way it was going -> the knock, and the bounce
+        var vx = dx / dur, vy = (dy + 4 * arc) / dur, v = Math.hypot(vx, vy) || 1;
+        this.pos.x = tx; this.pos.y = ty;
+        av._knock(vx / v, vy / v, this.c.force == null ? 1 : this.c.force, this.c.flinch !== false, now);
+        av.stage.emit('event', { event: 'throw_hit', avatar: av.name, id: this.c.id, n: this.i, item: this.item, sound: this.c.sound || '' });
+        this.vel.x = -vx * (0.2 + 0.16 * this.r5) + this.jx * 140;
+        this.vel.y = -Math.abs(vy) * 0.15 - 420 - 260 * this.r5;
+        this.spin *= -1.7;
+        this.state = 'fall';
+        this.tHit = now;
+      }
+    } else if (this.state === 'fall') {
+      this.vel.y += SHOT_GRAVITY * dt;
+      this.pos.x += this.vel.x * dt;
+      this.pos.y += this.vel.y * dt;
+      var age = now - this.tHit;
+      n.alpha = clamp(1 - (age - 0.9) / 0.5, 0, 1);
+      if (age > 1.4 || this.pos.y > H + this.h * 2) { this.destroy(); return; }
+    }
+    n.rotation += this.spin * dt;
+    n.position.set(this.pos.x, this.pos.y);
+  };
+
+  Shot.prototype.destroy = function () {
+    this.dead = true;
+    try { this.node.destroy({ children: true }); } catch (e) {}
+  };
+
+  HA.Shot = Shot;
+
+  /* the throw arrives: one Shot per thing, `interval` seconds apart; which item each one is comes from the seed */
+  Avatar.prototype._throw = function (c) {
+    var lib = this.stage.items || {}, ids = (c.items || []).filter(function (id) { return lib[id] && lib[id].ok && lib[id].kind !== 'live2d'; });
+    if (!ids.length) return;
+    var n = clamp(c.count || 1, 1, 60), now = nowSec();
+    for (var i = 0; i < n && this.shots.length < 200; i++) {
+      this.shots.push(new Shot(this, c, i, ids[Math.floor(hash((c.seed || 1) + 17, i) * ids.length) % ids.length], now + i * (c.interval || 0)));
+    }
+  };
+
+  Avatar.prototype._shotsTick = function (dt, now) {
+    for (var i = this.shots.length - 1; i >= 0; i--) {
+      var s = this.shots[i];
+      s.tick(dt, now);
+      if (s.dead) this.shots.splice(i, 1);
+    }
+  };
+
+  Avatar.prototype._clearShots = function () {
+    this.shots.forEach(function (s) { s.destroy(); });
+    this.shots = [];
+  };
+
+  /* where a throw is aimed, on the stage (px): the model's pin point `at`, else its head (`body`: its middle) */
+  Avatar.prototype._throwPoint = function (at) {
+    if (at && at !== 'head' && at !== 'body') {
+      var pin = this.anchorPin(at), f = pin && this.pinFrame(pin);
+      if (f) return mApply(nodeMatrix(this.node), f.x, f.y);
+    }
+    var b = null;
+    try { b = this.model ? this.model.getBounds() : null; } catch (e) {}
+    if (!b || !(b.width > 0)) return { x: this.tr.cur.x / 100 * W, y: this.tr.cur.y / 100 * H };
+    var s = this.stage.scale || 1, r = this.stage.root.position;
+    return { x: (b.x + b.width / 2 - r.x) / s, y: (b.y + b.height * (at === 'body' ? 0.5 : 0.22) - r.y) / s };
+  };
+
+  /* a hit: the head is knocked the way the thing was going (x, y: its direction on the stage, a unit vector) and springs back -
+     see _drive. A mirrored avatar's head turns the other way for the same turn of its parameters. */
+  Avatar.prototype._knock = function (x, y, force, flinch, now) {
+    if (!(force > 0)) return;
+    var m = nodeMatrix(this.node), mirrored = m.a * m.d - m.b * m.c < 0;
+    if (this.knocks.length >= 16) this.knocks.shift();
+    this.knocks.push({ t0: now, x: mirrored ? -x : x, y: y, a: force, flinch: !!flinch });
+  };
 
   /* -------------------------------------------- PNGtubers */
 

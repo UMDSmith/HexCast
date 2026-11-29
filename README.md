@@ -43,7 +43,7 @@ set of OBS browser-source overlays from a web control panel. **That is all you
 get on a fresh download** — one tab, **Soundboard**, and a **+** next to it.
 
 Everything else is a **plugin** you add with one click from that **+** tab:
-Twitch, Bot-Free Redeems, Chat Timers, Giveaways, Music, Avatars, Discord, Clips, Countdown, Games and Ticker. Each is
+Twitch, Bot-Free Redeems, Chat Timers, Giveaways, Music, Avatars, Discord, Clips, Countdown, Games, Ticker and Chips. Each is
 self-contained, with its own overlay and settings panel, and gets its own tab in
 the top bar once installed. Add as many or as few as you like; none of them
 changes how the soundboard behaves, and a plugin you never install costs you
@@ -227,7 +227,8 @@ VTube Studio without face tracking: **the bot is the tracker**. Any number of
 models on screen, each addressed by a name (`main`, `guest` …), placed by dragging
 and scrolling in a live preview that is the OBS renderer itself. Between commands
 each one stays alive — blinking, breathing, idle sway, wandering eyes, head motion
-while talking.
+while talking. Viewers can **throw things** at one: pictures you pick fly in, knock
+its head and drop away, with a sound at each hit.
 
 **What a bot can do.** Speak a line (it hands over the audio; the overlay plays it
 with **advanced lipsync** — vowel shapes, VTube Studio's `VoiceA`…`VoiceO`), or
@@ -403,6 +404,20 @@ the queue. Feeds can also come from `config/ticker_feeds.json`, which is
 watched and reloaded within a second, or from a polled JSON URL. See
 [docs/ticker.md](docs/ticker.md).
 
+### 🏷️ Chips *(plugin)*
+
+**What it does.** Small labels you put anywhere on the screen, each with an
+optional countdown: `RAID 4:12`, `DOUBLE XP 0:45`, `BRB`. Add them in the panel
+or let a bot send them, then drag each one to its spot on a live preview. You
+can style the font, the chip's background and border, and the list of default
+colors a chip takes when it isn't given one.
+
+**How it works.** Every chip has its own spot, remembered by the chip's name,
+so a chip that comes back later lands where you put it; chips nobody has placed
+stack under a marker you can move. Countdowns run in the overlay from the
+chip's end time, so a bot only sends the list when it changes, and a chip drops
+off by itself at 0:00. See [docs/chips.md](docs/chips.md).
+
 ---
 
 ## Install, upgrade & uninstall
@@ -449,7 +464,7 @@ Leave the launcher window open while you stream; close it to stop Hexcast.
 4. Select the source and press **Ctrl+F** to fit.
 
 Each plugin you add brings its own browser source (e.g. `/ytm/overlay`,
-`/twitch/chat`, `/countdown/overlay`, `/games/overlay`, `/ticker/overlay`); its panel shows the
+`/twitch/chat`, `/countdown/overlay`, `/games/overlay`, `/ticker/overlay`, `/chips/overlay`); its panel shows the
 exact URL.
 
 ### Add plugins
@@ -780,6 +795,17 @@ GET|POST /ticker/api/feed/{name}/remove?key=… · clear · enable?on=0 · refre
 GET      /ticker/api/items · feeds · status   ·   GET|POST /ticker/api/show · hide · config
 ```
 
+**Chips** (`/chips/api/…`; the full list is in [docs/chips.md](docs/chips.md#api)):
+
+```
+PUT|POST /chips/api/chips  {"chips":[{"label":"RAID","ends_at":1764122400.0,"color":"#22d3ee"}, ...]}
+                                                     → replace the list ([] clears); "seconds":300 instead of ends_at; no time = plain label
+GET      /chips/api/chips                            → the chips on screen now + the server's clock
+GET|POST /chips/api/set?label=BRB&seconds=300        → add or change one chip   ·   remove?label=BRB · clear
+GET|POST /chips/api/place?label=BRB&x=80&y=5         → move a chip (percent of the screen) and remember the spot
+GET      /chips/api/status   ·   GET|POST /chips/api/show · hide · config
+```
+
 ### Supported media formats
 
 - **Audio:** `.mp3`, `.wav`, `.ogg`, `.m4a`, `.flac`, `.opus`
@@ -822,11 +848,11 @@ hexcast/
 ├── hexcast_core/              # the plugin system (manifest, installer, store API) + the Memory page's numbers
 ├── static/                    # the core's web files: control panel, top bar, the + store page, settings, memory, help
 ├── catalog/                   # every plugin that ships with Hexcast — what the + tab installs from
-│   ├── twitch/  twitch_core/  bot_free_redeems/  chat_timers/  giveaways/  music/  avatar/  discord/  clips/  countdown/  ticker/  ytdlp/
+│   ├── twitch/  twitch_core/  bot_free_redeems/  chat_timers/  giveaways/  music/  avatar/  discord/  clips/  countdown/  ticker/  chips/  ytdlp/
 │   └── games/  games_roulette/  games_craps/  games_russian/  games_trivia/  games_hexfall/  games_climb/  games_blackjack/  games_derby/
 │                              #   each: plugin.json, its Python, static/ (panel + overlay), help.html, requirements.txt
 ├── plugins/                   # the plugins you installed (a copy of their catalog folder; gitignored)
-├── docs/                      # plugins.md + one doc per plugin: twitch, music, avatar, discord, clips, countdown, games, craps, ticker …
+├── docs/                      # plugins.md + one doc per plugin: twitch, music, avatar, discord, clips, countdown, games, craps, ticker, chips …
 ├── tools/                     # build_catalog.py (make a remote plugin catalog)
 ├── tests/                     # pytest suite for the plugin system
 ├── config/                    # settings, tokens, playlists, games tables + ledger (gitignored)
@@ -858,7 +884,7 @@ can hand-edit the JSON; the watcher ignores `.json` writes.
 
 - **Repository & downloads:** <https://github.com/UMDSmith/hexcast>
 - **Plugins:** [how plugins work & how to write one](docs/plugins.md)
-- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md)
+- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md)
 - **License:** MIT — see [LICENSE](LICENSE)
 
 <p align="center">

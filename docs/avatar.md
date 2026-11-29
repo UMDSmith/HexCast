@@ -36,7 +36,7 @@ That source shows the avatars on the **main overlay** — all of them, until you
 - **The live preview** is the same renderer as OBS, so what you see is what is on stream. **Drag** an avatar to move it, **scroll** to zoom around the cursor, drag the **dot** above it to rotate, **double-click** to reset; hold **Shift** to snap. Items drag and scroll the same way. The bar above it shows the OBS source's frame rate and what each avatar costs.
 - **Avatars** are named slots — `main`, `guest`, `cat` … — each showing a model. The name is what your bot uses. There is no limit on how many; the same model can be on two avatars. Chips above the preview select one (the ones on the overlay you are looking at); **Bring forward** / **Send back** change which is in front of the others on its overlay.
 - **Overlays** are the row above the chips: one tab per OBS source, a green dot when that source is connected, **+ Overlay** to add one. The preview shows the selected overlay only.
-- **The inspector** (right) for the selected avatar: Placement · Face & Mood (emotion, expression, motion and gesture buttons, a look-at pad, the emotion table) · Mouth (lipsync source, meters, tuning, "learn this voice") · Idle · Parameters (every parameter of the model, live; drag one to take it over) · Items (props, and the model's **pin points**) · Clips (Soundboard GIFs locked to this avatar) · Colors · Light (lights and the outline) · Background · API (ready-made calls for this avatar). **Placement** also holds **Hang from another avatar**.
+- **The inspector** (right) for the selected avatar: Placement · Face & Mood (emotion, expression, motion and gesture buttons, a look-at pad, the emotion table) · Throw (what viewers can throw at it, and how hard it hits) · Mouth (lipsync source, meters, tuning, "learn this voice") · Idle · Parameters (every parameter of the model, live; drag one to take it over) · Items (props, and the model's **pin points**) · Clips (Soundboard GIFs locked to this avatar) · Colors · Light (lights and the outline) · Background · API (ready-made calls for this avatar). **Placement** also holds **Hang from another avatar**.
 - **Lock** an avatar so it can't be dragged by accident; untick **Visible** to take it off stream.
 - **Activity** at the bottom lists what bots asked for and what happened on stream (speech started / ended, motion finished, errors). A bot that streams `params` (or `release`) many times a second gets one line per avatar every few seconds — `x104 (26/s): MyHeadX, MyMouthOpen` — instead of one per message.
 
@@ -166,6 +166,50 @@ A **pin point** is a *named* spot on a model's art — `head_top`, `left_hand`, 
 Anything can then be glued to a pin point by name: an item (its **Pin point** menu, or `"anchor": "head_top"` in `item_add` / `item_update`), another avatar ([below](#hanging-one-avatar-from-another)) and a Soundboard clip ([below](#soundboard-clips-on-a-model)). A bot never needs the art mesh ids or triangles — only the name, which `GET /avatar/api/avatars/<name>/info` lists as `anchors`. A name the model lacks is an error that lists the ones it has, and a pin point that disappears (the avatar now shows another model) lets what hangs from it fall back to the spot given as `x` / `y`. Names match without regard to case.
 
 A PNGtuber has pin points too: they are glued to the layer under the click and follow its bounce and wobble.
+
+## Throwing things at an avatar
+
+Viewers love to throw things at a streamer. The **Throw** tab sets it up for an avatar, and a bot (or a redeem, a cheer,
+a chat command - whatever calls the API) does the throwing: each thing flies in from off screen, hits the avatar, **knocks
+its head** the way the thing was going, and drops away.
+
+1. Put the pictures to throw in the item library (the **Items** box under the avatar list): a tomato, a pillow, a
+   rubber duck. Pictures, GIFs and frame animations can be thrown; a Live2D item cannot.
+2. On the avatar's **Throw** tab tick the ones that may be thrown. One is picked at random for each thing in a throw.
+3. Press **Throw one**, **Throw 10** or **Throw 40** to try it in the preview.
+
+The tab's settings are what a throw uses when the call doesn't say otherwise:
+
+| Setting | |
+| --- | --- |
+| **Size** | 1 = a quarter of the screen's height, like an item |
+| **Knock** | how hard a hit pushes the head; 0 leaves it still |
+| **Speed** | how fast things fly |
+| **Comes from** | left or right (picked for each thing), the left, the right, above, or anywhere |
+| **Aimed at** | the head, the middle of the model, or one of the model's [pin points](#pin-points) - the aim follows the spot while the model moves |
+| **Flinch** | the eyes shut for a moment at each hit |
+| **Hit sound** | a Soundboard sound played at each hit |
+
+The knock is head movement like a gesture's, so it works on a Live2D model (its head and body angle parameters, through
+the model's own mappings) and on a PNGtuber (the whole picture is shoved and tilts). Hits add up: forty tomatoes shake
+the head a lot more than one.
+
+The **hit sound** plays on the Soundboard overlay when the OBS source showing the avatar reports the hit, so both
+browser sources have to be in the scene, and the tab's preview alone makes no sound. A sound with a cooldown set on the
+Soundboard plays once per cooldown, not once per hit.
+
+From a bot:
+
+```bash
+# ten things, with the avatar's own Throw settings
+curl -X POST http://localhost:4747/avatar/api/avatars/main/throw -H "Content-Type: application/json" -d '{"count": 10}'
+
+# one big pillow from the left at the pin point "nose", no sound
+curl -X POST http://localhost:4747/avatar/api/avatars/main/throw -H "Content-Type: application/json" \
+  -d '{"item": "pillow", "size": 1.2, "force": 2, "from": "left", "at": "nose", "sound": ""}'
+```
+
+Nothing is saved by a throw, and it needs no bot at all to try: the tab's buttons send the same call.
 
 ## Hanging one avatar from another
 
@@ -325,6 +369,7 @@ For values every frame (your own lipsync, head motion from a tracker of your own
 | `POST …/face` | `{"smile": 0.6, "brows": 0.3, "eyes": 0.9, "for": 3}` or `{"release": true}` |
 | `POST …/look` | `{"x": 0.7, "y": 0.2}`, `{"at": "camera"}`, `{"stage_x": 85, "stage_y": 30}`, `"head": 1`, `"for": 4`, `"speed": 1`, or `{"release": true}` |
 | `POST …/gesture` | `{"name": "nod", "amount": 1, "duration": 0.7}` |
+| `POST …/throw` | `{"count": 10}` throws with the avatar's own [Throw settings](#throwing-things-at-an-avatar). Any of them can be sent instead: `"item"` or `"items": [...]` (ids of the item library; one is picked per thing), `"count"` (1-60), `"interval"` (seconds between things, 0.09), `"size"`, `"force"` (0-3; the knock), `"speed"`, `"from"` (`sides`, `left`, `right`, `top`, `random`), `"at"` (`head`, `body` or a pin point), `"sound"` (a Soundboard sound per hit, `""` for none), `"flinch"`. The answer has the throw's `id`. |
 | `POST …/transform` | `{"x": 70, "y": 55, "scale": 1.2, "rotation": 0, "flip": false, "duration": 1, "ease": "out"}`; `by_x` / `by_y` / `by_scale` / `by_rotation` move relative; `"save": true` keeps it; `{"reset": true}` goes back to the saved placement |
 | `POST …/show` · `POST …/hide` | `{"fade": 0.4, "save": false}`; `POST …/visible` `{"state": "on"\|"off"\|"toggle"}` (or `{"visible": false}`) does the same, and `toggle` flips whatever it is now. The answer has `visible`. Without `save` it's for now: the saved **Visible** setting comes back when Hexcast restarts. Over the WebSocket: `{"cmd": "visible", "avatar": "main", "state": "toggle"}` |
 | `POST …/speak` | the audio: a multipart file field `audio`, the raw bytes as the body, or JSON `{"url": "https://…"}` / `{"audio_b64": "…"}`; options `volume` (0–2), `text` (for the log), `interrupt` (stop what is playing; otherwise lines queue), `wait=1` (answer when the line has finished) |
@@ -452,6 +497,7 @@ Every connected bot gets every event, for every avatar, including what someone d
 | `speech_error` | `id`, `duration`, `error` | it didn't: `stopped` (`stop_speaking`, or a line with `interrupt`), or the audio could not be played |
 | `motion_start` | `id`, `name` | a motion from a `motion` call (`id` is the call's answer's) or from an emotion (no `id`) begins |
 | `motion_end` | `id`, `name`, `reason` | it is over: `finished` (it ran out, back to idle), `replaced` (another motion took over; its `motion_start` comes right after) or `stopped` (`stop_motion`). A motion plays once unless the call said `loop`; a looping one ends only when replaced or stopped |
+| `throw_hit` | `id`, `n`, `item`, `sound` | one thing of a `throw` hit the avatar (`id`: the throw's, from the call's answer; `n`: which thing, from 0) |
 | `loaded` | `model` | a model has loaded on an overlay (after `reload`, a model change, or an OBS source opening) |
 | `error` | `message` | an overlay couldn't do something: an unknown expression or motion, a model or item that failed to load |
 

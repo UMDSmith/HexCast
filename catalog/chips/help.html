@@ -1,0 +1,25 @@
+<section id="chips">
+<div class="card">
+  <h2>Chips <span class="tag">/chips</span></h2>
+  <p class="hint">Small labels you put anywhere on the screen (<code>/chips/overlay</code>, 1920×1080), each
+    with an optional countdown: <b>RAID 4:12</b>, <b>BRB</b>. Add them in the panel or let a bot send them.
+    Every chip has its own spot: drag it on the panel's live preview and the spot is remembered by the
+    chip's name, so it lands there next time too. A chip nobody has placed stacks under the panel's
+    <b>New chips land here</b> marker. Countdowns run in the overlay from <code>ends_at</code>, so a bot
+    only sends when the list changes, and a chip that reaches 0:00 drops off by itself. A chip with no
+    color takes the next one from the panel's default colors. Details: <code>docs/chips.md</code>.</p>
+  <table class="api">
+    <tr><td>PUT|POST /chips/api/chips</td><td><code>{"chips": [...]}</code> replaces the list; an empty list clears the screen. Each chip: <code>label</code>; <code>ends_at</code> (Unix seconds) or <code>seconds</code> (from now), or neither for no time; optional <code>color</code>, <code>x</code> + <code>y</code> (percent of the screen, top-left corner) and <code>id</code>.</td></tr>
+    <tr><td>GET /chips/api/chips</td><td>the chips on screen now, plus <code>now</code> (this server's clock)</td></tr>
+    <tr><td>GET|POST /chips/api/set</td><td>add one chip or change the one with the same <code>id</code> / <code>label</code>; the rest stay. Same fields; what you leave out of a change is kept.</td></tr>
+    <tr><td>GET|POST /chips/api/remove · clear</td><td>take one off by <code>label</code> or <code>id</code> · take them all off</td></tr>
+    <tr><td>GET|POST /chips/api/place</td><td><code>label</code> or <code>id</code>, with <code>x</code> and <code>y</code>: move it and remember the spot. Without them: forget the spot (back to the stack).</td></tr>
+    <tr><td>GET|POST /chips/api/show · hide</td><td>show or hide every chip</td></tr>
+    <tr><td>GET /chips/api/status</td><td>overlays connected, <code>visible</code>, chip count</td></tr>
+    <tr><td>GET|POST /chips/api/config</td><td>the look: merge-and-save any subset of keys (<code>colors</code> is the default palette)</td></tr>
+  </table>
+  <pre>curl -X PUT http://localhost:4747/chips/api/chips -H "Content-Type: application/json" -d "{\"chips\":[{\"label\":\"RAID\",\"seconds\":252},{\"label\":\"BRB\"}]}"
+curl "http://localhost:4747/chips/api/set?label=BRB&amp;seconds=300"
+curl "http://localhost:4747/chips/api/remove?label=BRB"</pre>
+</div>
+</section>

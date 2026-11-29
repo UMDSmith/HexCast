@@ -2307,3 +2307,110 @@ def test_spout_output_per_overlay_is_switched_saved_and_drawn_by_a_hidden_page(a
             ws.receive_text()
     assert av.post("/avatar/api/spout", json={"browser": "C:/no/such/browser.exe"}).status_code == 400
     assert av.post("/avatar/api/spout/nowhere", json={"state": "on"}).status_code == 404
+
+
+# ---------------------------------------------------------------- things thrown at an avatar (1.12)
+
+def test_throw_settings_and_the_command(av):
+    rock = av.post("/avatar/api/items/upload", files={"file": ("Rock.png", _png(40, 20), "image/png")}).json()["item"]["id"]
+    duck = av.post("/avatar/api/items/upload", files={"file": ("Rubber Duck.png", _png(30, 30), "image/png")}).json()["item"]["id"]
+    a = av.post("/avatar/api/avatars", json={"name": "main"}).json()["avatar"]
+    assert a["throw"] == {"items": [], "size": 0.4, "force": 1.0, "speed": 1.0, "from": "sides", "at": "", "sound": "", "flinch": True}
+    r = av.post("/avatar/api/avatars/main/throw", json={})
+    assert r.status_code == 404 and "Throw tab" in r.json()["error"]                    # nothing picked, nothing sent
+    assert av.post("/avatar/api/avatars/main/throw", json={"item": "nope"}).status_code == 404
+    assert av.post("/avatar/api/avatars/main/throw", json={"item": rock, "from": "below"}).status_code == 400
+    assert av.post("/avatar/api/avatars/main/throw", json={"items": rock}).status_code == 400
+    assert av.post("/avatar/api/avatars/main/throw", json={"item": rock, "at": "nose"}).status_code == 404   # no model: no pin points
+
+    with av.websocket_connect("/avatar/ws/render") as ws:
+        ws.receive_json()
+        r = av.post("/avatar/api/avatars/main/throw", json={"item": rock, "count": 500, "at": "Head", "sound": "bonk", "force": 9}).json()
+        assert r["ok"] and r["items"] == [rock] and r["count"] == 60 and r["at"] == "head" and r["force"] == 3
+        assert (r["size"], r["speed"], r["from"], r["sound"], r["flinch"], r["interval"]) == (0.4, 1.0, "sides", "bonk", True, 0.09)
+        msg = ws.receive_json()
+        assert msg["type"] == "cmd" and msg["cmd"] == "throw" and msg["id"] == r["id"] and msg["seed"] == r["seed"] > 0
+
+    # the avatar's own settings are what a bare throw uses; a setting sent wins for that throw only
+    a = av.post("/avatar/api/avatars/main", json={"throw": {"items": [duck, rock, "gone", duck], "size": 0.8, "from": "top", "sound": "squeak",
+                                                            "at": "nose", "force": 2, "speed": 99, "flinch": False}}).json()["avatar"]
+    assert a["throw"] == {"items": [duck, rock, "gone"], "size": 0.8, "force": 2.0, "speed": 4.0, "from": "top", "at": "nose",
+                          "sound": "squeak", "flinch": False}
+    r = av.post("/avatar/api/avatars/main/throw", json={"count": 3}).json()
+    assert r["items"] == [duck, rock] and (r["size"], r["from"], r["sound"], r["force"], r["flinch"]) == (0.8, "top", "squeak", 2.0, False)
+    assert r["at"] == ""                                                               # the saved pin point is not this model's: the head
+    r = av.post("/avatar/api/avatars/main/throw", json={"sound": "", "size": 0.2, "interval": 0}).json()
+    assert (r["sound"], r["size"], r["interval"], r["count"]) == ("", 0.2, 0.0, 1)
+    assert av.get("/avatar/api/avatars/main").json()["avatar"]["throw"]["size"] == 0.8    # a throw saves nothing
+    av.post("/avatar/api/avatars/main", json={"throw": {"size": 0.5}})                  # one setting: the others stay
+    assert av.get("/avatar/api/avatars/main").json()["avatar"]["throw"]["items"] == [duck, rock, "gone"]
+    av.post(f"/avatar/api/items/{duck}/delete")                                          # deleting an item takes it out of the throw
+    assert av.get("/avatar/api/avatars/main").json()["avatar"]["throw"]["items"] == [rock, "gone"]
+    assert "throw" in av.mod.COMMANDS and any("/throw" in line for line in av.get("/avatar/api").json()["routes"])
+
+
+def test_a_hit_plays_the_throws_sound_once(av, monkeypatch):
+    played = []
+
+    def fake_task(coro):
+        coro.close()
+        played.append(1)
+
+        class T:
+            def add_done_callback(self, fn):
+                pass
+        return T()
+
+    monkeypatch.setattr(av.mod.asyncio, "create_task", fake_task)
+    av.mod._HITS_HEARD.clear()
+    monkeypatch.setattr(av.mod, "_last_hit_sound", 0.0)
+    clock = {"t": 5000.0}
+    monkeypatch.setattr(av.mod.time, "time", lambda: clock["t"])
+    hit = {"event": "throw_hit", "id": "t1", "n": 0, "sound": "bonk"}
+    av.mod._hit_sound(hit)
+    av.mod._hit_sound(hit)                                         # a second OBS source drawing the same overlay
+    assert len(played) == 1
+    av.mod._hit_sound({**hit, "n": 1})                              # the next thing, in the same instant: too soon
+    assert len(played) == 1
+    clock["t"] += 0.1
+    av.mod._hit_sound({**hit, "n": 2})
+    av.mod._hit_sound({**hit, "n": 3, "sound": ""})                 # a throw with no sound
+    assert len(played) == 2
+
+
+@pytest.fixture(scope="module")
+def thrown():
+    """avatar_engine.js under node (tests/avatar_engine_throw.js): a knock through a model's mappings, and a throw of three."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, str(HERE / "avatar_engine_throw.js"), str(ROOT / "catalog" / "avatar" / "static" / "avatar_engine.js")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_a_hit_knocks_the_head_and_it_comes_back(thrown):
+    k, m = thrown["knock"], thrown["mirrored"]
+    assert k["rest"] == {"x": 0, "eye": 1}
+    assert 8 < k["far"] < 30 and -k["far"] * 0.7 < k["back"] < 0      # pushed the way the thing went, a smaller swing back
+    assert abs(k["end"]) < 0.01 and k["left"] == 0                    # and still again
+    assert k["eye"] < 0.2 and k["eyeEnd"] > 0.99                      # the flinch
+    assert m["far"] == pytest.approx(-k["far"])                       # a mirrored avatar's parameters turn the other way
+
+
+def test_a_hit_shows_on_top_of_an_idle_animation_that_moves_the_head(thrown):
+    o = thrown["owned"]
+    assert o["before"] == pytest.approx(6, abs=0.01)                  # the animation has the parameter
+    assert 6 + 8 < o["far"] < 30 and o["low"] < 6                        # the knock on top of it, and the swing back
+    assert o["after"] == pytest.approx(6, abs=0.05)                   # then the animation's value again
+    assert o["peak"] <= 30 and abs(o["rest"] - 6) < 0.01                  # nothing piles up when the animation stops mid-hit
+
+
+def test_a_throw_flies_in_hits_once_each_and_is_gone(thrown):
+    t = thrown["throw"]
+    assert t["made"] == 3 and t["nodes"] == 3 and t["items"] == 0 and t["gone"] is True
+    assert [(e["event"], e["n"], e["id"], e["item"], e["sound"]) for e in t["events"]] == [("throw_hit", n, "t1", "rock", "bonk") for n in range(3)]
+    assert t["events"][0]["after"] > 0.3 and t["events"][2]["after"] - t["events"][0]["after"] == pytest.approx(0.2, abs=0.06)
+    assert t["knocks"] == 3 and all(x > 0.5 and down for x, down in t["dirs"])          # from the left: knocked to the right
+    assert all(abs(x - 1000) < 40 and abs(y - 332) < 40 for x, y in t["hitAt"])         # at the head

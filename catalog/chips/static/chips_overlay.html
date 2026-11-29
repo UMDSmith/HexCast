@@ -1,0 +1,238 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HexCast chips</title>
+<style>
+  html,body{margin:0;padding:0;background:transparent;overflow:hidden;height:100%;width:100%;}
+  /* Fixed 1920x1080 design stage, scaled to fill the browser source so px sizes
+     and % positions scale together at any size. */
+  #stage{
+    position:absolute; top:0; left:0; width:1920px; height:1080px; transform-origin:top left;
+    opacity:0; transition:opacity .45s ease;
+    font-family:var(--font), 'Segoe UI', system-ui, sans-serif;
+    font-size:var(--size,34px); font-weight:var(--weight,700);
+    letter-spacing:var(--tracking,0px); text-transform:var(--case,none);
+  }
+  #stage.show{ opacity:var(--opacity,1); }
+
+  .chip{
+    position:absolute; left:0; top:0; box-sizing:border-box;
+    display:flex; align-items:center; gap:.4em; white-space:nowrap; line-height:1.15;
+    padding:var(--pad-y,8px) var(--pad-x,18px); border-radius:var(--radius,12px);
+    border:var(--border-w,0px) solid var(--c,#fff);
+    color:var(--c,#fff); font-variant-numeric:tabular-nums;
+    -webkit-text-stroke:var(--stroke,0px) var(--stroke-color,#000);
+    paint-order:stroke fill; text-shadow:var(--shadow,none);
+    animation:chip-in .3s ease backwards;
+  }
+  .chip.bg-solid{ background:var(--panel-bg); }
+  .chip.bg-glass{
+    background:var(--panel-bg);
+    backdrop-filter:blur(var(--bg-blur,8px)) saturate(1.35);
+    -webkit-backdrop-filter:blur(var(--bg-blur,8px)) saturate(1.35);
+  }
+  .chip .t{ color:var(--time-fg,#fff); }
+  .chip .l:empty, .chip .t:empty{ display:none; }
+  @keyframes chip-in{ from{ opacity:0; transform:translateY(6px); } }
+
+  /* the panel's preview (?preview=1): chips and the landing spot can be dragged */
+  #home{ display:none; }
+  body.edit #stage{ opacity:1; }
+  body.edit #stage.hidden .chip{ opacity:.45; }
+  body.edit .chip{ cursor:move; outline:2px dashed rgba(78,161,255,.9); outline-offset:4px; touch-action:none; user-select:none; }
+  body.edit .chip.drag{ outline-color:#fff; animation:none; }
+  body.edit #home{
+    display:block; position:absolute; left:0; top:0; transform:translateY(-100%);
+    font:700 20px/1 'Segoe UI',system-ui,sans-serif; letter-spacing:.06em; text-transform:uppercase;
+    color:#8dc4ff; background:rgba(10,10,14,.85); border:2px dashed #4ea1ff; border-bottom-style:solid;
+    border-radius:6px 6px 6px 0; padding:7px 10px; cursor:move; white-space:nowrap;
+    touch-action:none; user-select:none; text-shadow:none; -webkit-text-stroke:0;
+  }
+</style></head>
+<body>
+<div id="stage"><div id="home">New chips land here ↓</div></div>
+<script>
+var stage = document.getElementById('stage');
+var homeEl = document.getElementById('home');
+var EDIT = /[?&]preview=1/.test(location.search);
+if(EDIT) document.body.classList.add('edit');
+var CFG = null;
+var CHIPS = [];         // the server's list: {id, label, ends_at, color, x, y, slot}
+var OFFSET = 0;         // server clock minus this machine's, in seconds
+var ELS = {};           // chip id -> element
+
+// Scale px sizes as if the source were 1920x1080, but stretch the stage itself to
+// cover the whole window, so % placement reaches edge to edge even when the source
+// isn't exactly 16:9 (a browser tab, a cropped source).
+function fitStage(){
+  var s = Math.min(window.innerWidth/1920, window.innerHeight/1080) || 1;
+  stage.style.width = (window.innerWidth / s) + 'px';
+  stage.style.height = (window.innerHeight / s) + 'px';
+  stage.style.transform = 'scale(' + s + ')';
+  render();
+}
+window.addEventListener('resize', fitStage);
+
+function loadFont(name){
+  if(!name) return;
+  var id = 'font-' + name.replace(/[^a-z0-9]/gi,'');
+  if(document.getElementById(id)) return;
+  var l = document.createElement('link');
+  l.id = id; l.rel = 'stylesheet';
+  l.href = 'https://fonts.googleapis.com/css2?family=' +
+           encodeURIComponent(name).replace(/%20/g,'+') +
+           ':wght@400;500;600;700;800;900&display=swap';
+  document.head.appendChild(l);
+}
+function hexToRgba(hex, alpha){
+  var h = String(hex || '#000000').replace('#','');
+  if(h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+  var n = parseInt(h, 16);
+  if(isNaN(n)) return 'rgba(0,0,0,' + alpha + ')';
+  return 'rgba(' + ((n>>16)&255) + ',' + ((n>>8)&255) + ',' + (n&255) + ',' + alpha + ')';
+}
+
+function applyConfig(cfg){
+  CFG = cfg;
+  var r = document.documentElement.style;
+  loadFont(cfg.font_family);
+  r.setProperty('--font', '"' + cfg.font_family + '"');
+  r.setProperty('--size', cfg.font_size + 'px');
+  r.setProperty('--weight', cfg.font_weight);
+  r.setProperty('--tracking', (cfg.letter_spacing || 0) + 'px');
+  r.setProperty('--case', cfg.uppercase ? 'uppercase' : 'none');
+  r.setProperty('--time-fg', cfg.time_color || '#fff');
+  r.setProperty('--stroke', cfg.outline ? (cfg.outline_width || 0) + 'px' : '0px');
+  r.setProperty('--stroke-color', cfg.outline_color || '#000');
+  r.setProperty('--shadow', cfg.shadow ? '0 2px 6px rgba(0,0,0,.85)' : 'none');
+  r.setProperty('--radius', (cfg.radius || 0) + 'px');
+  r.setProperty('--pad-x', (cfg.pad_x || 0) + 'px');
+  r.setProperty('--pad-y', (cfg.pad_y || 0) + 'px');
+  r.setProperty('--border-w', (cfg.border_width || 0) + 'px');
+  r.setProperty('--panel-bg', hexToRgba(cfg.bg_color, cfg.bg_opacity));
+  r.setProperty('--bg-blur', (cfg.bg_blur || 0) + 'px');
+  r.setProperty('--opacity', cfg.opacity == null ? 1 : cfg.opacity);
+  stage.classList.toggle('show', !!cfg.visible);
+  stage.classList.toggle('hidden', !cfg.visible);
+  render();
+}
+
+function now(){ return Date.now() / 1000 + OFFSET; }
+function fmt(left){
+  var s = Math.max(0, Math.ceil(left));
+  var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  return (h ? h + ':' + (m < 10 ? '0' : '') + m : m) + ':' + (ss < 10 ? '0' : '') + ss;
+}
+function colorOf(c){
+  if(c.color) return c.color;
+  var pal = (CFG && CFG.colors && CFG.colors.length) ? CFG.colors : ['#22d3ee', '#4ade80', '#a78bfa'];
+  return pal[(c.slot || 0) % pal.length];
+}
+function clamp(v, lo, hi){ return Math.max(lo, Math.min(Math.max(lo, hi), v)); }
+
+// ---- draw: called on every message and a few times a second for the countdowns ----
+function render(){
+  if(!CFG) return;
+  var t = now(), W = stage.offsetWidth, H = stage.offsetHeight, seen = {};
+  var bg = CFG.bg_style && CFG.bg_style !== 'none' ? ' bg-' + CFG.bg_style : '';
+  var stackY = CFG.home_y / 100 * H, gap = +CFG.stack_gap || 0;
+  CHIPS.forEach(function(c){
+    if(c.ends_at != null && c.ends_at <= t) return;            // ran out: it drops off by itself
+    seen[c.id] = true;
+    var el = ELS[c.id];
+    if(!el){
+      el = ELS[c.id] = document.createElement('div');
+      el.innerHTML = '<span class="l"></span><span class="t"></span>';
+      el._l = el.firstChild; el._t = el.lastChild;
+      stage.appendChild(el);
+      if(EDIT) makeDraggable(el, 0, dropChip);
+    }
+    el._chip = c;
+    var cls = 'chip' + bg + (el._drag ? ' drag' : '');
+    if(el.className !== cls) el.className = cls;
+    var col = colorOf(c);
+    if(el._col !== col){ el._col = col; el.style.setProperty('--c', col); }
+    if(el._l.textContent !== c.label) el._l.textContent = c.label;
+    var time = c.ends_at == null ? '' : fmt(c.ends_at - t);
+    if(el._t.textContent !== time) el._t.textContent = time;
+    if(el._drag) return;
+    var x, y;
+    if(c.x == null || c.y == null){                              // nobody placed it: the stack
+      x = CFG.home_x / 100 * W; y = stackY;
+      stackY += el.offsetHeight + gap;
+    } else { x = c.x / 100 * W; y = c.y / 100 * H; }
+    el.style.left = clamp(x, 0, W - el.offsetWidth) + 'px';      // never off the edge of the screen
+    el.style.top = clamp(y, 0, H - el.offsetHeight) + 'px';
+  });
+  Object.keys(ELS).forEach(function(id){
+    if(!seen[id] && !ELS[id]._drag){ stage.removeChild(ELS[id]); delete ELS[id]; }
+  });
+  if(EDIT && !homeEl._drag){
+    homeEl.style.left = clamp(CFG.home_x / 100 * W, 0, W - homeEl.offsetWidth) + 'px';
+    homeEl.style.top = clamp(CFG.home_y / 100 * H, homeEl.offsetHeight, H) + 'px';
+  }
+}
+setInterval(render, 200);
+
+// ---- dragging, in the panel's preview only ---------------------------------
+function post(path, body){
+  return fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+}
+function makeDraggable(el, minTop, done){
+  el.addEventListener('pointerdown', function(e){
+    if(e.button) return;
+    var sc = stage.getBoundingClientRect().width / stage.offsetWidth || 1;
+    var sx = e.clientX, sy = e.clientY, l0 = el.offsetLeft, t0 = el.offsetTop, moved = false;
+    try{ el.setPointerCapture(e.pointerId); }catch(_){}
+    e.preventDefault();
+    function move(ev){
+      if(!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 3) return;
+      moved = true; el._drag = true; el.classList.add('drag');
+      var top0 = typeof minTop === 'function' ? minTop() : minTop;
+      el.style.left = clamp(l0 + (ev.clientX - sx) / sc, 0, stage.offsetWidth - el.offsetWidth) + 'px';
+      el.style.top = clamp(t0 + (ev.clientY - sy) / sc, top0, stage.offsetHeight - (top0 ? 0 : el.offsetHeight)) + 'px';
+    }
+    function up(ev){
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      try{ el.releasePointerCapture(ev.pointerId); }catch(_){}
+      el._drag = false; el.classList.remove('drag');
+      if(moved) done(el, el.offsetLeft / stage.offsetWidth * 100, el.offsetTop / stage.offsetHeight * 100);
+    }
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  });
+}
+function dropChip(el, x, y){
+  var c = el._chip; if(!c) return;
+  c.x = +x.toFixed(2); c.y = +y.toFixed(2);
+  post('/chips/api/place', {id: c.id, x: c.x, y: c.y});
+  render();
+}
+if(EDIT){
+  makeDraggable(homeEl, function(){ return homeEl.offsetHeight; }, function(el, x, y){
+    if(!CFG) return;
+    CFG.home_x = +x.toFixed(2); CFG.home_y = +y.toFixed(2);
+    post('/chips/api/config', {home_x: CFG.home_x, home_y: CFG.home_y});
+    render();
+  });
+}
+
+function connect(){
+  var proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  var ws = new WebSocket(proto + '://' + location.host + '/chips/ws/overlay' + (EDIT ? '?preview=1' : ''));
+  ws.onmessage = function(e){
+    var m; try { m = JSON.parse(e.data); } catch(err){ return; }
+    if(m.type === 'config') applyConfig(m.config);
+    else if(m.type === 'chips'){
+      if(typeof m.now === 'number') OFFSET = m.now - Date.now() / 1000;
+      CHIPS = m.chips || [];
+      render();
+    }
+  };
+  ws.onclose = function(){ setTimeout(connect, 1500); };
+  ws.onerror = function(){ try { ws.close(); } catch(err){} };
+}
+fitStage();
+connect();
+</script></body></html>
