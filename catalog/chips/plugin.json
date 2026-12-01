@@ -1,8 +1,8 @@
 {
   "id": "chips",
   "name": "Chips",
-  "version": "1.0.0",
-  "description": "Small labels you place anywhere on the 1920x1080 stage, each with an optional countdown (RAID 4:12, BRB). Add them in the panel or let a bot push them; a chip drops off by itself at 0:00.",
+  "version": "1.1.0",
+  "description": "Small labels you place anywhere on the 1920x1080 stage: a countdown (RAID 4:12), a timer counting up, a counter or a dollar total with a goal (TIPS $120 / $500), or just text (BRB). Add and edit them in the panel or over the API; permanent chips and their numbers are kept through restarts.",
   "icon": "🏷️",
   "color": "#22d3ee",
   "category": "Overlays",

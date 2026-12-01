@@ -6,12 +6,15 @@ A Hexcast plugin (see plugin.py): install it from the + tab and it adds:
     http://localhost:4747/chips          -> control panel (chips + placement + look)
     http://localhost:4747/chips/overlay  -> OBS browser source
 
-A chip is a small label you put anywhere on the 1920x1080 stage, with an optional
-countdown: "RAID 4:12", "BRB", "DOUBLE XP 0:45".
+A chip is a small label you put anywhere on the 1920x1080 stage. It can carry a
+countdown ("RAID 4:12"), a timer that counts up ("LIVE 1:02:10"), or a number
+("DEATHS 7", "TIPS $120.00 / $500.00"), or nothing ("BRB").
 
   * The panel adds them by hand and you drag each one to its spot on the live preview.
   * A bot pushes the whole list (PUT /chips/api/chips) or one chip at a time
-    (/chips/api/set, /remove, /clear).
+    (/chips/api/set, /remove, /clear), and counts a number up or down (/add, /sub).
+  * A permanent chip stays through a new list, "remove all" and a countdown ending,
+    until it is removed by name. Everything is kept in config/chips_list.json.
   * Every chip has its own spot. A spot is remembered by the chip's name, so a chip
     that comes back later lands where it was put. Chips nobody has placed stack
     under the "landing spot".
@@ -87,7 +90,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "font_weight": 700,
     "letter_spacing": 0,
     "uppercase": True,
-    "time_color": "#ffffff",       # the countdown digits (the label is in the chip's colour)
+    "time_color": "#ffffff",       # the time and the number (the label is in the chip's colour)
     "outline": False,
     "outline_color": "#000000",
     "outline_width": 2,
@@ -102,6 +105,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "radius": 12,
     "pad_x": 18, "pad_y": 8,       # stage px
     "opacity": 1.0,                # every chip, text included
+    "goal_bar": True,              # a chip with a goal fills up in its colour as the number nears it
 }
 
 _CHOICES = {"bg_style": ("none", "solid", "glass")}
@@ -172,18 +176,29 @@ CONFIG = load_config()
 # --------------------------------------------------------------------------
 # chips
 # --------------------------------------------------------------------------
-# A chip: {"id", "label", "ends_at", "color", "x", "y", "slot"}
-#   id       what it is known by: the `id` it was sent with, else its label (lowercased).
-#            Writing the same id again changes that chip; its spot is remembered under it.
-#   ends_at  Unix seconds the countdown runs to, or None for a plain label.
-#   color    its own colour, or None to take palette[slot].
-#   x, y     top-left corner in percent of the stage, or None = stacked at the landing spot.
-#   slot     which palette colour it takes; kept while the chip lives, so the others
-#            keep their colour when one drops off.
+# A chip: {"id", "label", "ends_at", "started_at", "value", "goal", "prefix", "suffix",
+#          "decimals", "permanent", "hidden", "color", "x", "y", "slot"}
+#   id          what it is known by: the `id` it was sent with, else its label (lowercased).
+#               Writing the same id again changes that chip; its spot is remembered under it.
+#   ends_at     Unix seconds the countdown runs to, or None.
+#   started_at  Unix seconds a count-up timer runs from, or None. Never set with ends_at.
+#   value       the number it shows (a counter, a total), or None for no number.
+#   goal        what the number is heading for ("12 / 50"), or None.
+#   prefix, suffix, decimals   how the number is written: "$" + 2 decimals, " subs", ...
+#   permanent   stays through a new list, /clear and its countdown ending; only /remove
+#               (or /clear?all=1) takes it off.
+#   hidden      kept, with its number and spot, but not drawn.
+#   color       its own colour, or None to take palette[slot].
+#   x, y        top-left corner in percent of the stage, or None = stacked at the landing spot.
+#   slot        which palette colour it takes; kept while the chip lives, so the others
+#               keep their colour when one drops off.
 
 MAX_CHIPS = 24
 MAX_LABEL = 60
+MAX_AFFIX = 12
 MAX_PLACES = 300
+_TIME_KEYS = ("ends_at", "seconds", "started_at", "elapsed")
+_KEPT_KEYS = ("color", "value", "goal", "prefix", "suffix", "decimals", "permanent", "hidden")
 
 CHIPS: list[dict] = []
 PLACES: dict[str, list[float]] = {}     # id -> [x, y], where a chip was dragged to
@@ -223,22 +238,70 @@ def _norm_chip(raw: Any, now: float) -> dict | None:
     secs = _num(raw.get("seconds"))
     if ends is None and secs is not None:         # "seconds from now", for a caller whose clock may be off
         ends = now + max(0.0, secs)
+    started = _num(raw.get("started_at"))
+    if started is not None and started > 1e11:
+        started /= 1000.0
+    gone = _num(raw.get("elapsed"))
+    if started is None and gone is not None:      # "this long ago"; 0 starts it now
+        started = now - max(0.0, gone)
+    if ends is not None:                          # one clock per chip: the countdown wins
+        started = None
+    value, goal = _num(raw.get("value")), _num(raw.get("goal"))
     key = _key(raw.get("id")) or _key(label)
     if not key:
-        if ends is None:
+        if ends is None and started is None and value is None:
             return None
-        key = "timer"                              # a bare countdown with no label
+        key = "counter" if ends is None and started is None else "timer"    # nothing to name it by
     x, y = _num(raw.get("x")), _num(raw.get("y"))
     placed = x is not None and y is not None
+    places = _num(raw.get("decimals"))
     return {
         "id": key,
         "label": label,
         "ends_at": ends,
+        "started_at": started,
+        "value": None if value is None else round(value, 4),
+        "goal": None if goal is None else round(goal, 4),
+        "prefix": _affix(raw.get("prefix")),
+        "suffix": _affix(raw.get("suffix")),
+        "decimals": 0 if places is None else int(max(0, min(4, places))),
+        "permanent": _flag(raw.get("permanent")),
+        "hidden": _flag(raw.get("hidden")),
         "color": str(raw.get("color") or "").strip()[:32] or None,
         "x": _pct(x) if placed else None,
         "y": _pct(y) if placed else None,
         "slot": None,
     }
+
+
+def _flag(v: Any) -> bool:
+    return v if isinstance(v, bool) else str(v if v is not None else "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _affix(v: Any) -> str:
+    return str(v if v is not None else "").replace("\n", " ")[:MAX_AFFIX]     # spaces are kept: " subs"
+
+
+def _over(c: dict, now: float) -> bool:
+    """Its countdown ran out and nothing says to keep it."""
+    return c["ends_at"] is not None and c["ends_at"] <= now and not c["permanent"]
+
+
+def _merged(old: dict, c: dict, p: dict) -> dict:
+    """`c` (read from `p`) as a change to `old`: what `p` leaves out stays as it was.
+    A null or empty ends_at / started_at stops the clock."""
+    if not c["label"]:
+        c["label"] = old["label"]
+    for k in _KEPT_KEYS:
+        if k not in p:
+            c[k] = old[k]
+    timed = any(p.get(k) not in (None, "") for k in _TIME_KEYS)
+    if not timed and "ends_at" not in p and "started_at" not in p:
+        c["ends_at"], c["started_at"] = old["ends_at"], old["started_at"]
+    if c["x"] is None:
+        c["x"], c["y"] = old["x"], old["y"]
+    c["slot"] = old["slot"]
+    return c
 
 
 def _free_slot(used: set[int]) -> int:
@@ -256,28 +319,40 @@ def _find(key: str) -> dict | None:
 
 
 def live() -> list[dict]:
-    """The chips still on screen; ones whose countdown ran out are dropped here."""
+    """The chips still here; ones whose countdown ran out are dropped (a permanent one
+    stays, at 0:00)."""
     now = _now()
-    keep = [c for c in CHIPS if c["ends_at"] is None or c["ends_at"] > now]
+    keep = [c for c in CHIPS if not _over(c, now)]
     if len(keep) != len(CHIPS):
         CHIPS[:] = keep
     return CHIPS
 
 
 def replace_chips(raws: list) -> list[dict]:
-    """The list replaces the current one. A chip that was already there keeps its colour slot."""
+    """The list replaces the current one, apart from the permanent chips: those stay, and
+    one that the list names is changed (what the list leaves out of it is kept).
+    A chip that was already there keeps its colour slot."""
     now = _now()
     prev = {c["id"]: c for c in live()}
     out: dict[str, dict] = {}
     for raw in raws:
+        if isinstance(raw, str):
+            raw = {"label": raw}
         c = _norm_chip(raw, now)
-        if not c or (c["ends_at"] is not None and c["ends_at"] <= now):
+        if not c:
+            continue
+        old = prev.get(c["id"])
+        if old is not None and old["permanent"]:
+            c = _merged(old, c, raw)
+        if _over(c, now):
             continue
         out.pop(c["id"], None)                    # the same id twice: the last one wins
         out[c["id"]] = c
-        if len(out) >= MAX_CHIPS:
-            break
-    chips = list(out.values())
+    stay = [c for c in prev.values() if c["permanent"] and c["id"] not in out]
+    chips = stay + list(out.values())
+    while len(chips) > MAX_CHIPS:                 # too many: the last ones that aren't permanent go
+        spare = [c for c in chips if not c["permanent"]]
+        chips.remove(spare[-1] if spare else chips[-1])
     used: set[int] = set()
     for c in chips:
         old = prev.get(c["id"])
@@ -446,7 +521,7 @@ async def api_status():
         "connected": True,
         "overlays": HUB.overlay_count(),
         "visible": CONFIG["visible"],
-        "chips": len(live()),
+        "chips": sum(1 for x in live() if not x["hidden"]),
     }
 
 
@@ -495,7 +570,7 @@ async def api_get_chips():
 @router.api_route("/api/chips", methods=["PUT", "POST"])
 async def api_put_chips(request: Request):
     """Replace the whole list: {"chips": [{"label", "ends_at" | "seconds", "color", "x", "y", "id"}, ...]}.
-    An empty list clears the screen."""
+    An empty list clears the screen, apart from the permanent chips."""
     p = await _params(request)
     raws = p.get("chips")
     if not isinstance(raws, list):
@@ -508,26 +583,50 @@ async def api_put_chips(request: Request):
 @router.api_route("/api/set", methods=["GET", "POST"])
 async def api_set(request: Request):
     """Add one chip, or change the one with the same id / label; the others stay.
-    Params: label, seconds (from now) or ends_at (Unix seconds), color, x, y, id.
+    Params: label, id, color, x, y;
+            seconds (from now) or ends_at (Unix seconds) for a countdown;
+            elapsed (seconds already gone, 0 = from now) or started_at for a timer counting up;
+            value, goal, prefix, suffix, decimals for a number;
+            permanent, hidden.
     What you leave out of a change is kept."""
+    return await _set(await _params(request))
+
+
+async def _count(request: Request, sign: int):
     p = await _params(request)
+    key = _which(p)
+    if not key:
+        return _err("nothing_to_match", detail="pass label or id")
+    by = _num(p.get("by", 1))
+    if by is None:
+        return _err("bad_amount", detail="by must be a number")
+    old = _find(key) if live() is not None else None
+    p["value"] = ((old["value"] or 0.0) if old is not None else 0.0) + sign * by
+    return await _set(p)
+
+
+@router.api_route("/api/add", methods=["GET", "POST"])
+async def api_add(request: Request):
+    """Count a chip's number up: ?label=DEATHS (by 1) or ?id=tips&by=5.50. A chip that
+    isn't there yet is made, starting from 0; the other /set params work here too."""
+    return await _count(request, 1)
+
+
+@router.api_route("/api/sub", methods=["GET", "POST"])
+async def api_sub(request: Request):
+    """Count a chip's number down: ?label=LIVES (by 1) or ?id=tips&by=5.50."""
+    return await _count(request, -1)
+
+
+async def _set(p: dict):
     now = _now()
     c = _norm_chip(p, now)
     if not c:
-        return _err("empty_chip", detail="send a label, and/or seconds / ends_at")
+        return _err("empty_chip", detail="send a label, and/or a time (seconds, elapsed) or a value")
     old = _find(c["id"]) if live() is not None else None
-    timed = any(p.get(k) not in (None, "") for k in ("ends_at", "seconds"))
     if old is not None:
-        if not c["label"]:
-            c["label"] = old["label"]
-        if "color" not in p:
-            c["color"] = old["color"]
-        if not timed and "ends_at" not in p:
-            c["ends_at"] = old["ends_at"]
-        if c["x"] is None:
-            c["x"], c["y"] = old["x"], old["y"]
-        c["slot"] = old["slot"]
-    if c["ends_at"] is not None and c["ends_at"] <= now:      # already over: it just goes
+        c = _merged(old, c, p)
+    if _over(c, now):                                         # already over: it just goes
         if old is not None:
             CHIPS.remove(old)
             await _changed()
@@ -564,11 +663,14 @@ async def api_remove(request: Request):
 
 
 @router.api_route("/api/clear", methods=["GET", "POST", "DELETE"])
-async def api_clear():
-    removed = len(live())
-    CHIPS.clear()
+async def api_clear(request: Request):
+    """Take every chip off, apart from the permanent ones; ?all=1 takes those too."""
+    p = await _params(request)
+    stay = [] if _flag(p.get("all")) else [c for c in live() if c["permanent"]]
+    removed = len(live()) - len(stay)
+    CHIPS[:] = stay
     await _changed()
-    return {**_listing(), "removed": removed}
+    return {**_listing(), "removed": removed, "kept": len(stay)}
 
 
 @router.api_route("/api/place", methods=["GET", "POST"])

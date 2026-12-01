@@ -1,18 +1,22 @@
 <section id="chips">
 <div class="card">
   <h2>Chips <span class="tag">/chips</span></h2>
-  <p class="hint">Small labels you put anywhere on the screen (<code>/chips/overlay</code>, 1920×1080), each
-    with an optional countdown: <b>RAID 4:12</b>, <b>BRB</b>. Add them in the panel or let a bot send them.
+  <p class="hint">Small labels you put anywhere on the screen (<code>/chips/overlay</code>, 1920×1080). A chip
+    can carry a countdown (<b>RAID 4:12</b>), a timer that counts up, a number that counts up or down
+    (<b>DEATHS 7</b>, <b>TIPS $120.00 / $500.00</b>), or just its text (<b>BRB</b>). Add and change them in the
+    panel or let a bot do it. A <b>permanent</b> chip stays until it is removed by name: through restarts, a
+    bot's new list and <code>clear</code>. Everything is kept in <code>config/chips_list.json</code>.
     Every chip has its own spot: drag it on the panel's live preview and the spot is remembered by the
     chip's name, so it lands there next time too. A chip nobody has placed stacks under the panel's
     <b>New chips land here</b> marker. Countdowns run in the overlay from <code>ends_at</code>, so a bot
     only sends when the list changes, and a chip that reaches 0:00 drops off by itself. A chip with no
     color takes the next one from the panel's default colors. Details: <code>docs/chips.md</code>.</p>
   <table class="api">
-    <tr><td>PUT|POST /chips/api/chips</td><td><code>{"chips": [...]}</code> replaces the list; an empty list clears the screen. Each chip: <code>label</code>; <code>ends_at</code> (Unix seconds) or <code>seconds</code> (from now), or neither for no time; optional <code>color</code>, <code>x</code> + <code>y</code> (percent of the screen, top-left corner) and <code>id</code>.</td></tr>
+    <tr><td>PUT|POST /chips/api/chips</td><td><code>{"chips": [...]}</code> replaces the list; an empty list clears the screen. Permanent chips that aren't in it stay. Each chip: <code>label</code>; <code>ends_at</code> (Unix seconds) or <code>seconds</code> (from now) for a countdown; <code>elapsed</code> (seconds already gone) or <code>started_at</code> to count up; <code>value</code>, <code>goal</code>, <code>prefix</code>, <code>suffix</code>, <code>decimals</code> for a number; <code>permanent</code>, <code>hidden</code>; optional <code>color</code>, <code>x</code> + <code>y</code> (percent of the screen, top-left corner) and <code>id</code>.</td></tr>
     <tr><td>GET /chips/api/chips</td><td>the chips on screen now, plus <code>now</code> (this server's clock)</td></tr>
     <tr><td>GET|POST /chips/api/set</td><td>add one chip or change the one with the same <code>id</code> / <code>label</code>; the rest stay. Same fields; what you leave out of a change is kept.</td></tr>
-    <tr><td>GET|POST /chips/api/remove · clear</td><td>take one off by <code>label</code> or <code>id</code> · take them all off</td></tr>
+    <tr><td>GET|POST /chips/api/add · sub</td><td><code>label</code> or <code>id</code>, and <code>by</code> (1 if left out): count the chip's number up · down. A chip that isn't there yet is made, starting from 0. Takes <code>set</code>'s fields too.</td></tr>
+    <tr><td>GET|POST /chips/api/remove · clear</td><td>take one off by <code>label</code> or <code>id</code> · take off all but the permanent ones (<code>all=1</code> for those too)</td></tr>
     <tr><td>GET|POST /chips/api/place</td><td><code>label</code> or <code>id</code>, with <code>x</code> and <code>y</code>: move it and remember the spot. Without them: forget the spot (back to the stack).</td></tr>
     <tr><td>GET|POST /chips/api/show · hide</td><td>show or hide every chip</td></tr>
     <tr><td>GET /chips/api/status</td><td>overlays connected, <code>visible</code>, chip count</td></tr>
@@ -20,6 +24,9 @@
   </table>
   <pre>curl -X PUT http://localhost:4747/chips/api/chips -H "Content-Type: application/json" -d "{\"chips\":[{\"label\":\"RAID\",\"seconds\":252},{\"label\":\"BRB\"}]}"
 curl "http://localhost:4747/chips/api/set?label=BRB&amp;seconds=300"
+curl "http://localhost:4747/chips/api/set?id=tips&amp;label=TIPS&amp;value=0&amp;goal=500&amp;prefix=$&amp;decimals=2&amp;permanent=1"
+curl "http://localhost:4747/chips/api/add?id=tips&amp;by=5.50"
+curl "http://localhost:4747/chips/api/add?label=DEATHS"
 curl "http://localhost:4747/chips/api/remove?label=BRB"</pre>
 </div>
 </section>

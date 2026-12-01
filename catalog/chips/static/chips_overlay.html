@@ -29,9 +29,18 @@
     backdrop-filter:blur(var(--bg-blur,8px)) saturate(1.35);
     -webkit-backdrop-filter:blur(var(--bg-blur,8px)) saturate(1.35);
   }
-  .chip .t{ color:var(--time-fg,#fff); }
-  .chip .l:empty, .chip .t:empty{ display:none; }
+  .chip .t, .chip .v{ color:var(--time-fg,#fff); }
+  .chip .l:empty, .chip .t:empty, .chip .v:empty{ display:none; }
+  .chip .v.pop{ animation:chip-pop .35s ease; }
+  /* a number with a goal: the chip fills up in its colour, behind the text */
+  .chip.goal{ overflow:hidden; isolation:isolate; }
+  .chip.goal::before{
+    content:''; position:absolute; left:0; top:0; bottom:0; width:var(--fill,0%); z-index:-1;
+    background:var(--c,#fff); opacity:.3; transition:width .5s ease, opacity .5s ease;
+  }
+  .chip.goal.done::before{ opacity:.5; }
   @keyframes chip-in{ from{ opacity:0; transform:translateY(6px); } }
+  @keyframes chip-pop{ 40%{ transform:scale(1.2); } }
 
   /* the panel's preview (?preview=1): chips and the landing spot can be dragged */
   #home{ display:none; }
@@ -39,6 +48,7 @@
   body.edit #stage.hidden .chip{ opacity:.45; }
   body.edit .chip{ cursor:move; outline:2px dashed rgba(78,161,255,.9); outline-offset:4px; touch-action:none; user-select:none; }
   body.edit .chip.drag{ outline-color:#fff; animation:none; }
+  body.edit .chip.off{ opacity:.35; outline-style:dotted; }
   body.edit #home{
     display:block; position:absolute; left:0; top:0; transform:translateY(-100%);
     font:700 20px/1 'Segoe UI',system-ui,sans-serif; letter-spacing:.06em; text-transform:uppercase;
@@ -55,7 +65,7 @@ var homeEl = document.getElementById('home');
 var EDIT = /[?&]preview=1/.test(location.search);
 if(EDIT) document.body.classList.add('edit');
 var CFG = null;
-var CHIPS = [];         // the server's list: {id, label, ends_at, color, x, y, slot}
+var CHIPS = [];         // the server's list: {id, label, ends_at, started_at, value, goal, ..., color, x, y, slot}
 var OFFSET = 0;         // server clock minus this machine's, in seconds
 var ELS = {};           // chip id -> element
 
@@ -121,6 +131,21 @@ function fmt(left){
   var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
   return (h ? h + ':' + (m < 10 ? '0' : '') + m : m) + ':' + (ss < 10 ? '0' : '') + ss;
 }
+function fmtUp(gone){
+  var s = Math.max(0, Math.floor(gone));
+  var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  return (h ? h + ':' + (m < 10 ? '0' : '') + m : m) + ':' + (ss < 10 ? '0' : '') + ss;
+}
+// 1234.5 -> "$1,234.50" with prefix "$" and 2 decimals; a minus goes in front of the prefix
+function amount(c, v){
+  var d = c.decimals || 0;
+  var n = Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+  return (v < 0 && +Math.abs(v).toFixed(d) ? '-' : '') + (c.prefix || '') + n + (c.suffix || '');
+}
+function valueText(c){
+  if(c.value == null) return '';
+  return amount(c, c.value) + (c.goal == null ? '' : ' / ' + amount(c, c.goal));
+}
 function colorOf(c){
   if(c.color) return c.color;
   var pal = (CFG && CFG.colors && CFG.colors.length) ? CFG.colors : ['#22d3ee', '#4ade80', '#a78bfa'];
@@ -135,23 +160,38 @@ function render(){
   var bg = CFG.bg_style && CFG.bg_style !== 'none' ? ' bg-' + CFG.bg_style : '';
   var stackY = CFG.home_y / 100 * H, gap = +CFG.stack_gap || 0;
   CHIPS.forEach(function(c){
-    if(c.ends_at != null && c.ends_at <= t) return;            // ran out: it drops off by itself
+    if(c.ends_at != null && c.ends_at <= t && !c.permanent) return;   // ran out: it drops off by itself
+    // a hidden chip isn't drawn; the panel's preview shows it faded once it has a spot, so it can be moved
+    if(c.hidden && !(EDIT && c.x != null && c.y != null)) return;
     seen[c.id] = true;
     var el = ELS[c.id];
     if(!el){
       el = ELS[c.id] = document.createElement('div');
-      el.innerHTML = '<span class="l"></span><span class="t"></span>';
-      el._l = el.firstChild; el._t = el.lastChild;
+      el.innerHTML = '<span class="l"></span><span class="v"></span><span class="t"></span>';
+      el._l = el.firstChild; el._v = el.childNodes[1]; el._t = el.lastChild;
       stage.appendChild(el);
       if(EDIT) makeDraggable(el, 0, dropChip);
     }
     el._chip = c;
-    var cls = 'chip' + bg + (el._drag ? ' drag' : '');
+    var bar = CFG.goal_bar && c.value != null && c.goal != null;
+    var full = bar ? (c.goal > 0 ? clamp(c.value / c.goal, 0, 1) : (c.value >= c.goal ? 1 : 0)) : 0;
+    var cls = 'chip' + bg + (bar ? ' goal' + (full >= 1 ? ' done' : '') : '') +
+              (c.hidden ? ' off' : '') + (el._drag ? ' drag' : '');
     if(el.className !== cls) el.className = cls;
     var col = colorOf(c);
     if(el._col !== col){ el._col = col; el.style.setProperty('--c', col); }
     if(el._l.textContent !== c.label) el._l.textContent = c.label;
-    var time = c.ends_at == null ? '' : fmt(c.ends_at - t);
+    var fill = (full * 100).toFixed(1) + '%';
+    if(el._fill !== fill){ el._fill = fill; el.style.setProperty('--fill', fill); }
+    var val = valueText(c);
+    if(el._v.textContent !== val){
+      var had = el._v.textContent;
+      el._v.textContent = val;
+      if(had && val){                                            // the number changed: a little pop
+        el._v.classList.remove('pop'); void el._v.offsetWidth; el._v.classList.add('pop');
+      }
+    }
+    var time = c.ends_at != null ? fmt(c.ends_at - t) : c.started_at != null ? fmtUp(t - c.started_at) : '';
     if(el._t.textContent !== time) el._t.textContent = time;
     if(el._drag) return;
     var x, y;

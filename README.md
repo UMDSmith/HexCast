@@ -406,11 +406,14 @@ watched and reloaded within a second, or from a polled JSON URL. See
 
 ### 🏷️ Chips *(plugin)*
 
-**What it does.** Small labels you put anywhere on the screen, each with an
-optional countdown: `RAID 4:12`, `DOUBLE XP 0:45`, `BRB`. Add them in the panel
-or let a bot send them, then drag each one to its spot on a live preview. You
-can style the font, the chip's background and border, and the list of default
-colors a chip takes when it isn't given one.
+**What it does.** Small labels you put anywhere on the screen. A chip can carry
+a countdown (`RAID 4:12`), a timer that counts up, a number that counts up or
+down (`DEATHS 7`, `TIPS $120.00 / $500.00`), or just its text (`BRB`). Add and
+change them in the panel or let a bot do it, then drag each one to its spot on
+a live preview. A permanent chip stays until you remove it, so a sub goal or a
+tip total is still there, with its number, after a restart. You can style the
+font, the chip's background and border, and the list of default colors a chip
+takes when it isn't given one.
 
 **How it works.** Every chip has its own spot, remembered by the chip's name,
 so a chip that comes back later lands where you put it; chips nobody has placed
@@ -802,6 +805,9 @@ PUT|POST /chips/api/chips  {"chips":[{"label":"RAID","ends_at":1764122400.0,"col
                                                      → replace the list ([] clears); "seconds":300 instead of ends_at; no time = plain label
 GET      /chips/api/chips                            → the chips on screen now + the server's clock
 GET|POST /chips/api/set?label=BRB&seconds=300        → add or change one chip   ·   remove?label=BRB · clear
+GET|POST /chips/api/set?id=tips&label=TIPS&value=0&goal=500&prefix=$&decimals=2&permanent=1
+                                                     → a number with a goal that stays until removed; elapsed=0 = a timer counting up
+GET|POST /chips/api/add?id=tips&by=5.50              → count a number up   ·   sub?id=tips&by=5.50 counts it down (by 1 if left out)
 GET|POST /chips/api/place?label=BRB&x=80&y=5         → move a chip (percent of the screen) and remember the spot
 GET      /chips/api/status   ·   GET|POST /chips/api/show · hide · config
 ```

@@ -66,7 +66,17 @@
   table.chips td.btns{text-align:right;white-space:nowrap}
   .sw-dot{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:9px;
           border:1px solid rgba(255,255,255,.25)}
+  table.chips tr.off td:first-child, table.chips tr.off td.left{opacity:.5}
+  table.chips input.by{width:64px;padding:4px 6px;font-size:13px;text-align:right}
+  .tag2{font:700 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;margin-left:8px;
+        border-radius:99px;border:1px solid var(--line);color:var(--dim);vertical-align:1px}
+  .tag2.perm{color:var(--good);border-color:var(--good)}
   #none{color:var(--dim);font-size:14px;padding:6px 0 2px}
+  #form{border-top:1px solid var(--line);margin-top:16px;padding-top:4px}
+  #form h3{margin:12px 0 0;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+  #form .row{align-items:flex-end}
+  #form label.sw{margin-bottom:9px}
+  #form [hidden]{display:none}
   .pal{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   .pal .c{position:relative;width:64px}
   .pal .c button{position:absolute;top:-7px;right:-7px;width:20px;height:20px;padding:0;border-radius:50%;
@@ -93,20 +103,44 @@
   </div>
 
   <div class="card">
-    <h2>Chips on screen</h2>
-    <p class="hint">A chip is a small label with an optional countdown, like <b>RAID 4:12</b> or <b>BRB</b>. Add one here, or let a bot send them. A chip with a countdown takes itself off at 0:00; one without stays until you remove it.</p>
-    <div id="none">No chips on screen.</div>
+    <h2>Chips</h2>
+    <p class="hint">A chip is a small label that can carry a countdown (<b>RAID 4:12</b>), a timer that counts up (<b>LIVE 1:02:10</b>) or a number (<b>DEATHS 7</b>, <b>TIPS $120.00 / $500.00</b>), or nothing (<b>BRB</b>). Add one here, or let a bot send them. A <b>permanent</b> chip stays until you remove it, through restarts and through a bot sending a new list; any other chip with a countdown takes itself off at 0:00. Use <b>−</b> and <b>+</b> to count a number down or up by the amount next to them, and <b>Edit</b> to change anything else while the chip is up.</p>
+    <div id="none">No chips yet.</div>
     <table class="chips" id="list" hidden>
-      <thead><tr><th>Chip</th><th>Time left</th><th>Where</th><th></th></tr></thead>
+      <thead><tr><th>Chip</th><th>Shows</th><th>Where</th><th></th></tr></thead>
       <tbody></tbody>
     </table>
-    <div class="row">
-      <input type="text" id="add-label" maxlength="60" placeholder="e.g. BRB" style="flex:1 1 240px;width:auto">
-      <label class="f" style="flex:0 0 150px">Minutes (blank = none)<input type="number" id="add-min" min="0" max="1440" step="any" placeholder="no countdown"></label>
-      <label class="f" style="flex:0 0 80px">Color<input type="color" id="add-color" value="#22d3ee"></label>
-      <label class="f sw" style="flex:0 0 auto;align-self:flex-end;margin-bottom:9px"><input type="checkbox" id="add-usecolor"> use this color</label>
-      <button class="act" id="add-send" style="align-self:flex-end">Add chip</button>
-      <button class="sec danger" id="clear-all" style="align-self:flex-end">Remove all</button>
+    <div id="form">
+      <h3 id="form-title">Add a chip</h3>
+      <div class="row">
+        <label class="f" style="flex:1 1 220px">Label<input type="text" id="add-label" maxlength="60" placeholder="e.g. BRB"></label>
+        <label class="f" style="flex:0 0 230px">It shows<select id="add-kind">
+          <option value="label">Just the label</option>
+          <option value="down">A countdown</option>
+          <option value="up">A timer counting up</option>
+          <option value="num">A number (counter, total, goal)</option>
+        </select></label>
+        <label class="f k-down" style="flex:0 0 150px">Minutes<input type="number" id="add-min" min="0" max="100000" step="any" placeholder="e.g. 5"></label>
+        <label class="f k-up" style="flex:0 0 190px">Minutes already gone<input type="number" id="add-gone" min="0" max="100000" step="any" placeholder="0 = starts now"></label>
+      </div>
+      <div class="row k-num">
+        <label class="f" style="flex:0 0 130px">Number now<input type="number" id="add-value" step="any" placeholder="0"></label>
+        <label class="f" style="flex:0 0 150px">Goal (blank = none)<input type="number" id="add-goal" step="any" placeholder="no goal"></label>
+        <label class="f" style="flex:0 0 120px">Before it<input type="text" id="add-prefix" maxlength="12" placeholder="e.g. $"></label>
+        <label class="f" style="flex:0 0 120px">After it<input type="text" id="add-suffix" maxlength="12" placeholder="e.g.  subs"></label>
+        <label class="f" style="flex:0 0 110px">Decimals<select id="add-decimals">
+          <option value="0">0 (12)</option><option value="1">1 (12.5)</option><option value="2">2 (12.50)</option>
+        </select></label>
+      </div>
+      <div class="row">
+        <label class="f sw" title="Stays through restarts, a bot's new list and Remove the others, until you remove it"><input type="checkbox" id="add-perm"> Permanent</label>
+        <label class="f" style="flex:0 0 80px">Color<input type="color" id="add-color" value="#22d3ee"></label>
+        <label class="f sw"><input type="checkbox" id="add-usecolor"> use this color</label>
+        <span style="flex:1"></span>
+        <button class="act" id="add-send">Add chip</button>
+        <button class="sec" id="add-cancel" hidden>Cancel</button>
+        <button class="sec danger" id="clear-all" title="Takes off every chip that isn't permanent">Remove all but permanent</button>
+      </div>
     </div>
   </div>
 
@@ -128,19 +162,19 @@
 
   <div class="card">
     <h2>Text</h2>
-    <p class="hint">The label is drawn in the chip's color; the countdown has its own color.</p>
+    <p class="hint">The label is drawn in the chip's color; the time and the number have their own color.</p>
     <div class="grid" id="g-text"></div>
   </div>
 
   <div class="card">
     <h2>Chip</h2>
-    <p class="hint">The border is drawn in the chip's color. <b>Background opacity</b> sets how see-through the chip is; <b>Overall opacity</b> fades everything, text included.</p>
+    <p class="hint">The border is drawn in the chip's color. <b>Background opacity</b> sets how see-through the chip is; <b>Overall opacity</b> fades everything, text included. With <b>Fill up toward the goal</b> on, a chip that has a goal fills with its color from the left as the number gets closer.</p>
     <div class="grid" id="g-chip"></div>
   </div>
 
   <div class="card">
     <h2>API for bots</h2>
-    <p class="hint">Push the whole list when it changes, or add and remove one chip at a time. Countdowns run in the overlay on their own, so nothing needs sending every second. The single-chip calls work as a plain GET with query parameters or as a POST with the same fields in JSON.</p>
+    <p class="hint">Push the whole list when it changes, or add, change and remove one chip at a time. Timers run in the overlay on their own, so nothing needs sending every second. The single-chip calls work as a plain GET with query parameters or as a POST with the same fields in JSON. Everything is saved in <code>config/chips_list.json</code>, so numbers and permanent chips are still there after a restart.</p>
     <pre class="api" id="api"></pre>
   </div>
 </main>
@@ -189,7 +223,7 @@ var TEXT_FIELDS = [
   ['font_size','Size (px)',{t:'num',min:8,max:300,step:1}],
   ['font_weight','Weight',{t:'sel',opts:[['400','400'],['500','500'],['600','600'],['700','700'],['800','800'],['900','900']]}],
   ['letter_spacing','Letter spacing (px)',{t:'num',min:-10,max:40,step:0.5}],
-  ['time_color','Countdown color',{t:'color'}],
+  ['time_color','Time and number color',{t:'color'}],
   ['uppercase','UPPERCASE',{t:'check'}],
   ['shadow','Drop shadow',{t:'check'}],
   ['outline','Outline',{t:'check'}],
@@ -206,7 +240,8 @@ var CHIP_FIELDS = [
   ['pad_x','Padding left/right (px)',{t:'num',min:0,max:200,step:1}],
   ['pad_y','Padding top/bottom (px)',{t:'num',min:0,max:200,step:1}],
   ['stack_gap','Gap between stacked chips (px)',{t:'num',min:0,max:200,step:1}],
-  ['opacity','Overall opacity',{t:'range',min:0,max:1,step:0.01}]
+  ['opacity','Overall opacity',{t:'range',min:0,max:1,step:0.01}],
+  ['goal_bar','Fill up toward the goal',{t:'check'}]
 ];
 var ALL_FIELDS = TEXT_FIELDS.concat(CHIP_FIELDS);
 
@@ -304,31 +339,143 @@ function colorOf(c){
   if(c.color) return c.color;
   return PAL[(c.slot || 0) % PAL.length];
 }
+function fmtUp(gone){
+  var s = Math.max(0, Math.floor(gone));
+  var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  return (h ? h + ':' + (m < 10 ? '0' : '') + m : m) + ':' + (ss < 10 ? '0' : '') + ss;
+}
+function amount(c, v){
+  var d = c.decimals || 0;
+  var n = Math.abs(v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+  return (v < 0 && +Math.abs(v).toFixed(d) ? '-' : '') + (c.prefix || '') + n + (c.suffix || '');
+}
+function showsText(c, t){
+  var out = [];
+  if(c.value != null) out.push(amount(c, c.value) + (c.goal == null ? '' : ' / ' + amount(c, c.goal)));
+  if(c.ends_at != null) out.push(fmt(c.ends_at - t));
+  else if(c.started_at != null) out.push(fmtUp(t - c.started_at));
+  return out.join('  ·  ') || '—';
+}
+function kindOf(c){
+  return c.value != null ? 'num' : c.ends_at != null ? 'down' : c.started_at != null ? 'up' : 'label';
+}
+function chipById(id){
+  for(var i = 0; i < CHIPS.length; i++) if(CHIPS[i].id === id) return CHIPS[i];
+  return null;
+}
 var _sig = null;
+var STEPS = {};          // chip id -> what its − and + count by, as typed
 function renderList(force){
   var t = now();
-  var shown = CHIPS.filter(function(c){ return c.ends_at == null || c.ends_at > t; });
-  var sig = JSON.stringify(shown.map(function(c){ return [c.id, c.label, colorOf(c), c.x == null, c.ends_at == null]; }));
+  var shown = CHIPS.filter(function(c){ return c.ends_at == null || c.ends_at > t || c.permanent; });
+  var sig = JSON.stringify(shown.map(function(c){
+    return [c.id, c.label, colorOf(c), c.x == null, c.value == null, !!c.permanent, !!c.hidden]; }));
   var body = $('list').tBodies[0];
   if(force || sig !== _sig){
     _sig = sig;
     $('list').hidden = !shown.length;
     $('none').hidden = !!shown.length;
     body.innerHTML = shown.map(function(c){
-      return '<tr data-id="' + esc(c.id) + '">' +
-        '<td><span class="sw-dot" style="background:' + esc(colorOf(c)) + '"></span>' + esc(c.label || '(countdown only)') + '</td>' +
+      return '<tr data-id="' + esc(c.id) + '"' + (c.hidden ? ' class="off"' : '') + '>' +
+        '<td><span class="sw-dot" style="background:' + esc(colorOf(c)) + '"></span>' + esc(c.label || '(no label)') +
+          (c.permanent ? '<span class="tag2 perm">permanent</span>' : '') +
+          (c.hidden ? '<span class="tag2">hidden</span>' : '') + '</td>' +
         '<td class="left"></td>' +
         '<td class="where">' + (c.x == null ? 'in the stack' : 'placed') + '</td>' +
         '<td class="btns">' +
+          (c.value == null ? '' :
+            '<button type="button" class="sec sm" data-act="sub" title="Count down by the amount in the box">−</button> ' +
+            '<input type="number" class="by" step="any" min="0" value="' + esc(STEPS[c.id] || '1') + '" title="How much − and + count by"> ' +
+            '<button type="button" class="sec sm" data-act="add" title="Count up by the amount in the box">+</button> ') +
+          '<button type="button" class="sec sm" data-act="edit">Edit</button> ' +
+          '<button type="button" class="sec sm" data-act="' + (c.hidden ? 'unhide' : 'hide') + '" title="' +
+            (c.hidden ? 'Put it back on screen' : 'Take it off screen but keep it, with its number and its spot') + '">' +
+            (c.hidden ? 'Show' : 'Hide') + '</button> ' +
           (c.x == null ? '' : '<button type="button" class="sec sm" data-act="unplace" title="Forget its spot and put it back in the stack">Back to the stack</button> ') +
           '<button type="button" class="sec sm danger" data-act="remove">Remove</button></td></tr>';
     }).join('');
   }
   shown.forEach(function(c, i){
     var cell = body.rows[i] && body.rows[i].cells[1];
-    var text = c.ends_at == null ? '—' : fmt(c.ends_at - t);
+    var text = showsText(c, t);
     if(cell && cell.textContent !== text) cell.textContent = text;
   });
+}
+
+// ---- the add / edit form ---------------------------------------------------
+var EDITING = null;      // {id, kind, value}: the chip the form is changing, as it was when Edit was pressed
+function showKind(){
+  var kind = $('add-kind').value;
+  ['down', 'up', 'num'].forEach(function(k){
+    Array.prototype.forEach.call(document.querySelectorAll('#form .k-' + k), function(el){ el.hidden = k !== kind; });
+  });
+  var same = EDITING && EDITING.kind === kind;
+  $('add-min').placeholder = same ? 'blank = leave it running' : 'e.g. 5';
+  $('add-gone').placeholder = same ? 'blank = leave it running' : '0 = starts now';
+}
+function resetForm(){
+  EDITING = null;
+  ['add-label', 'add-min', 'add-gone', 'add-value', 'add-goal', 'add-prefix', 'add-suffix'].forEach(function(id){ $(id).value = ''; });
+  $('add-decimals').value = '0';
+  $('add-kind').value = 'label';
+  $('add-perm').checked = false;
+  $('add-usecolor').checked = false;
+  $('form-title').textContent = 'Add a chip';
+  $('add-send').textContent = 'Add chip';
+  $('add-cancel').hidden = true;
+  showKind();
+}
+function editChip(c){
+  EDITING = {id: c.id, kind: kindOf(c), value: c.value == null ? '' : String(c.value)};
+  $('add-label').value = c.label || '';
+  $('add-kind').value = EDITING.kind;
+  $('add-min').value = ''; $('add-gone').value = '';
+  $('add-value').value = EDITING.value;
+  $('add-goal').value = c.goal == null ? '' : c.goal;
+  $('add-prefix').value = c.prefix || '';
+  $('add-suffix').value = c.suffix || '';
+  $('add-decimals').value = String(Math.min(2, c.decimals || 0));
+  $('add-perm').checked = !!c.permanent;
+  $('add-usecolor').checked = !!c.color;
+  if(c.color && /^#[0-9a-f]{3,6}$/i.test(c.color)) $('add-color').value = hex6(c.color);
+  $('form-title').textContent = 'Change “' + (c.label || c.id) + '”';
+  $('add-send').textContent = 'Save changes';
+  $('add-cancel').hidden = false;
+  showKind();
+  $('add-label').focus();
+}
+// What to send for the form as it stands, or a string saying what is missing.
+function formBody(){
+  var e = EDITING, kind = $('add-kind').value, label = $('add-label').value.trim();
+  var same = e && e.kind === kind;
+  var b = {label: label, permanent: $('add-perm').checked};
+  if(e) b.id = e.id;
+  if(kind === 'label'){
+    if(!label) return 'Type a label first';
+    b.ends_at = null;                                        // stops either kind of timer
+  } else if(kind === 'down'){
+    var mins = parseFloat($('add-min').value);
+    if(mins > 0) b.seconds = mins * 60;
+    else if(!same) return 'Type how many minutes to count down';
+  } else if(kind === 'up'){
+    var gone = parseFloat($('add-gone').value);
+    if(gone >= 0) b.elapsed = gone * 60;
+    else if(!same) b.elapsed = 0;
+  } else {
+    var v = parseFloat($('add-value').value);
+    // while editing, an untouched number isn't sent: a bot may have counted it on since
+    if(!same || $('add-value').value !== e.value) b.value = isNaN(v) ? 0 : v;
+    var g = parseFloat($('add-goal').value);
+    b.goal = isNaN(g) ? null : g;
+    b.prefix = $('add-prefix').value;
+    b.suffix = $('add-suffix').value;
+    b.decimals = parseInt($('add-decimals').value, 10) || 0;
+    if(!same) b.ends_at = null;
+  }
+  if(kind !== 'num'){ b.value = null; b.goal = null; }
+  if($('add-usecolor').checked) b.color = $('add-color').value;
+  else if(e) b.color = null;
+  return b;
 }
 setInterval(renderList, 250);
 function onChips(m){
@@ -353,27 +500,41 @@ setInterval(pollStatus, 3000);
 function renderApi(){
   var b = ORIGIN + '/chips/api';
   $('api').textContent = [
-    '# replace the whole list (an empty list clears the screen)',
+    '# one chip at a time: add it, or change the one with the same name (what you leave out is kept)',
+    'GET  ' + b + '/set?label=BRB&seconds=300',
+    'GET  ' + b + '/set?id=live&label=LIVE&elapsed=0&permanent=1',
+    'GET  ' + b + '/set?id=tips&label=TIPS&value=0&goal=500&prefix=$&decimals=2&permanent=1',
+    '',
+    '#   label       any short text',
+    '#   id          optional name to know the chip by when its label changes',
+    '#   seconds     count down this many seconds from now   (or "ends_at": Unix seconds)',
+    '#   elapsed     count UP, starting this many seconds in  (or "started_at": Unix seconds)',
+    '#   value       a number to show: a counter, a total',
+    '#   goal        optional; the chip then reads "120 / 500" and fills up toward it',
+    '#   prefix, suffix, decimals    how the number is written: $ and 2 gives $120.00',
+    '#   permanent   1 = stays until removed by name: through restarts, a new list and /clear',
+    '#   hidden      1 = off screen, but kept with its number and its spot (0 brings it back)',
+    '#   color       optional; without it the chip takes the next default color',
+    '#   x, y        optional spot, in percent of the screen (the chip\'s top-left corner);',
+    '#               without them the chip goes where it was last dragged to on this page',
+    '',
+    '# count a number up or down (by 1 unless you say); a chip that isn\'t there yet starts from 0',
+    'GET  ' + b + '/add?label=DEATHS',
+    'GET  ' + b + '/add?id=tips&by=5.50',
+    'GET  ' + b + '/sub?id=tips&by=5.50',
+    '',
+    '# remove one · remove all but the permanent ones (add all=1 for those too)',
+    'GET  ' + b + '/remove?label=BRB',
+    'GET  ' + b + '/clear',
+    '',
+    '# replace the whole list in one go; permanent chips that aren\'t in it stay',
     'PUT  ' + b + '/chips',
     '     {"chips":[{"label":"RAID","ends_at":1764122400.0,"color":"#22d3ee"},',
     '               {"label":"DOUBLE XP","seconds":300},',
     '               {"label":"BRB"}]}',
     '',
-    '#   label    any short text',
-    '#   ends_at  Unix seconds to count down to   (or "seconds": that many from now)',
-    '#            leave both out for a label with no time',
-    '#   color    optional; without it the chip takes the next default color',
-    '#   x, y     optional spot, in percent of the screen (the chip\'s top-left corner);',
-    '#            without them the chip goes where it was last dragged to on this page',
-    '#   id       optional name to know the chip by when its label changes',
-    '',
     '# read the current list (and this server\'s clock, "now")',
     'GET  ' + b + '/chips',
-    '',
-    '# one chip at a time: add or change · remove · remove all',
-    'GET  ' + b + '/set?label=BRB&seconds=300',
-    'GET  ' + b + '/remove?label=BRB',
-    'GET  ' + b + '/clear',
     '',
     '# move a chip (and remember the spot) · show / hide every chip',
     'GET  ' + b + '/place?label=BRB&x=80&y=5',
@@ -423,27 +584,48 @@ $('pal-reset').onclick = function(){ PAL = DEFAULT_COLORS.slice(); renderPal(); 
 
 $('list').addEventListener('click', function(e){
   var act = e.target.dataset.act; if(!act) return;
-  var id = e.target.closest('tr').dataset.id;
-  var call = act === 'remove' ? api('/chips/api/remove', {id: id}) : api('/chips/api/place', {id: id});
+  var row = e.target.closest('tr'), id = row.dataset.id, call;
+  if(act === 'edit'){ var c = chipById(id); if(c) editChip(c); return; }
+  if(act === 'add' || act === 'sub'){
+    var by = parseFloat(row.querySelector('input.by').value);
+    if(!(by > 0)){ toast('Type how much to count by'); return; }
+    call = api('/chips/api/' + act, {id: id, by: by});
+  }
+  else if(act === 'hide' || act === 'unhide') call = api('/chips/api/set', {id: id, hidden: act === 'hide'});
+  else if(act === 'remove'){
+    call = api('/chips/api/remove', {id: id});
+    if(EDITING && EDITING.id === id) resetForm();
+  }
+  else call = api('/chips/api/place', {id: id});
   call.catch(function(err){ toast(err.message); });
 });
+$('list').addEventListener('input', function(e){
+  if(e.target.classList.contains('by')) STEPS[e.target.closest('tr').dataset.id] = e.target.value;
+});
 $('add-send').onclick = function(){
-  var label = $('add-label').value.trim();
-  var mins = parseFloat($('add-min').value);
-  if(!label && !(mins > 0)){ toast('Type a label first'); return; }
-  var body = {label: label};
-  if(mins > 0) body.seconds = mins * 60;
-  else if($('add-min').value.trim() === '') body.ends_at = null;     // a plain label, no countdown
-  if($('add-usecolor').checked) body.color = $('add-color').value;
-  api('/chips/api/set', body).then(function(){ $('add-label').value = ''; toast('Added. Drag it into place below'); })
-    .catch(function(err){ toast(err.message); });
+  var body = formBody();
+  if(typeof body === 'string'){ toast(body); return; }
+  var was = EDITING;
+  api('/chips/api/set', body).then(function(){
+    resetForm();
+    toast(was ? 'Saved' : 'Added. Drag it into place below');
+  }).catch(function(err){ toast(err.message); });
 };
-$('add-label').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('add-send').click(); });
+$('add-cancel').onclick = resetForm;
+$('add-kind').addEventListener('change', function(){
+  if(!EDITING && $('add-kind').value === 'num') $('add-perm').checked = true;   // a counter is usually there to stay
+  showKind();
+});
+$('form').addEventListener('keydown', function(e){
+  if(e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') $('add-send').click();
+});
 $('add-color').addEventListener('input', function(){ $('add-usecolor').checked = true; });
 $('clear-all').onclick = function(){
-  api('/chips/api/clear', {}).then(function(d){ toast(d.removed ? 'Removed' : 'Nothing to remove'); })
-    .catch(function(err){ toast(err.message); });
+  api('/chips/api/clear', {}).then(function(d){
+    toast(d.removed ? 'Removed' : d.kept ? 'Only permanent chips are left. Remove those one by one' : 'Nothing to remove');
+  }).catch(function(err){ toast(err.message); });
 };
+showKind();
 $('btn-show').onclick = function(){ api('/chips/api/show', {}).then(function(){ reflectVisible(true); }); };
 $('btn-hide').onclick = function(){ api('/chips/api/hide', {}).then(function(){ reflectVisible(false); }); };
 $('copy-overlay').onclick = function(){ copyText(ORIGIN + '/chips/overlay'); };

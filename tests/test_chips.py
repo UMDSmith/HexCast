@@ -1,4 +1,5 @@
-"""Chips: the list a bot pushes, one chip at a time, countdowns that end by themselves, colours, spots, the socket."""
+"""Chips: the list a bot pushes, one chip at a time, countdowns that end by themselves, numbers that count
+up and down, permanent chips, colours, spots, the socket."""
 
 import importlib
 import json
@@ -48,8 +49,9 @@ def test_the_list_replaces_and_reads_back(c, clock):
     ]}).json()
     assert r["ok"] and r["now"] == clock["now"]
     raid, brb, xp = r["chips"]
-    assert raid == {"id": "raid", "label": "RAID", "ends_at": clock["now"] + 252, "color": "#22d3ee",
-                    "x": None, "y": None, "slot": 0}
+    assert raid == {"id": "raid", "label": "RAID", "ends_at": clock["now"] + 252, "started_at": None,
+                    "value": None, "goal": None, "prefix": "", "suffix": "", "decimals": 0,
+                    "permanent": False, "hidden": False, "color": "#22d3ee", "x": None, "y": None, "slot": 0}
     assert brb["ends_at"] is None and brb["color"] is None and brb["slot"] == 1
     assert xp["ends_at"] == clock["now"] + 30
     assert c.get("/chips/api/chips").json()["chips"] == r["chips"]
@@ -100,6 +102,76 @@ def test_one_chip_at_a_time(c, clock):
     assert c.get("/chips/api/clear").json()["removed"] == 1 and labels(c) == []
 
 
+def test_a_number_counts_up_and_down(c, clock):
+    r = c.get("/chips/api/set?id=tips&label=TIPS&value=0&goal=500&prefix=%24&decimals=2").json()["chip"]
+    assert (r["value"], r["goal"], r["prefix"], r["suffix"], r["decimals"]) == (0.0, 500.0, "$", "", 2)
+    assert c.get("/chips/api/add?id=tips&by=5.50").json()["chip"]["value"] == 5.5
+    r = c.post("/chips/api/add", json={"id": "tips", "by": 0.1}).json()["chip"]
+    assert (r["value"], r["goal"], r["label"], r["decimals"]) == (5.6, 500.0, "TIPS", 2)           # the rest is kept
+    assert c.get("/chips/api/sub?id=tips&by=10").json()["chip"]["value"] == -4.4
+    assert c.get("/chips/api/add?label=DEATHS").json()["chip"]["value"] == 1.0                     # made on the spot, by 1
+    assert c.get("/chips/api/add?label=deaths").json()["chip"]["value"] == 2.0
+    assert c.get("/chips/api/sub?label=Deaths").json()["chip"]["value"] == 1.0
+    r = c.get("/chips/api/add?id=subs&label=SUBS&by=3&goal=50&suffix=%20subs").json()["chip"]     # set's fields work here too
+    assert (r["value"], r["goal"], r["suffix"]) == (3.0, 50.0, " subs")
+    assert c.get("/chips/api/add?label=BRB&by=nope").status_code == 400
+    assert c.get("/chips/api/add").status_code == 400
+    r = c.post("/chips/api/set", json={"id": "tips", "label": "TIP JAR", "goal": None}).json()["chip"]
+    assert (r["label"], r["value"], r["goal"]) == ("TIP JAR", -4.4, None)
+    assert c.post("/chips/api/set", json={"id": "tips", "value": None}).json()["chip"]["value"] is None   # a plain label again
+    assert c.get("/chips/api/set?value=7").json()["chip"]["id"] == "counter"                       # nothing to name it by
+    assert c.get("/chips/api/set?id=big&decimals=9&value=1.23456789").json()["chip"]["decimals"] == 4
+
+
+def test_a_timer_that_counts_up(c, clock):
+    r = c.get("/chips/api/set?label=LIVE&elapsed=0").json()["chip"]
+    assert r["started_at"] == clock["now"] and r["ends_at"] is None
+    assert c.get("/chips/api/set?label=LIVE&elapsed=90").json()["chip"]["started_at"] == clock["now"] - 90
+    clock["now"] += 100_000
+    assert labels(c) == ["LIVE"]                                                                   # it never runs out
+    r = c.get("/chips/api/set?label=LIVE&seconds=30").json()["chip"]                               # one clock per chip
+    assert r["ends_at"] == clock["now"] + 30 and r["started_at"] is None
+    r = c.post("/chips/api/set", json={"label": "LIVE", "started_at": clock["now"] - 5}).json()["chip"]
+    assert r["started_at"] == clock["now"] - 5 and r["ends_at"] is None
+    r = c.post("/chips/api/set", json={"label": "LIVE", "color": "#fff"}).json()["chip"]
+    assert r["started_at"] == clock["now"] - 5                                                     # still running
+    r = c.post("/chips/api/set", json={"label": "LIVE", "ends_at": None}).json()["chip"]
+    assert r["started_at"] is None and r["ends_at"] is None                                        # stopped: a plain label
+
+
+def test_a_permanent_chip_stays(c, clock, mod):
+    c.get("/chips/api/set?id=tips&label=TIPS&value=20&permanent=1")
+    c.get("/chips/api/set?label=NEXT&seconds=10&permanent=true")
+    c.get("/chips/api/set?label=BRB")
+    r = c.put("/chips/api/chips", json=["RAID", {"id": "tips", "goal": 100}]).json()["chips"]      # a bot's new list
+    assert [(x["label"], x["permanent"]) for x in r] == [("NEXT", True), ("RAID", False), ("TIPS", True)]
+    assert (r[2]["value"], r[2]["goal"]) == (20.0, 100.0)                                          # named in the list: changed, not reset
+    clock["now"] += 60
+    assert labels(c) == ["NEXT", "RAID", "TIPS"]                                                   # its countdown ended; it stays
+    r = c.get("/chips/api/clear").json()
+    assert (r["removed"], r["kept"]) == (1, 2) and labels(c) == ["NEXT", "TIPS"]
+    assert c.put("/chips/api/chips", json=[]).json()["chips"] == r["chips"]
+    c.put("/chips/api/chips", json=[f"c{i}" for i in range(40)])
+    assert len(labels(c)) == 24 and labels(c)[:2] == ["NEXT", "TIPS"]
+    c.get("/chips/api/clear")
+    mod.load_state()                                                                               # a restart
+    assert [(x["label"], x["value"], x["permanent"]) for x in mod.live()] == [("NEXT", None, True), ("TIPS", 20.0, True)]
+    assert c.get("/chips/api/set?label=NEXT&permanent=0").json()["chip"] is None                   # not permanent any more, and over
+    assert c.get("/chips/api/remove?id=tips").json()["removed"] == 1
+    c.get("/chips/api/set?label=A&permanent=1")
+    assert c.get("/chips/api/clear?all=1").json()["removed"] == 1 and labels(c) == []
+
+
+def test_a_hidden_chip_keeps_its_number(c, clock):
+    c.get("/chips/api/set?label=DEATHS&value=4&permanent=1")
+    c.get("/chips/api/set?label=BRB")
+    assert c.get("/chips/api/set?label=DEATHS&hidden=1").json()["chip"]["hidden"] is True
+    assert c.get("/chips/api/status").json()["chips"] == 1                                         # one on screen
+    assert c.get("/chips/api/add?label=DEATHS").json()["chip"]["value"] == 5.0                     # it still counts
+    r = c.post("/chips/api/set", json={"label": "DEATHS", "hidden": False}).json()["chip"]
+    assert (r["hidden"], r["value"], r["permanent"]) == (False, 5.0, True)
+
+
 def test_a_spot_is_remembered_by_name(c, clock, mod):
     c.put("/chips/api/chips", json=["RAID", "BRB"])
     r = c.post("/chips/api/place", json={"id": "raid", "x": 80.126, "y": 150}).json()
@@ -134,7 +206,7 @@ def test_chips_and_spots_survive_a_restart(c, clock, mod):
 
 def test_the_default_colours_are_a_setting(c, mod):
     cfg = c.get("/chips/api/config").json()
-    assert cfg["colors"] == ["#22d3ee", "#4ade80", "#a78bfa"] and cfg["visible"] is True
+    assert cfg["colors"] == ["#22d3ee", "#4ade80", "#a78bfa"] and cfg["visible"] is True and cfg["goal_bar"] is True
     r = c.post("/chips/api/config", json={"colors": ["#FF9F1C", "nope", "#abc"], "font_size": "48", "bg_style": "weird",
                                           "home_x": 250, "junk": 1}).json()["config"]
     assert r["colors"] == ["#ff9f1c", "#abc"] and r["font_size"] == 48 and r["bg_style"] == "solid" and r["home_x"] == 100.0

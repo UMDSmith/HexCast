@@ -1,8 +1,15 @@
 # Chips
 
-Small labels you put anywhere on the screen, each with an optional countdown:
-`RAID 4:12`, `DOUBLE XP 0:45`, `BRB`. You add them in the panel, or a bot sends
-them. A chip with a countdown takes itself off at 0:00.
+Small labels you put anywhere on the screen. A chip can carry:
+
+- a **countdown**: `RAID 4:12`. It takes itself off at 0:00.
+- a **timer that counts up**: `LIVE 1:02:10`.
+- a **number**: a counter (`DEATHS 7`), a total (`TIPS $120.00`), or either with
+  a goal (`SUBS 12 / 50`). It counts up or down when you or a bot say so.
+- nothing but its text: `BRB`.
+
+You add and change them in the panel, or a bot does it over the API. A
+**permanent** chip stays until it is removed by name.
 
 Chips is a plugin: open the **+** tab, find **Chips** and press **Install** (or
 `python hexcast.py plugins install chips`).
@@ -28,8 +35,43 @@ Chips is a plugin: open the **+** tab, find **Chips** and press **Install** (or
   off at 0:00. Times of an hour or more show as `1:05:00`.
 - **A chip is never cut off by the edge of the screen.** One that would hang
   off the right or bottom is nudged back in.
-- **Chips survive a restart.** The list is kept in `config/chips_list.json`,
-  and an overlay that reloads gets the current list straight away.
+- **Chips survive a restart.** The list, with every number and every spot, is
+  kept in `config/chips_list.json`, and an overlay that reloads gets the
+  current list straight away.
+
+### Permanent chips
+
+Tick **Permanent** when you add a chip (or send `permanent=1`) and it stays
+until it is removed by name. It stays through:
+
+- a restart, like every chip;
+- a bot sending a new list (`PUT /chips/api/chips`);
+- **Remove all but permanent** and `/chips/api/clear`;
+- its own countdown ending. It then sits at `0:00` until it is given a new time.
+
+Use it for anything that should always be there: a sub goal, a tip total, a
+death counter. **Hide** takes a chip off screen without losing it: it keeps its
+number and its spot, a bot can keep counting it, and **Show** brings it back.
+
+### Numbers and goals
+
+Pick **A number** in the panel, or send `value`. `prefix`, `suffix` and
+`decimals` say how it is written:
+
+| what you send | what the chip shows |
+|---|---|
+| `label=DEATHS&value=7` | `DEATHS 7` |
+| `label=TIPS&value=120&prefix=$&decimals=2` | `TIPS $120.00` |
+| `label=SUBS&value=12&goal=50` | `SUBS 12 / 50` |
+| `label=RAISED&value=1250&goal=2000&prefix=$` | `RAISED $1,250 / $2,000` |
+
+With a goal, the chip fills with its color from the left as the number gets
+closer (switch that off with **Fill up toward the goal** on the panel). The
+number is allowed to pass the goal, and to go below zero.
+
+In the panel, **−** and **+** on a chip's row count it down or up by the amount
+in the box between them. **Edit** loads the chip into the form so you can
+change its label, goal, color or anything else while it is on screen.
 
 ### Colors
 
@@ -38,8 +80,8 @@ panel's **Default colors**, and keeps it while it's on screen, so the other
 chips don't change color when one drops off. The list starts as cyan, green
 and violet; change, add or remove colors as you like (up to 12).
 
-The label is drawn in the chip's color, and so is the border. The countdown
-digits have their own color (white to start with).
+The label is drawn in the chip's color, and so is the border. The time and the
+number have their own color (white to start with).
 
 ## API
 
@@ -48,8 +90,11 @@ PUT|POST /chips/api/chips     replace the whole list
 GET      /chips/api/chips     the chips on screen now
 
 GET|POST /chips/api/set       add one chip, or change the one with the same name
+GET|POST /chips/api/add       ?label=...&by=1   count its number up
+GET|POST /chips/api/sub       ?label=...&by=1   count its number down
 GET|POST /chips/api/remove    ?label=... or ?id=...
-GET|POST /chips/api/clear     take every chip off
+GET|POST /chips/api/clear     take every chip off but the permanent ones
+                              (?all=1 takes those too)
 GET|POST /chips/api/place     ?label=...&x=80&y=5   move it and remember the spot
                               (no x and y: forget the spot, back to the stack)
 
@@ -58,7 +103,7 @@ GET      /chips/api/status    overlays connected, visible, chip count
 GET|POST /chips/api/config    the look (merge-and-save any subset of keys)
 ```
 
-`set`, `remove`, `clear`, `place`, `show` and `hide` work as a plain **GET with
+`set`, `add`, `sub`, `remove`, `clear`, `place`, `show` and `hide` work as a plain **GET with
 query parameters** or a **POST with the same fields as JSON**, for bots that
 can only fetch URLs.
 
@@ -69,12 +114,22 @@ can only fetch URLs.
 | `label` | Any short text (up to 60 characters). |
 | `ends_at` | Optional. Unix seconds to count down to. |
 | `seconds` | Optional, instead of `ends_at`: count down this many seconds from now. Use it when the bot's clock may not match the Hexcast PC's. |
+| `elapsed` | Optional. Makes a timer that counts **up**, starting this many seconds in (`0` starts it now). |
+| `started_at` | Optional, instead of `elapsed`: Unix seconds the count-up timer runs from. |
+| `value` | Optional. A number to show after the label. |
+| `goal` | Optional. What the number is heading for; the chip then shows `12 / 50`. |
+| `prefix`, `suffix` | Optional. Text written straight before and after the number (and the goal), up to 12 characters each: `$`, ` subs`. In a URL a leading space is `%20`. |
+| `decimals` | Optional, 0 to 4. How many decimal places the number is written with (0 to start with). |
+| `permanent` | Optional. `1` / `true`: the chip stays until it is removed by name. See [Permanent chips](#permanent-chips). |
+| `hidden` | Optional. `1` / `true`: the chip is kept but not shown. `0` shows it again. |
 | `color` | Optional, for example `#22d3ee`. Without it the chip takes the next default color. |
 | `x`, `y` | Optional spot in percent of the screen (the chip's top-left corner; `0, 0` is the top left of the screen). Without them the chip goes to its remembered spot, or to the stack. |
 | `id` | Optional name to know the chip by. Give one when the label changes while the chip is up (`BOSS 80%`, `BOSS 60%`), so it stays the same chip in the same spot. |
 
-With neither `ends_at` nor `seconds` the chip is a plain label that stays until
-it is removed. A chip whose end time has already passed is not shown.
+With no time and no value the chip is a plain label that stays until it is
+removed. A chip has one clock: a countdown or a count-up timer, not both (a
+countdown wins). It can have a number as well as a clock. A chip whose end
+time has already passed is not shown, unless it is permanent.
 
 At most 24 chips are on screen at once.
 
@@ -92,11 +147,18 @@ The list replaces the current one, and an empty list clears the screen. Send it
 only when the list changes. A chip that is in both the old and the new list
 keeps its color and its spot.
 
+Permanent chips are the exception: one that is not in the new list stays where
+it is, and one that the list names is changed rather than replaced, so what the
+list leaves out (its number, its goal) is kept.
+
 `GET /chips/api/chips` returns the same shape back:
 
 ```json
 {"ok": true, "now": 1764122148.2,
  "chips": [{"id": "raid", "label": "RAID", "ends_at": 1764122400.0,
+            "started_at": null, "value": null, "goal": null,
+            "prefix": "", "suffix": "", "decimals": 0,
+            "permanent": false, "hidden": false,
             "color": "#22d3ee", "x": 80.0, "y": 5.0, "slot": 0}]}
 ```
 
@@ -114,7 +176,30 @@ GET /chips/api/remove?label=BRB
 ```
 
 When `set` changes a chip that is already up, anything you leave out is kept.
-`seconds=0` takes the chip off.
+`seconds=0` takes the chip off (a permanent one stays, at `0:00`). To clear
+something, send it empty: `goal=` drops the goal, `value=` drops the number,
+`ends_at=` stops either kind of timer.
+
+### Counting up and down
+
+```
+GET /chips/api/add?label=DEATHS            one more
+GET /chips/api/add?id=tips&by=5.50         5.50 more
+GET /chips/api/sub?label=LIVES             one fewer
+GET /chips/api/set?id=tips&value=0         back to zero
+```
+
+`by` is 1 unless you say otherwise. `add` and `sub` answer with the chip, so the
+new number is in `chip.value`.
+
+A chip that isn't there yet is made, starting from 0, so a death counter needs
+no setting up: the first `add?label=DEATHS` shows `DEATHS 1`. `add` and `sub`
+take the same fields as `set`, so one call can make the chip the way you want
+it, and later calls leave those fields alone:
+
+```
+GET /chips/api/add?id=tips&label=TIPS&by=5.50&goal=500&prefix=$&decimals=2&permanent=1
+```
 
 ## Look
 
@@ -122,10 +207,12 @@ Everything on the panel applies live, with no Save button:
 
 - **Default colors:** the list a chip with no color picks from.
 - **Text:** any Google Font, size, weight, letter spacing, UPPERCASE, the
-  countdown's color, outline and shadow.
+  color of the time and the number, outline and shadow.
 - **Chip:** no background, solid or glass; background color and opacity;
   border width (in the chip's color); corner radius; padding; the gap between
-  stacked chips; and overall opacity.
+  stacked chips; overall opacity; and whether a chip with a goal fills up.
 
 The panel's preview doesn't count as a connected overlay. Chips can be placed
-while they are hidden; the preview shows them dimmed.
+while they are all hidden (the **Hide** button at the top); the preview shows
+them dimmed. A single chip you have hidden shows faded in the preview once it
+has a spot of its own, so it can still be moved.
