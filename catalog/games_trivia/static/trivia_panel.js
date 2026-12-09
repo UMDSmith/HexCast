@@ -174,8 +174,8 @@
     // ---- markup ----
     controls: function (id) {
       return '<div class="grid" style="grid-template-columns:1fr 1fr;gap:9px;margin-top:14px">' +
-        '<label class="f">Questions <input type="number" id="' + id('nq') + '" min="1" max="50" placeholder="15"></label>' +
-        '<label class="f">Lore <select id="' + id('lorem') + '"><option value="">as in settings</option><option value="mixed">mixed in</option><option value="only">lore only</option><option value="off">off</option></select></label></div>' +
+        '<label class="f" title="Saved as you change it: the next game has this many questions, whoever starts it (this button or your bot)">Questions <input type="number" id="' + id('nq') + '" min="1" max="50" placeholder="15"></label>' +
+        '<label class="f" title="Saved as you change it: the next game uses your own questions this way, whoever starts it (this button or your bot)">Your questions <select id="' + id('lorem') + '"><option value="mixed">mixed in</option><option value="only">only mine</option><option value="off">off</option></select></label></div>' +
         '<div class="row"><button class="act" id="' + id('start') + '">Start game</button>' +
         '<button class="sec" id="' + id('test') + '" title="Plays exactly the same, but writes nothing to the ledger">Test game</button></div>' +
         '<div class="rp-bank" id="' + id('bank') + '">question bank: …</div>';
@@ -234,11 +234,31 @@
 
     // ---- wiring ----
     startBody: function (b, $$, field) {
+      // (sent as well as saved: a Start pressed right after a change must not race its save)
       var n = parseInt($$('nq').value, 10), lm = $$('lorem').value;
       if (n > 0) b.questions = n;
       if (lm) b.lore = lm;
     },
     wire: function (self, $$, who, pout, field) {
+      // Questions / Your questions on the card ARE the settings: a change is saved at once, so a game the
+      // bot starts (a /start without them) plays the same as one started here.
+      async function saveNext(key, value, msg) {
+        var part = {}; part[key] = value;
+        var r = await self.req('POST', '/games/api/config', { trivia: part });
+        $$('out').className = 'rp-out ' + (r.ok ? 'ok' : 'err');
+        $$('out').textContent = r.ok ? msg : (r.d.error || 'not saved');
+        if (r.ok) { delete self.dirty[key]; self.onConfig(r.d.config); self.loadBank(); }   // Settings below shows it too
+      }
+      $$('lorem').addEventListener('change', function () {
+        var v = $$('lorem').value;
+        saveNext('lore', v, 'Saved — next game: your questions ' + (v === 'only' ? 'only' : v === 'off' ? 'off' : 'mixed in'));
+      });
+      $$('nq').addEventListener('change', function () {
+        var n = Math.min(50, Math.max(0, parseInt($$('nq').value, 10) || 0));
+        if (!n) { $$('nq').value = self.cfgFull().questions || ''; return; }
+        $$('nq').value = n;
+        saveNext('questions', n, 'Saved — next game: ' + n + ' question' + (n === 1 ? '' : 's'));
+      });
       if ($$('ride')) $$('ride').onclick = function () { self.act('/ride', { user: who() }, 'Riding', pout); };
       if ($$('letters')) $$('letters').addEventListener('click', function (e) {
         var b = e.target.closest('button[data-a]'); if (!b) return;
@@ -277,6 +297,10 @@
       var name = String(tab.cfgFull().lore_label || LOOK.lore_label);
       tab.$('lorename').textContent = name;
       tab.$('lcat').placeholder = name;
+      // the card's Questions / Your questions show what is saved (the next game)
+      var c = tab.cfgFull(), nq = tab.$('nq'), lm = tab.$('lorem');
+      if (document.activeElement !== nq && c.questions != null) nq.value = c.questions;
+      if (document.activeElement !== lm && c.lore) lm.value = c.lore;
     },
     onFirstTab: function (tab) { tab.loadLore(); tab.loadBank(); tab.loadCategories(); },
     afterSave: function (tab) { tab.loadBank(); },
