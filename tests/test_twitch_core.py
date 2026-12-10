@@ -267,6 +267,17 @@ def test_a_chat_line_looks_the_same_from_eventsub_and_from_anonymous_chat(tc):
         assert {"set_id": "moderator", "id": "1"} in m["badges"]
     assert a["flags"]["sub"] is True and a["id"] == "m1" and b["id"] == "abc"
     assert tc.chat_from_irc(":tmi.twitch.tv 001 justinfan :Welcome", beta) is None
+    assert a["flags"]["lead_mod"] is False and b["flags"]["lead_mod"] is False
+
+
+def test_a_lead_moderator_is_a_mod_and_is_told_apart(tc):
+    """Twitch sends the "lead_moderator" badge in place of "moderator" (and IRC has said mod=0 beside it)."""
+    setup(tc, [PRIMARY, BETA])
+    beta = tc.STATE.channel("hexacoreai")
+    ev = dict(EV, badges=[{"set_id": "lead_moderator", "id": "1", "info": ""}])
+    irc = IRC.replace("badges=moderator/1", "badges=lead_moderator/1").replace("mod=1", "mod=0")
+    for m in (tc.chat_from_eventsub(ev, beta), tc.chat_from_irc(irc, beta)):
+        assert m["flags"]["mod"] is True and m["flags"]["lead_mod"] is True
 
 
 def test_listeners_hear_every_line_and_event_and_one_that_fails_stops_nobody(tc):

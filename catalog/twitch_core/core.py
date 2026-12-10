@@ -426,7 +426,7 @@ def _listen(group: list, fn: Callable[..., Awaitable]) -> Callable[[], None]:
 def on_chat(fn: Callable[..., Awaitable]) -> Callable[[], None]:
     """fn(msg, ch) for every chat line of every watched channel (commands, lines from bots - nothing is hidden).
     msg: {type: "chat", channel, channel_label, id, ts, user: {id, login, name, color}, badges: [{set_id, id}],
-    flags: {broadcaster, mod, vip, sub, first}, bits, reply, text, fragments}."""
+    flags: {broadcaster, mod, lead_mod, vip, sub, first}, bits, reply, text, fragments}."""
     return _listen(HOOKS.chat, fn)
 
 
@@ -611,7 +611,9 @@ def chat_from_eventsub(ev: dict, ch: ChannelRT) -> dict:
         "badges": badges,
         "flags": {
             "broadcaster": "broadcaster" in sets,
-            "mod": "moderator" in sets,
+            # A lead moderator wears "lead_moderator" INSTEAD of "moderator" (one badge shows), so both mean mod.
+            "mod": "moderator" in sets or "lead_moderator" in sets,
+            "lead_mod": "lead_moderator" in sets,
             "vip": "vip" in sets,
             "sub": "subscriber" in sets,
             "first": ev.get("message_type") == "user_intro",
@@ -690,7 +692,8 @@ def chat_from_irc(line: str, ch: ChannelRT) -> dict | None:
         "badges": badges,
         "flags": {
             "broadcaster": "broadcaster" in sets,
-            "mod": tags.get("mod") == "1" or "moderator" in sets,
+            "mod": tags.get("mod") == "1" or "moderator" in sets or "lead_moderator" in sets,
+            "lead_mod": "lead_moderator" in sets,
             "vip": "vip" in sets,
             "sub": tags.get("subscriber") == "1",
             "first": tags.get("first-msg") == "1",

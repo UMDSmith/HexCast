@@ -59,7 +59,7 @@ def queued(api):
 
 def test_the_manifest_version_was_bumped():
     manifest = json.loads((ROOT / "catalog" / "clips" / "plugin.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == "1.2.1"
+    assert manifest["version"] == "1.2.2"
 
 
 def test_a_rename_is_what_the_queue_and_the_player_show(api, clips, entry):
@@ -506,7 +506,7 @@ def test_the_settings_tab_has_the_shoutout_settings_of_the_twitch_plugin():
     html = (STATIC / "clips_panel.html").read_text(encoding="utf-8")
     card = html[html.index('id="so-settings"'):html.index("<h2>Playback</h2>")]
     assert 'style="display:none"' in card.split(">")[0]                 # hidden until the Twitch plugin answers
-    assert re.findall(r'class="so-who" value="(\w+)"', card) == ["mods", "vips", "subs", "followers", "anyone"]
+    assert re.findall(r'class="so-who" value="(\w+)"', card) == ["lead_mods", "mods", "vips", "subs", "followers", "anyone"]
     assert "who:soWho()" in html                                        # saved as the list of ticked groups
     assert "fetch('/twitch/api/config'" in html and 'id="so-clip_count" min="1" max="5"' in card
 

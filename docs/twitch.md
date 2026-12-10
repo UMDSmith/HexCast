@@ -435,7 +435,10 @@ sign-in at all (anonymous chat mode), the clip still plays — only the chat
 messages are skipped.
 
 Config knobs (`config/twitch.json` → `"shoutout"`): `on`, `command` (default
-`!so`), `who` (`mods` or `broadcaster`), `native`, `message`, `clip`,
+`!so`), `who` (a list of the groups allowed besides you: any of `lead_mods`, `mods`,
+`vips`, `subs`, `followers`, `anyone`; `mods` includes lead mods, `lead_mods`
+alone is only those wearing Twitch's Lead Moderator chat badge, which Twitch
+sends as `lead_moderator`), `cooldown`, `native`, `message`, `clip`,
 `clip_count`.
 
 Bots can trigger the clip half directly:
@@ -454,7 +457,7 @@ is POSTed there as JSON:
   "id": "...",
   "ts": 1753600000.0,
   "user": {"login": "viewer", "name": "Viewer", "color": "#00ff00", "badges": []},
-  "flags": {"broadcaster": false, "mod": true, "vip": false, "sub": true, "first": false},
+  "flags": {"broadcaster": false, "mod": true, "lead_mod": false, "vip": false, "sub": true, "first": false},
   "bits": 0,
   "reply": null,
   "text": "hey there",

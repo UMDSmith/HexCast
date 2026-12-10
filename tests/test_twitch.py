@@ -402,18 +402,21 @@ def shouts(tw, monkeypatch):
 
 def test_only_the_ticked_groups_may_shout_out(shouts, monkeypatch):
     tw, seen, asked, say = shouts
-    people = [("boss", dict(broadcaster=True)), ("mod", dict(mod=True)), ("vip", dict(flags={"vip": True})),
+    # a lead mod is a mod too: the chat line says both
+    people = [("boss", dict(broadcaster=True)), ("lead", dict(mod=True, flags={"lead_mod": True})),
+              ("mod", dict(mod=True)), ("vip", dict(flags={"vip": True})),
               ("sub", dict(flags={"sub": True})), ("follower", dict(user_id="follower-id")),
               ("stranger", dict(user_id="stranger-id"))]
     everyone = [name for name, _ in people]
     expected = [
         ([], ["boss"]),                                                 # the broadcaster always may
-        (["mods"], ["boss", "mod"]),
+        (["mods"], ["boss", "lead", "mod"]),
+        (["lead_mods"], ["boss", "lead"]),                              # only the lead mods, not the other mods
         (["subs"], ["boss", "sub"]),                                    # a mod who does not subscribe is left out
-        (["mods", "subs"], ["boss", "mod", "sub"]),
+        (["mods", "subs"], ["boss", "lead", "mod", "sub"]),
         (["vips", "followers"], ["boss", "vip", "follower"]),
         (["anyone"], everyone),
-        ("mods", ["boss", "mod"]),                                      # the older single word
+        ("mods", ["boss", "lead", "mod"]),                              # the older single word
         ("broadcaster", ["boss"]),
         (["nonsense"], ["boss"]), (None, ["boss"]),
     ]
@@ -457,6 +460,11 @@ def test_a_viewer_waits_between_shoutouts_and_mods_never_do(shouts, monkeypatch)
     say("mod", "chan_a", mod=True)
     say("mod", "chan_b", mod=True)
     assert seen[-2:] == ["chan_f", "chan_a"]
+    monkeypatch.setitem(tw.CONFIG["shoutout"], "who", ["lead_mods", "anyone"])   # lead mods ticked: they never wait
+    say("lead", "chan_g", mod=True, flags={"lead_mod": True})
+    say("lead", "chan_h", mod=True, flags={"lead_mod": True})
+    say("mod", "chan_i", mod=True)                                      # a plain mod still waits out chan_a
+    assert seen[-2:] == ["chan_g", "chan_h"]
 
 
 def test_the_chat_line_hands_the_command_the_chatters_badges_and_id(tw, monkeypatch):

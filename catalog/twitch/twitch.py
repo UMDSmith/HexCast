@@ -304,10 +304,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "shoutout": {
         "on": True,
         "command": "!so",
-        # the groups that may use it, any of: mods, vips, subs, followers, anyone. The broadcaster always may.
+        # the groups that may use it, any of: lead_mods, mods, vips, subs, followers, anyone. The broadcaster always may.
+        # ("mods" includes lead mods; "lead_mods" alone is only those wearing Twitch's Lead Moderator badge.)
         # (The older single word still reads: "mods", or "broadcaster" for nobody else.)
         "who": ["mods"],
-        # seconds a viewer waits between two shoutouts of their own (the broadcaster and ticked mods never wait)
+        # seconds a viewer waits between two shoutouts of their own (the broadcaster and ticked mods / lead mods never wait)
         "cooldown": 60,
         "native": True,             # attempt the official /shoutout banner
         "message": "Go show {name} some love at {url} - they're worth the follow!",
@@ -874,7 +875,7 @@ def _where(ch: tc.ChannelRT) -> str:
 
 
 # The groups that can be let use !so, besides the broadcaster (who always may).
-SHOUTOUT_GROUPS = ("mods", "vips", "subs", "followers", "anyone")
+SHOUTOUT_GROUPS = ("lead_mods", "mods", "vips", "subs", "followers", "anyone")
 _SO_LAST: dict[tuple[str, str], float] = {}         # (channel, chatter) -> when their last shoutout was taken
 _SO_FOLLOWS: dict[tuple[str, str], float] = {}      # (channel, chatter id) -> when Twitch last said they follow
 SO_FOLLOW_TTL = 600.0
@@ -890,10 +891,17 @@ def shoutout_groups(so: dict) -> set[str]:
     return {g for g in who if g in SHOUTOUT_GROUPS}
 
 
+def _shoutout_staff(so: dict, is_broadcaster: bool, is_mod: bool, flags: dict) -> bool:
+    """The broadcaster, a ticked mod or a ticked lead mod: let in, and never made to wait. A lead mod is a
+    mod too, so "mods" covers them; "lead_mods" alone lets in only those wearing Twitch's Lead Moderator badge."""
+    groups = shoutout_groups(so)
+    return bool(is_broadcaster or ("mods" in groups and is_mod) or ("lead_mods" in groups and flags.get("lead_mod")))
+
+
 def _shoutout_allowed(so: dict, is_broadcaster: bool, is_mod: bool, flags: dict) -> bool | None:
     """True, False, or None when only Twitch can tell (does this chatter follow the channel?)."""
     groups = shoutout_groups(so)
-    if is_broadcaster or ("mods" in groups and is_mod) or ("vips" in groups and flags.get("vip")) \
+    if _shoutout_staff(so, is_broadcaster, is_mod, flags) or ("vips" in groups and flags.get("vip")) \
             or ("subs" in groups and flags.get("sub")) or "anyone" in groups:
         return True
     return None if "followers" in groups else False
@@ -956,7 +964,7 @@ async def handle_command(login: str, text: str, is_broadcaster: bool, is_mod: bo
     target = parts[1].strip().lstrip("@").rstrip(",").lower()
     if not SHOUTOUT_TARGET.match(target):
         return
-    if is_broadcaster or (is_mod and "mods" in shoutout_groups(so)):
+    if _shoutout_staff(so, is_broadcaster, is_mod, flags or {}):
         tc.note(f"shoutout{_where(ch)}: {login} -> {target}")
         asyncio.create_task(_do_shoutout(target, ch))
         return
@@ -1465,7 +1473,7 @@ async def api_test_chat(request: Request):
         "id": secrets.token_hex(8),
         "ts": time.time(),
         "user": {"login": "hexcast", "name": body.get("user") or "HexCast", "color": "#ff3b30", "badges": []},
-        "flags": {"broadcaster": True, "mod": False, "vip": False, "sub": False, "first": False},
+        "flags": {"broadcaster": True, "mod": False, "lead_mod": False, "vip": False, "sub": False, "first": False},
         "bits": 0,
         "reply": None,
         "text": text,
