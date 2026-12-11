@@ -55,6 +55,16 @@ RATE = 16000
 BLOCK = 256                         # 16 ms
 _PA_RANK = {"Windows WASAPI": 0, "MME": 1, "Windows DirectSound": 2}      # (WDM-KS is left out: it opens exclusively; DirectSound gave silence next to the others)
 
+# macOS has no tap on what a playback device plays: only recording devices are offered there, and a virtual one
+# (BlackHole, Loopback) stands in for the tap. A microphone the Mac has not been allowed to use is not an error
+# either: it records plain silence, so the status line says where to allow it.
+MAC = sys.platform == "darwin"
+MAC_NO_LOOPBACK = ("a Mac cannot record what a speaker plays: install a virtual device such as BlackHole, send the sound "
+                   "to it, and pick it here as a recording device")
+MAC_SILENT = ("only silence so far - if this is a microphone, allow it under System Settings > Privacy & Security > "
+              "Microphone (switch on Terminal), then restart Hexcast")
+MAC_SILENT_AFTER = 4.0              # seconds of exact digital silence before saying so
+
 
 def _pa_inputs() -> list[dict]:
     """PortAudio's input devices as {name, index, api}, each name once: WASAPI first (it takes any rate and channel count
@@ -91,7 +101,7 @@ def devices() -> list[dict]:
         except Exception:
             pass
         try:
-            for sp in _sc.all_speakers():
+            for sp in ([] if MAC else _sc.all_speakers()):     # macOS cannot record what a speaker plays (see MAC)
                 out.append({"id": "loopback:" + str(sp.name), "label": str(sp.name) + " (what it plays)", "kind": "loopback"})
         except Exception:
             pass
@@ -110,6 +120,8 @@ def _open(dev: str):
             if str(m.name) == name:
                 return m
         raise RuntimeError(f"recording device '{name}' is not there")
+    if MAC:
+        raise RuntimeError(MAC_NO_LOOPBACK)
     name = dev[9:] if dev.startswith("loopback:") else dev
     if not name:
         return _sc.get_microphone(str(_sc.default_speaker().name), include_loopback=True)
@@ -137,6 +149,8 @@ class Capture:
         self.level = 0.0                                       # the loudest sample of the last second or so (0..1)
         self.backend = "soundcard" if _sc is not None else "sounddevice"
         self.note = ""
+        self.hint = ""                                         # what to do about an input that stays silent (macOS: allow the microphone)
+        self._quiet_since: float | None = None                 # (macOS) when the input went exactly silent
         self._tried: dict[str, str] = {}                       # the recorders that failed to open the device in this round, and why
         self.thread = threading.Thread(target=self._run, name=f"avatar-capture {dev}", daemon=True)
         self.thread.start()
@@ -152,6 +166,14 @@ class Capture:
         """One block of mono float samples to every renderer; False when there is nobody left to send to."""
         peak = float(_np.abs(mono).max()) if len(mono) else 0.0
         self.level = max(peak, self.level * 0.97)
+        if MAC:                                                # a microphone macOS has not allowed records exact zeros
+            if peak > 0.0:
+                self._quiet_since = None
+                self.hint = ""
+            elif self._quiet_since is None:
+                self._quiet_since = time.monotonic()
+            elif time.monotonic() - self._quiet_since > MAC_SILENT_AFTER:
+                self.hint = MAC_SILENT
         pcm = (_np.clip(mono, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
         if self.loop.is_closed():
             return False
@@ -245,5 +267,5 @@ class Captures:
             c.thread.join(max(0.0, end - time.monotonic()))
 
     def status(self) -> dict:
-        return {dev: {"error": c.error, "level": round(c.level, 4), "backend": c.backend, "note": c.note}
+        return {dev: {"error": c.error, "level": round(c.level, 4), "backend": c.backend, "note": c.note, "hint": c.hint}
                 for dev, c in self.running.items()}

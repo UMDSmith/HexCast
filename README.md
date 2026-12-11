@@ -94,7 +94,7 @@ while it is open. Its counts pause every few milliseconds so a running show
 never waits for them; on a big process a count can take a minute or two.
 
 - **The totals** — memory in use (in RAM + swap on Linux, private bytes on
-  Windows), the growth per hour, how long Hexcast has run, asyncio tasks, and
+  Windows, the memory footprint on a Mac), the growth per hour, how long Hexcast has run, asyncio tasks, and
   open websockets with the bytes still waiting to be sent to them.
 - **Since start** — a chart of memory in use: a note every 5 minutes, the last
   3 days kept, so it shows growth even when nobody had the page open.
@@ -427,15 +427,15 @@ off by itself at 0:00. See [docs/chips.md](docs/chips.md).
 
 ### What you need
 
-- **Python 3.10+** (uses modern type-union syntax).
+- **Python 3.10+** (uses modern type-union syntax). On a Mac the launcher fetches the official installer for you if it is missing.
 - **OBS Studio 28+** with browser-source support.
-- **Deno** — *optional*, only for the YouTube sign-in in the Music and Clips plugins (signed-in lookups make yt-dlp solve a JavaScript challenge). Windows: `winget install DenoLand.Deno`; Node or Bun also work if already installed. yt-dlp itself and its solver scripts (`yt-dlp-ejs`) install automatically with the other requirements.
-- **ffmpeg** — *optional but recommended*. It powers gif/webp → mp4 conversion, thumbnails, media-duration/audio probing, and the Music tab's local tag/cover-art reading. Hexcast runs without it, but animated GIFs won't be seekable, thumbnails won't generate, the 🔊 audio badge won't appear, and local music shows filenames only.
+- **Deno** — *optional*, only for the YouTube sign-in in the Music and Clips plugins (signed-in lookups make yt-dlp solve a JavaScript challenge). Windows: `winget install DenoLand.Deno`; Mac: `brew install deno`, or the one-line installer on <https://deno.com>; Node or Bun also work if already installed. yt-dlp itself and its solver scripts (`yt-dlp-ejs`) install automatically with the other requirements.
+- **ffmpeg** — *optional but recommended*. It powers gif/webp → mp4 conversion, thumbnails, media-duration/audio probing, and the Music tab's local tag/cover-art reading. Hexcast runs without it, but animated GIFs won't be seekable, thumbnails won't generate, the 🔊 audio badge won't appear, and local music shows filenames only. On a Mac the launcher downloads it by itself.
 
 ### Install — the easy way
 
 Hexcast is meant to be **double-click-and-go**; you don't need to know anything
-about Python. The launcher (`start.bat` on Windows, `start.sh` on Mac/Linux)
+about Python. The launcher (`start.bat` on Windows, `start.command` on a Mac, `start.sh` on Linux)
 checks everything, sets itself up, downloads what it needs, and tells you in
 plain English if something's missing.
 
@@ -447,8 +447,28 @@ plain English if something's missing.
 
    > If **Windows SmartScreen** appears, click **More info → Run anyway** — it's a plain-text launcher you can open in Notepad.
 
-**Mac / Linux**
-1. Install Python 3.10+ — macOS: `brew install python`; Ubuntu/Debian: `sudo apt install python3 python3-venv`.
+**Mac**
+1. **Get Hexcast.** On [the GitHub page](https://github.com/UMDSmith/hexcast), click **`< > Code` → Download ZIP**. Double-click the ZIP in your Downloads folder to unpack it, then drag the folder to a permanent spot like your Documents folder.
+2. **Run it.** Open the folder and double-click **`start.command`**. A Terminal window opens and does the rest:
+   - **No Python on the Mac?** It downloads the official installer from python.org and opens it. Click **Continue → Continue → Agree → Install**, type your Mac password, then **Close**. Hexcast carries on by itself.
+   - It then sets itself up (a minute or two the first time), fetches ffmpeg into its own folder, and starts. When the window shows `Control panel: http://localhost:4747/`, open that address in your browser.
+3. **Next time, use the desktop icon.** The first launch puts a **Hexcast** icon on your desktop: double-click it to start Hexcast. (Delete it if you don't want it - it is not made again unless you move the Hexcast folder.)
+
+   > **The first double-click is blocked** ("Apple could not verify…" or "unidentified developer") because the file came from the internet. Click **Done**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to `start.command`, then confirm. On macOS 14 or older: hold **Control**, click the file, choose **Open**, then **Open**. This is asked once - the desktop icon never asks.
+   >
+   > **Still won't open** (for example "does not have appropriate access privileges")? Open the **Terminal** app, type `bash ` (with the space), drag `start.command` into the Terminal window and press **Return**.
+   >
+   > **Questions macOS asks along the way** - answer **Allow**: *Terminal would like to access files in your Documents / Desktop folder* (that is where Hexcast lives and where its icon goes), and *accept incoming network connections* for Python (needed when OBS or the control panel is on another device; on the same Mac either answer works).
+
+   Good to know on a Mac:
+   - **Stopping:** close the Terminal window that opened when you started Hexcast (from the desktop icon or `start.command`) and click **Terminate** when macOS asks about the running process. Pressing **Control + C** in that window stops it too.
+   - **Microphones** (Avatars lipsync from a device): the first time, macOS asks whether Terminal may use the microphone. If the avatar's mouth stays shut, switch **Terminal** on under **System Settings → Privacy & Security → Microphone** and restart Hexcast.
+   - **"What the speakers play"** cannot be recorded on a Mac. For the Music visualiser's real-audio mode or lipsync from desktop sound, install a virtual device such as [BlackHole](https://existential.audio/blackhole/), send the sound to it, and pick it in Hexcast as a recording device.
+   - **Spout output** (Avatars) is Windows-only; OBS browser sources work the same as everywhere.
+   - Prefer Homebrew? A `brew install python` Python is used if it is there (`./start.sh` in a terminal works too); only the Music tab's native folder window needs `brew install python-tk` with it.
+
+**Linux**
+1. Install Python 3.10+ — Ubuntu/Debian: `sudo apt install python3 python3-venv`.
 2. Get Hexcast: `git clone https://github.com/UMDSmith/hexcast.git && cd hexcast` (or download + extract the ZIP).
 3. Run it:
    ```bash
@@ -464,7 +484,7 @@ Leave the launcher window open while you stream; close it to stop Hexcast.
 1. In OBS: **Sources → + → Browser**.
 2. **URL:** `http://localhost:4747/overlay` · **Width/Height:** match your canvas (typically 1920×1080).
 3. **Control audio via OBS:** ON (routes sound through your mixer). **Shutdown source when not visible:** OFF (otherwise the websocket dies). **Refresh when scene becomes active:** OFF.
-4. Select the source and press **Ctrl+F** to fit.
+4. Select the source and press **Ctrl+F** (**⌘F** on a Mac) to fit.
 
 Each plugin you add brings its own browser source (e.g. `/ytm/overlay`,
 `/twitch/chat`, `/countdown/overlay`, `/games/overlay`, `/ticker/overlay`, `/chips/overlay`); its panel shows the
@@ -527,7 +547,8 @@ linux/amd64,linux/arm64,linux/arm/v7 -t your-registry/hexcast:latest --push .`.
 
 ### Installing ffmpeg
 
-- **Debian/Ubuntu:** `sudo apt install ffmpeg` · **Fedora:** `sudo dnf install ffmpeg` · **macOS:** `brew install ffmpeg`
+- **macOS:** nothing to do - `start.command` downloads ffmpeg and ffprobe into Hexcast's own folder (`.venv/mac-tools/`) the first time, unless they are already installed (`brew install ffmpeg` works too). Start with `HEXCAST_NO_FFMPEG=1` to skip the download.
+- **Debian/Ubuntu:** `sudo apt install ffmpeg` · **Fedora:** `sudo dnf install ffmpeg`
 - **Windows:** download "release essentials" from <https://www.gyan.dev/ffmpeg/builds/>, extract to e.g. `C:\ffmpeg\`, add `C:\ffmpeg\bin` to your PATH (System Properties → Environment Variables → Path → New), open a new terminal and verify with `ffmpeg -version`.
 
 ### Upgrading
@@ -564,6 +585,10 @@ More in [docs/plugins.md](docs/plugins.md#versions-and-updates).
 
 - **Git:** `git pull`, then run the launcher.
 - **ZIP:** download the latest from **`< > Code`** and extract over your existing folder (keep `media/`, `config/` and `plugins/`), then run the launcher.
+- **ZIP on a Mac:** do **not** drag the new folder onto the old one - Finder *replaces* a folder instead of merging it, and your sounds and settings would be gone. Instead:
+  1. Stop Hexcast and unpack the new ZIP next to the old folder.
+  2. Drag **`media`**, **`config`** and **`plugins`** from the **old** folder into the **new** one, and choose **Replace** when asked (the new ones are empty).
+  3. Move the old folder to the Trash, put the new folder where the old one was, and double-click **`start.command`** in it. It sets itself up again (a minute or two) and points the desktop icon at the new folder. macOS asks the "Open Anyway" question once more, since this is a fresh download.
 - **Docker:** `git pull && docker build -t hexcast:latest . && docker stop hexcast && docker rm hexcast`, then re-run the `docker run …` command above.
 
 The launcher notices when requirements changed and re-installs automatically —
@@ -583,7 +608,8 @@ Hexcast is self-contained — everything lives inside its folder.
 1. Stop it (close the launcher window, or `docker stop hexcast && docker rm hexcast && docker rmi hexcast:latest`).
 2. Delete the `hexcast` folder — the app, its `.venv`, your `media/`, `config/` and installed `plugins/` all live there; nothing is installed elsewhere. (Back up `media/` and `config/` first if you want to keep them.)
 3. Remove the browser source(s) you added in OBS.
-4. Optional: uninstall Python and ffmpeg if you added them only for Hexcast.
+4. Delete the **Hexcast** icon from your desktop, if the launcher made one (Windows, Mac).
+5. Optional: uninstall Python and ffmpeg if you added them only for Hexcast. (On a Mac, ffmpeg went with the folder; Python is under `/Applications/Python 3.x` and `/Library/Frameworks/Python.framework`.)
 
 ### Caveats
 
@@ -863,7 +889,7 @@ hexcast/
 ├── tests/                     # pytest suite for the plugin system
 ├── config/                    # settings, tokens, playlists, games tables + ledger (gitignored)
 ├── requirements.txt           # the core's packages only — each plugin brings its own
-├── start.sh / start.bat       # launchers
+├── start.bat / start.command / start.sh   # launchers (Windows / Mac / Linux)
 └── media/                     # auto-created: audio/ and video/ (plus overlays/ and avatars/ when those are used)
 ```
 

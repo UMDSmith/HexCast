@@ -1223,7 +1223,8 @@
     else {
       var db = r.level > 0 ? Math.round(20 * Math.log10(r.level)) : -100;
       txt = 'Recording' + (r.backend === 'sounddevice' ? ' (through PortAudio)' : '') + ' · input ' + (db <= -90 ? 'silent' : db + ' dB');
-      if (db < -60) { cls += ' warn'; txt += ' - almost nothing is coming in: is it muted, turned down, or the wrong device?'; } else cls += ' good';
+      if (db < -60 && r.hint) { cls += ' warn'; txt += ' - ' + r.hint; }
+      else if (db < -60) { cls += ' warn'; txt += ' - almost nothing is coming in: is it muted, turned down, or the wrong device?'; } else cls += ' good';
     }
     st.className = cls; st.textContent = txt; st.title = (r && r.note) || '';
   }

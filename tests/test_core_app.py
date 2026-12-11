@@ -292,3 +292,13 @@ def test_the_avatars_tab_shows_a_locked_clip_even_when_no_overlay_is_open(hexcas
         shown = plain.receive_json()
         assert shown["type"] == "video" and "attach" not in shown
     client.post("/attach", json={"file": file, "kind": "video", "attach": None})
+
+
+def test_the_mac_and_linux_launchers_keep_unix_line_endings():
+    """With Windows line endings a Mac refuses to start them at all ("bad interpreter")."""
+    for name in ("start.sh", "start.command"):
+        data = (ROOT / name).read_bytes()
+        assert data.startswith(b"#!/") and b"\r" not in data, name
+    assert b"./start.sh" in (ROOT / "start.command").read_bytes()
+    rules = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "*.sh" in rules and "*.command" in rules and rules.count("eol=lf") == 2

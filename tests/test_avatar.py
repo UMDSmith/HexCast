@@ -2414,3 +2414,62 @@ def test_a_throw_flies_in_hits_once_each_and_is_gone(thrown):
     assert t["events"][0]["after"] > 0.3 and t["events"][2]["after"] - t["events"][0]["after"] == pytest.approx(0.2, abs=0.06)
     assert t["knocks"] == 3 and all(x > 0.5 and down for x, down in t["dirs"])          # from the left: knocked to the right
     assert all(abs(x - 1000) < 40 and abs(y - 332) < 40 for x, y in t["hitAt"])         # at the head
+
+
+# ---- macOS: no loopback taps, a microphone that was not allowed, VTube Studio inside its app ----
+
+def _mac_capture(av, monkeypatch, sample):
+    import types
+    import numpy as np
+    from hexcast_plugins.avatar import capture
+
+    class Rec:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def record(self, numframes):
+            time.sleep(0.004)
+            return np.full((numframes, 1), sample, dtype="float32")
+
+    mic = types.SimpleNamespace(name="MacBook Microphone", recorder=lambda **kw: Rec())
+    sc = types.SimpleNamespace(all_microphones=lambda include_loopback=False: [mic],
+                               all_speakers=lambda: [types.SimpleNamespace(name="MacBook Speakers")])
+    for attr, val in (("_sc", sc), ("_sd", None), ("_np", np), ("AVAILABLE", True), ("MAC", True), ("MAC_SILENT_AFTER", 0.05)):
+        monkeypatch.setattr(capture, attr, val)
+    return capture
+
+
+def test_a_mac_offers_recording_devices_only_and_says_why_a_speaker_cannot_be_recorded(av, monkeypatch):
+    capture = _mac_capture(av, monkeypatch, 0.1)
+    assert capture.devices() == [{"id": "input:MacBook Microphone", "label": "MacBook Microphone", "kind": "input"}]
+    cap, got = _record_for(capture, "loopback:MacBook Speakers", 0.3)          # a config brought over from a Windows PC
+    assert not got and "BlackHole" in cap.error
+    monkeypatch.setattr(capture, "MAC", False)
+    assert [d["kind"] for d in capture.devices()] == ["input", "loopback"]      # everywhere else the taps are still offered
+
+
+def test_a_mac_microphone_that_only_gives_silence_says_where_to_allow_it(av, monkeypatch):
+    capture = _mac_capture(av, monkeypatch, 0.0)
+    cap, got = _record_for(capture, "input:MacBook Microphone", 0.4)
+    assert got and cap.error == "" and cap.level == 0 and "Privacy & Security" in cap.hint
+    st = capture.Captures()
+    st.running["input:MacBook Microphone"] = cap
+    assert "Microphone" in st.status()["input:MacBook Microphone"]["hint"]
+    capture = _mac_capture(av, monkeypatch, 0.2)                                # sound is coming in: nothing to say
+    cap, got = _record_for(capture, "input:MacBook Microphone", 0.4)
+    assert got and cap.hint == "" and cap.level > 0.1
+
+
+def test_vtube_studio_is_found_inside_its_app_on_a_mac(av, monkeypatch, tmp_path):
+    from hexcast_plugins.avatar import library
+    monkeypatch.setattr(library, "_steam_libraries", lambda: [tmp_path])
+    assert library.vts_assets() is None
+    mac = tmp_path / "steamapps" / "common" / "VTube Studio" / "VTube Studio.app" / "Contents" / "Resources" / "Data" / "StreamingAssets"
+    (mac / "Live2DModels").mkdir(parents=True)
+    assert library.vts_assets() == mac and library.vts_listing()["found"] is True
+    win = tmp_path / "steamapps" / "common" / "VTube Studio" / "VTube Studio_Data" / "StreamingAssets"
+    win.mkdir(parents=True)
+    assert library.vts_assets() == win                                          # the Windows layout is still looked at first

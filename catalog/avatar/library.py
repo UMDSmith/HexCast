@@ -1193,9 +1193,17 @@ def _steam_libraries() -> list[Path]:
 
 def vts_assets() -> Path | None:
     for lib in _steam_libraries():
-        p = lib / "steamapps" / "common" / "VTube Studio" / "VTube Studio_Data" / "StreamingAssets"
-        if p.is_dir():
-            return p
+        game = lib / "steamapps" / "common" / "VTube Studio"
+        # Windows keeps the data folder next to the program; on a Mac it is inside the app itself
+        cands = [game / "VTube Studio_Data" / "StreamingAssets",
+                 game / "VTube Studio.app" / "Contents" / "Resources" / "Data" / "StreamingAssets"]
+        try:
+            cands += sorted(game.glob("*.app/Contents/Resources/Data/StreamingAssets"))
+        except OSError:
+            pass
+        for p in cands:
+            if p.is_dir():
+                return p
     return None
 
 

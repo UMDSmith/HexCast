@@ -28,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import urllib.parse
@@ -548,7 +549,8 @@ class AudioLevels:
             return []
         out: list[dict] = []
         try:
-            for sp in _sc.all_speakers():
+            # macOS has no loopback: a virtual device (BlackHole) shows up below as an input
+            for sp in ([] if sys.platform == "darwin" else _sc.all_speakers()):
                 out.append({"id": "loopback:" + str(sp.name),
                             "label": str(sp.name) + "  (loopback)"})
         except Exception:
@@ -606,6 +608,9 @@ class AudioLevels:
                     return m
             raise RuntimeError(f"capture device '{name}' is gone")
 
+        if sys.platform == "darwin":
+            raise RuntimeError("a Mac cannot record what the speakers play - install a virtual device such as "
+                               "BlackHole, send the music to it, and pick it as the capture device (an input)")
         name = want[9:] if want.startswith("loopback:") else want
         speaker = None
         if name:

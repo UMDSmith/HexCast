@@ -202,6 +202,7 @@
     var sub = [];
     if(p.swap != null) sub.push('in RAM ' + esc(bytes(p.rss)) + ' + swap ' + esc(bytes(p.swap)));
     else if(p.private != null && p.rss != null) sub.push('private bytes; in RAM ' + esc(bytes(p.rss)));
+    else if(p.footprint != null && p.rss != null) sub.push('memory footprint; in RAM ' + esc(bytes(p.rss)));
     else if(p.rss != null) sub.push('in RAM');
     h += tile('In use', bytes(p.total), sub.join(''));
     if(g.per_hour != null){
@@ -586,8 +587,9 @@
     add('System', v.os); add('Process id', v.pid);
     add('In RAM', p.rss != null ? bytes(p.rss) : null); add('Peak in RAM', p.peak != null ? bytes(p.peak) : null);
     add('Swap', p.swap != null ? bytes(p.swap) : null); add('Private bytes', p.private != null ? bytes(p.private) : null);
+    add('Memory footprint', p.footprint != null ? bytes(p.footprint) : null);
     add('Threads', p.threads != null ? count(p.threads) : null);
-    add(p.os_sockets != null ? 'Open files' : 'Open handles', p.files != null ? count(p.files) : null);
+    add(p.os_sockets != null || p.footprint != null ? 'Open files' : 'Open handles', p.files != null ? count(p.files) : null);
     add('Open sockets', p.os_sockets != null ? count(p.os_sockets) : null);
     add('Python memory blocks', count(p.python_blocks));
     $('proc').innerHTML = rows.join('');

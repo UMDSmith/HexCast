@@ -260,9 +260,45 @@ def _windows_status() -> dict:
         return {}
 
 
+def _mac_status() -> dict:
+    """macOS: the memory footprint (the "Memory" column of Activity Monitor: what the process holds that is its own,
+    compressed and swapped pages included), what is in RAM, and the open files."""
+    out: dict = {}
+    try:
+        import ctypes
+
+        class RusageInfoV0(ctypes.Structure):                       # <sys/resource.h>: struct rusage_info_v0
+            _fields_ = [("ri_uuid", ctypes.c_uint8 * 16), ("ri_user_time", ctypes.c_uint64), ("ri_system_time", ctypes.c_uint64),
+                        ("ri_pkg_idle_wkups", ctypes.c_uint64), ("ri_interrupt_wkups", ctypes.c_uint64),
+                        ("ri_pageins", ctypes.c_uint64), ("ri_wired_size", ctypes.c_uint64),
+                        ("ri_resident_size", ctypes.c_uint64), ("ri_phys_footprint", ctypes.c_uint64),
+                        ("ri_proc_start_abstime", ctypes.c_uint64), ("ri_proc_exit_abstime", ctypes.c_uint64)]
+
+        try:
+            lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        except OSError:
+            lib = ctypes.CDLL(None, use_errno=True)
+        lib.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        lib.proc_pid_rusage.restype = ctypes.c_int
+        info = RusageInfoV0()
+        if lib.proc_pid_rusage(os.getpid(), 0, ctypes.byref(info)) == 0:          # 0 = RUSAGE_INFO_V0
+            if info.ri_resident_size:
+                out["rss"] = int(info.ri_resident_size)
+            if info.ri_phys_footprint:
+                out["footprint"] = int(info.ri_phys_footprint)
+    except Exception:
+        pass
+    try:
+        out["files"] = max(0, len(os.listdir("/dev/fd")) - 1)        # (less the one the listing itself holds open)
+    except OSError:
+        pass
+    return out
+
+
 def process_stats() -> dict:
     """Memory, swap, threads and open files/sockets of this process - whatever the platform can tell.
-    `total` is the one number to watch: in RAM + in swap on Linux, private (committed) bytes on Windows."""
+    `total` is the one number to watch: in RAM + in swap on Linux, private (committed) bytes on Windows, the
+    memory footprint on macOS."""
     out: dict = {"pid": os.getpid()}
     if sys.platform.startswith("linux"):
         out.update(_linux_status())
@@ -278,13 +314,15 @@ def process_stats() -> dict:
         if heap:
             out["c_heap"] = heap
     else:
+        if sys.platform == "darwin":
+            out.update(_mac_status())
         try:
             import resource
             peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             out["peak"] = peak if sys.platform == "darwin" else peak * 1024
         except Exception:
             pass
-        out["total"] = out.get("rss")
+        out["total"] = out.get("footprint", out.get("rss"))
     out.setdefault("threads", threading.active_count())
     out["python_blocks"] = sys.getallocatedblocks()
     if tracemalloc.is_tracing():

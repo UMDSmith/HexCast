@@ -188,8 +188,12 @@ def test_websockets_and_the_bytes_waiting_on_them_belong_to_the_module_serving_t
 def test_process_numbers_are_there_on_this_platform():
     p = memory.process_stats()
     assert p["pid"] > 0 and p["python_blocks"] > 0 and p["threads"] >= 1
-    if sys.platform.startswith("linux") or sys.platform == "win32":
+    if sys.platform.startswith("linux") or sys.platform in ("win32", "darwin"):
         assert p["total"] > 10_000_000 and p["rss"] > 10_000_000
+    if sys.platform == "darwin":
+        assert p["footprint"] > 10_000_000 and p["files"] >= 3
+    else:
+        assert "footprint" not in memory._mac_status()                 # asked on another system it finds nothing and does not fail
 
 
 def test_growth_is_a_trend_per_hour():

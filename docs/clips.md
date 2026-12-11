@@ -203,7 +203,7 @@ doesn't link the other.
 - Signed-in lookups make yt-dlp solve a JavaScript challenge from YouTube,
   which needs two things on the PC running Hexcast:
   - **a JavaScript runtime** — [Deno](https://deno.com) is what yt-dlp prefers
-    (`winget install DenoLand.Deno` on Windows, then restart Hexcast). If
+    (`winget install DenoLand.Deno` on Windows, `brew install deno` on a Mac, then restart Hexcast). If
     there's no Deno but Node or Bun is installed, Hexcast uses that instead.
   - **yt-dlp's challenge-solver scripts** — the `yt-dlp-ejs` package, installed
     by `requirements.txt`. **Update yt-dlp** (Clips page) upgrades it together

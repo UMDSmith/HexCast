@@ -1,0 +1,4 @@
+# The Mac / Linux launchers must keep Unix line endings wherever they are checked out:
+# with Windows line endings they do not start at all.
+*.sh      text eol=lf
+*.command text eol=lf
