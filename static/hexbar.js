@@ -160,9 +160,19 @@
     }
     if (core) {
       var cx = '';
-      if (core.update_available && core.latest) {
+      var cu = core.update || {};
+      if (cu.done) {
+        cx = '<span class="hb-up busy" title="Hexcast ' + esc(fmtVer(cu.version)) + ' is installed. Close the Hexcast window and start Hexcast again to use it - your sounds, settings and modules are untouched.">Restart Hexcast to finish</span>';
+      } else if (cu.busy || coreBusy) {
+        cx = '<span class="hb-up busy" title="' + esc(cu.step || 'Updating Hexcast') + '"><i class="hb-spin"></i>Updating</span>';
+      } else if (core.update_available && core.latest && core.can_update) {
+        cx = (cu.error || coreErr ? '<span class="hb-up err" title="' + esc(cu.error || coreErr) + '">Update failed</span>' : '') +
+          '<button type="button" class="hb-up" data-core-up="1" title="Update Hexcast to ' + esc(fmtVer(core.latest)) +
+          ' right here (downloaded from GitHub). Your sounds, settings and modules stay as they are; the new version starts the next time you start Hexcast.">Update to ' +
+          esc(fmtVer(core.latest)) + '</button>';
+      } else if (core.update_available && core.latest) {
         cx = '<a class="hb-up" href="' + esc(core.download_url || core.repo_url || 'https://github.com/UMDSmith/hexcast') +
-          '" target="_blank" rel="noopener" title="Download the new Hexcast (a ZIP from GitHub) and unpack it over this folder - your settings stay">Update to ' +
+          '" target="_blank" rel="noopener" title="' + esc(core.update_blocked || 'Download the new Hexcast (a ZIP from GitHub)') + '">Update to ' +
           esc(fmtVer(core.latest)) + '</a>';
       }
       out += chip('hb-core', 'Hexcast', fmtVer(core.version), cx, 'Hexcast ' + fmtVer(core.version) +
@@ -207,6 +217,29 @@
         renderVersions();
         setTimeout(function () { delete modMsg[pid]; renderVersions(); }, 8000);
       });
+    });
+  }
+
+  // Update Hexcast itself: POST /api/core/update, then watch /api/version until it is done.
+  var coreBusy = false, coreErr = '';
+  if (versEl) {
+    versEl.addEventListener('click', function (e) {
+      if (!e.target.closest('[data-core-up]') || coreBusy) return;
+      coreBusy = true; coreErr = '';
+      renderVersions();
+      fetch('/api/core/update', { method: 'POST', cache: 'no-store' })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (x) {
+          if (!x.ok) { coreBusy = false; coreErr = (x.d && x.d.detail) || 'The update did not start.'; renderVersions(); return; }
+          (function tick() {
+            loadCore().then(function () {
+              var u = (core && core.update) || {};
+              if (u.busy) { setTimeout(tick, 1000); return; }
+              coreBusy = false; renderVersions();
+            });
+          })();
+        })
+        .catch(function () { coreBusy = false; coreErr = 'Could not reach Hexcast.'; renderVersions(); });
     });
   }
 

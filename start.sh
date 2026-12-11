@@ -7,6 +7,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 HEXCAST_DIR="$(pwd)"
 
+# A download can lose the launchers' "may run" mark (then a double-click on start.command says
+# "you do not have appropriate access privileges"). Started as `bash start.sh` this still runs,
+# and puts the mark back so the double-click works from now on.
+chmod +x "$HEXCAST_DIR/start.sh" "$HEXCAST_DIR/start.command" 2>/dev/null || true
+
 MAC=0
 [ "$(uname -s)" = "Darwin" ] && MAC=1
 

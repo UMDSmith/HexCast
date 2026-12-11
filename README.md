@@ -584,8 +584,9 @@ are kept, nothing needs restarting, and if anything goes wrong the old version s
 
 More in [docs/plugins.md](docs/plugins.md#versions-and-updates).
 
-- **Git:** `git pull`, then run the launcher.
-- **ZIP:** download the latest from **`< > Code`** and extract over your existing folder (keep `media/`, `config/` and `plugins/`), then run the launcher.
+- **From the top bar (the easy way, Hexcast 2.6 and newer):** when a newer Hexcast exists, the top bar shows **Update to …** next to the Hexcast version. Click it. Hexcast downloads the new version from GitHub and replaces its own program files, right where it is installed. Your `media`, `config` and `plugins` folders (sounds, settings, sign-ins, installed modules) are not touched. When it says **Restart Hexcast to finish**, close the Hexcast window and start Hexcast again from the desktop icon; the launcher installs anything new the version needs. Modules are updated separately with their own **Update to …** buttons.
+- **Git:** `git pull`, then run the launcher. (A git copy shows a download link instead of the button.)
+- **ZIP (only needed to get from 2.5 or older to 2.6):** download the latest from **`< > Code`** and extract over your existing folder (keep `media/`, `config/` and `plugins/`), then run the launcher.
 - **ZIP on a Mac:** do **not** drag the new folder onto the old one - Finder *replaces* a folder instead of merging it, and your sounds and settings would be gone. Instead:
   1. Stop Hexcast and unpack the new ZIP next to the old folder.
   2. Drag **`media`**, **`config`** and **`plugins`** from the **old** folder into the **new** one, and choose **Replace** when asked (the new ones are empty).

@@ -52,6 +52,8 @@ from hexcast_core import backgrounds as overlay_backgrounds
 from hexcast_core import memory as memory_page
 from hexcast_core import migrate as plugin_migrate
 from hexcast_core import quicktime
+from hexcast_core import selfupdate
+from hexcast_core.api import check_same_origin
 from hexcast_core import sockets
 from hexcast_core.staticfiles import RevalidatingStaticFiles
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -655,10 +657,39 @@ async def api_version():
     up.kick([p for p, i in plugin_host.scan().items() if i.meta.get("source") in ("bundled", "upstream")])
     latest = up.core_latest if up.enabled else None
     update = bool(latest and VERSION != "dev" and _parse_ver(latest) > _parse_ver(VERSION))
+    blocked = selfupdate.blocked(ROOT)
     return {"version": VERSION, "latest": latest, "update_available": update,
             "checking": bool(up.enabled and latest is None and not up.checked_at),
             "check_enabled": up.enabled,
-            "repo_url": up.repo_url(), "download_url": up.download_url() if up.enabled else up.repo_url()}
+            "repo_url": up.repo_url(), "download_url": up.download_url() if up.enabled else up.repo_url(),
+            # "Update to ..." in the top bar updates this copy in place (hexcast_core/selfupdate.py);
+            # a git checkout or a Docker container gets the download link and the reason instead.
+            "can_update": bool(up.enabled and not blocked), "update_blocked": blocked,
+            "update": core_updater.view()}
+
+
+core_updater = selfupdate.CoreUpdater(ROOT)
+
+
+@app.post("/api/core/update")
+async def api_core_update(request: Request):
+    """Download the new Hexcast from GitHub and put it over this copy (media/, config/ and
+    plugins/ are left alone). The new version runs after the next start."""
+    try:
+        check_same_origin(request)
+    except Exception as exc:
+        raise HTTPException(403, str(exc))
+    up = plugin_host.upstream
+    if not up.enabled:
+        raise HTTPException(400, "Checking GitHub for updates is switched off (Settings, the gear in the top bar)")
+    blocked = selfupdate.blocked(ROOT)
+    if blocked:
+        raise HTTPException(400, blocked)
+    if core_updater.done_version:
+        return {"ok": True, **core_updater.view()}
+    core_updater.start(up.archive_url())
+    log.info("updating Hexcast itself from %s", up.repo)
+    return {"ok": True, **core_updater.view()}
 
 # ---- HTML (inlined) --------------------------------------------------------
 
