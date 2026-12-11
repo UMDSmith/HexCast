@@ -302,3 +302,29 @@ def test_the_mac_and_linux_launchers_keep_unix_line_endings():
     assert b"./start.sh" in (ROOT / "start.command").read_bytes()
     rules = (ROOT / ".gitattributes").read_text(encoding="utf-8")
     assert "*.sh" in rules and "*.command" in rules and rules.count("eol=lf") == 2
+
+
+def test_a_mac_python_without_root_certificates_borrows_certifis(monkeypatch, tmp_path):
+    import ssl
+    from collections import namedtuple
+    from hexcast_core import certs
+
+    Paths = namedtuple("Paths", "cafile capath")
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    missing = Paths(str(tmp_path / "cert.pem"), str(tmp_path / "certs"))
+
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: missing)
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert certs.ensure() == ""                      # only ever on a Mac
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    (tmp_path / "cert.pem").write_text("x")
+    assert certs.ensure() == ""                      # this Python has its own: left alone
+    (tmp_path / "cert.pem").unlink()
+
+    bundle = certs.ensure()
+    assert bundle.endswith("cacert.pem") and __import__("os").environ["SSL_CERT_FILE"] == bundle
+    ssl.create_default_context()                     # and Python can load it
+    assert certs.ensure() == ""                      # already set: nothing more to do
+    monkeypatch.delenv("SSL_CERT_FILE")

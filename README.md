@@ -71,7 +71,8 @@ the filesystem.
 `http://localhost:4747/` and drives the overlay at `/overlay` over a websocket.
 Media lives in `media/audio/` and `media/video/`; a folder watcher imports new
 files instantly, drag-and-drop uploads route by type, and animated
-`.gif`/`.webp`/`.apng` files auto-convert to seekable `.mp4`. Per-clip settings
+`.gif`/`.webp`/`.apng` files auto-convert to seekable `.mp4`. QuickTime files
+(`.mov`, `.aiff`) are converted too, so they play in every browser. Per-clip settings
 save to a small sidecar JSON next to the file. Anything can also be triggered by
 name over a simple HTTP **[Bot API](#bot-api)** — great for chat bots and
 stream-deck buttons.
@@ -430,7 +431,7 @@ off by itself at 0:00. See [docs/chips.md](docs/chips.md).
 - **Python 3.10+** (uses modern type-union syntax). On a Mac the launcher fetches the official installer for you if it is missing.
 - **OBS Studio 28+** with browser-source support.
 - **Deno** — *optional*, only for the YouTube sign-in in the Music and Clips plugins (signed-in lookups make yt-dlp solve a JavaScript challenge). Windows: `winget install DenoLand.Deno`; Mac: `brew install deno`, or the one-line installer on <https://deno.com>; Node or Bun also work if already installed. yt-dlp itself and its solver scripts (`yt-dlp-ejs`) install automatically with the other requirements.
-- **ffmpeg** — *optional but recommended*. It powers gif/webp → mp4 conversion, thumbnails, media-duration/audio probing, and the Music tab's local tag/cover-art reading. Hexcast runs without it, but animated GIFs won't be seekable, thumbnails won't generate, the 🔊 audio badge won't appear, and local music shows filenames only. On a Mac the launcher downloads it by itself.
+- **ffmpeg** — *optional but recommended*. It powers gif/webp/.mov → mp4 conversion, thumbnails, media-duration/audio probing, and the Music tab's local tag/cover-art reading. Hexcast runs without it, but animated GIFs won't be seekable, thumbnails won't generate, the 🔊 audio badge won't appear, and local music shows filenames only. On a Mac the launcher downloads it by itself.
 
 ### Install — the easy way
 
@@ -841,9 +842,21 @@ GET      /chips/api/status   ·   GET|POST /chips/api/show · hide · config
 ### Supported media formats
 
 - **Audio:** `.mp3`, `.wav`, `.ogg`, `.m4a`, `.flac`, `.opus`
+- **Audio — QuickTime:** `.aiff`, `.aif`, `.caf` (auto-converted to `.flac`, lossless)
 - **Video — static images:** `.png`, `.jpg`, `.jpeg` (shown for a fixed duration)
 - **Video — animated images:** `.gif`, `.webp`, `.apng` (auto-converted to `.mp4`)
-- **Video — native:** `.mp4`, `.webm`, `.mov`, `.mkv`
+- **Video — native:** `.mp4`, `.webm`, `.mkv`
+- **Video — QuickTime:** `.mov`, `.qt` (auto-converted to `.mp4`; a `.mov` with a transparent background becomes a `.webm` that is still transparent)
+
+**QuickTime files.** A browser only plays a `.mov` when the video inside happens to be H.264, and an iPhone, Final Cut or a screen recorder usually saves something else. So Hexcast converts each one once, in the background:
+
+- The clip shows up straight away as it is, and swaps to the converted file when that is ready. Its name, settings and place on the board stay the same.
+- A `.mov` that is already H.264 is only re-wrapped, which takes about a second. Others are re-encoded, which can take a minute or more for a long or large file. They are done one at a time.
+- The original file is replaced by the converted one. If you want to keep the original, keep a copy outside the `media` folder.
+- If a file can't be converted it is left alone and the reason is written to `hexcast.log`.
+- HDR video (the default on newer iPhones) is converted without colour correction and can look washed out. Record in standard (SDR) mode for clips.
+- Apple's own transparent format (HEVC with alpha) loses its transparency. Export transparent clips as ProRes 4444 instead.
+- This needs ffmpeg. Without it a `.mov` is still listed and plays only if it is H.264.
 
 For best compatibility, transcode unfamiliar video to H.264 + AAC:
 ```bash

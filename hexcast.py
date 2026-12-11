@@ -22,6 +22,11 @@ Use the Edit Mode toggle in the control panel to drag-position visually.
 
 import sys
 
+# A Mac's python.org Python has no root certificates of its own: borrow certifi's, before
+# anything opens a connection (see hexcast_core/certs.py).
+from hexcast_core import certs as _certs
+_certs.ensure()
+
 # `python hexcast.py plugins ...` manages plugins from the terminal and never starts the server.
 if __name__ == "__main__" and sys.argv[1:2] == ["plugins"]:
     from hexcast_core.cli import main as _plugins_cli
@@ -46,6 +51,7 @@ from hexcast_core import Installer, PluginHost, PluginService, build_router
 from hexcast_core import backgrounds as overlay_backgrounds
 from hexcast_core import memory as memory_page
 from hexcast_core import migrate as plugin_migrate
+from hexcast_core import quicktime
 from hexcast_core import sockets
 from hexcast_core.staticfiles import RevalidatingStaticFiles
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -80,13 +86,14 @@ DEFAULT_Y = 50.0
 DEFAULT_SCALE = 3.0
 
 # Audio-only file types — these go to media/audio/.
-AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus"}
+AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus"} | quicktime.AUDIO_EXTS
 # Static images (no animation) — playable in media/video/ but not seekable.
 IMAGE_EXTS = {".png", ".jpg", ".jpeg"}
 # Animated images — converted to .mp4 in place on first sight (browsers can't seek <img>).
 ANIMATED_IMAGE_EXTS = {".gif", ".webp", ".apng"}
-# Native browser-playable video formats — kept as-is.
-VIDEO_NATIVE_EXTS = {".mp4", ".webm", ".mov", ".mkv"}
+# Native browser-playable video formats — kept as-is. QuickTime files (.mov/.qt, and .aiff/.aif/.caf
+# sound) are listed as they are and converted in the background: see hexcast_core/quicktime.py.
+VIDEO_NATIVE_EXTS = {".mp4", ".webm", ".mkv"} | quicktime.VIDEO_EXTS
 # Everything accepted in media/video/. Animated images get converted before they land in the index.
 VIDEO_EXTS = IMAGE_EXTS | ANIMATED_IMAGE_EXTS | VIDEO_NATIVE_EXTS
 
@@ -472,9 +479,16 @@ def convert_animated_to_mp4(media_path: Path) -> Path | None:
         return target
 
 
+# QuickTime files are converted one at a time on a background thread; the clip list is
+# rebuilt when each one is done. (reindex is defined further down, hence the lambda.)
+qt_converter = quicktime.Converter(unique_path, on_done=lambda: reindex())
+qt_converter.enabled = HAS_FFMPEG
+
+
 def scan() -> dict:
     """Build the in-memory index from disk. Also runs one-time conversions for
-    animated images in media/video/ (.gif/.webp/.apng → .mp4)."""
+    animated images in media/video/ (.gif/.webp/.apng → .mp4), and queues QuickTime
+    files (.mov, .aiff ...) for their background conversion."""
 
     def collect(dir_: Path, exts: set[str], url_prefix: str,
                 visual: bool = False, audio: bool = False) -> list[dict]:
@@ -498,6 +512,8 @@ def scan() -> dict:
                 continue
             if p.name.endswith(".poster.jpg"):
                 continue
+            if p.suffix.lower() in quicktime.ALL_EXTS:
+                qt_converter.offer(p)             # listed as it is until its conversion is done
             entry = {"name": p.stem, "file": p.name, "url": f"{url_prefix}/{p.name}"}
             sc = read_sidecar(p)
             if visual:
@@ -603,7 +619,7 @@ async def lifespan(app: FastAPI):
     print(f"  Video root:          {VIDEO_DIR}")
     print(f"  Error log:           {LOG_FILE}")
     print(f"  Canvas:              {CANVAS_W}x{CANVAS_H}")
-    print(f"  ffmpeg:              {'enabled' if HAS_FFMPEG else 'DISABLED — gif/webp conversion + posters off (install ffmpeg)'}")
+    print(f"  ffmpeg:              {'enabled' if HAS_FFMPEG else 'DISABLED — gif/webp/.mov conversion + posters off (install ffmpeg)'}")
     print(f"\n  ! No authentication — keep this on a trusted LAN behind a firewall.")
     print(f"    Do NOT expose this to the internet.\n")
     yield
