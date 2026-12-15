@@ -763,8 +763,10 @@ async def api_version():
             "check_enabled": up.enabled,
             "repo_url": up.repo_url(), "download_url": up.download_url() if up.enabled else up.repo_url(),
             # "Update to ..." in the top bar updates this copy in place (hexcast_core/selfupdate.py);
-            # a git checkout or a Docker container gets the download link and the reason instead.
+            # a git checkout is updated with `git pull --ff-only`; a Docker container gets the
+            # download link and the reason instead.
             "can_update": bool(up.enabled and not blocked), "update_blocked": blocked,
+            "update_how": "git" if selfupdate.is_checkout(ROOT) else "download",
             "update": core_updater.view()}
 
 
@@ -774,7 +776,8 @@ core_updater = selfupdate.CoreUpdater(ROOT)
 @app.post("/api/core/update")
 async def api_core_update(request: Request):
     """Download the new Hexcast from GitHub and put it over this copy (media/, config/ and
-    plugins/ are left alone). The new version runs after the next start."""
+    plugins/ are left alone); a git checkout runs `git pull --ff-only` instead. The new version
+    runs after the next start."""
     try:
         check_same_origin(request)
     except Exception as exc:

@@ -440,7 +440,9 @@ takes when it isn't given one.
 
 **How it works.** Every chip has its own spot, remembered by the chip's name,
 so a chip that comes back later lands where you put it; chips nobody has placed
-stack under a marker you can move. Countdowns run in the overlay from the
+stack under a marker you can move. Drag a chip, or send it straight to a corner,
+a side or the center of the screen (it is then held by that point, so a centered
+chip stays centered when its text changes). Countdowns run in the overlay from the
 chip's end time, so a bot only sends the list when it changes, and a chip drops
 off by itself at 0:00. See [docs/chips.md](docs/chips.md).
 
@@ -588,8 +590,8 @@ module (plugin) of the tab you are on - `Games Version: 1.0`, `Twitch Version: 1
 top bar, on the game's tab in Games, on its card in the **+** store, and as a green dot on the **+** tab. Pressing it updates
 *that module only* - the new files and Python packages are prepared while the old version keeps running, your settings
 are kept, nothing needs restarting, and if anything goes wrong the old version stays. For Hexcast itself the top bar shows
-`Hexcast Version: 2.0` with **Update to 2.1**, a link to the GitHub ZIP: download it and unpack it over your Hexcast folder
-(Hexcast never overwrites its own core files; your `media/`, `config/` and `plugins/` are not in the ZIP).
+`Hexcast Version: 2.6` with an **Update to 2.7** button that updates Hexcast right where it is installed (see
+[Upgrading](#upgrading); your `media/`, `config/` and `plugins/` are never touched).
 
 **No git needed.** Hexcast checks GitHub itself:
 - **How often:** at most once an hour. The answer is cached, and the check runs in the background - it never delays start-up
@@ -607,7 +609,7 @@ are kept, nothing needs restarting, and if anything goes wrong the old version s
 More in [docs/plugins.md](docs/plugins.md#versions-and-updates).
 
 - **From the top bar (the easy way, Hexcast 2.6 and newer):** when a newer Hexcast exists, the top bar shows **Update to …** next to the Hexcast version. Click it. Hexcast downloads the new version from GitHub and replaces its own program files, right where it is installed. Your `media`, `config` and `plugins` folders (sounds, settings, sign-ins, installed modules) are not touched. When it says **Restart Hexcast to finish**, close the Hexcast window and start Hexcast again from the desktop icon; the launcher installs anything new the version needs. Modules are updated separately with their own **Update to …** buttons.
-- **Git:** `git pull`, then run the launcher. (A git copy shows a download link instead of the button.)
+- **Git:** the same **Update to …** button (Hexcast 2.7.1 and newer). On a copy made with `git clone` it runs `git pull --ff-only` for you instead of downloading, then asks for the same restart. It changes nothing and says why when the copy has edits of its own or the pull cannot be a plain fast-forward. By hand: `git pull`, then run the launcher. A copy on 2.7.0 or older needs that one `git pull` by hand to get the button.
 - **ZIP (only needed to get from 2.5 or older to 2.6):** download the latest from **`< > Code`** and extract over your existing folder (keep `media/`, `config/` and `plugins/`), then run the launcher.
 - **ZIP on a Mac:** do **not** drag the new folder onto the old one - Finder *replaces* a folder instead of merging it, and your sounds and settings would be gone. Instead:
   1. Stop Hexcast and unpack the new ZIP next to the old folder.
@@ -864,6 +866,8 @@ GET|POST /chips/api/set?id=tips&label=TIPS&value=0&goal=500&prefix=$&decimals=2&
                                                      → a number with a goal that stays until removed; elapsed=0 = a timer counting up
 GET|POST /chips/api/add?id=tips&by=5.50              → count a number up   ·   sub?id=tips&by=5.50 counts it down (by 1 if left out)
 GET|POST /chips/api/place?label=BRB&x=80&y=5         → move a chip (percent of the screen) and remember the spot
+GET|POST /chips/api/place?label=BRB&at=center        → or send it to a key spot: center, top, top-right, bottom-left …
+                                                       (&margin=40 = px from the edge; &anchor= with x, y names the point held)
 GET      /chips/api/status   ·   GET|POST /chips/api/show · hide · config
 ```
 

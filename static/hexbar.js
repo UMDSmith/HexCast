@@ -168,7 +168,7 @@
       } else if (core.update_available && core.latest && core.can_update) {
         cx = (cu.error || coreErr ? '<span class="hb-up err" title="' + esc(cu.error || coreErr) + '">Update failed</span>' : '') +
           '<button type="button" class="hb-up" data-core-up="1" title="Update Hexcast to ' + esc(fmtVer(core.latest)) +
-          ' right here (downloaded from GitHub). Your sounds, settings and modules stay as they are; the new version starts the next time you start Hexcast.">Update to ' +
+          ' right here (' + (core.update_how === 'git' ? 'with git pull' : 'downloaded from GitHub') + '). Your sounds, settings and modules stay as they are; the new version starts the next time you start Hexcast.">Update to ' +
           esc(fmtVer(core.latest)) + '</button>';
       } else if (core.update_available && core.latest) {
         cx = '<a class="hb-up" href="' + esc(core.download_url || core.repo_url || 'https://github.com/UMDSmith/hexcast') +

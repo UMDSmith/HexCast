@@ -10,7 +10,9 @@ A chip is a small label you put anywhere on the 1920x1080 stage. It can carry a
 countdown ("RAID 4:12"), a timer that counts up ("LIVE 1:02:10"), or a number
 ("DEATHS 7", "TIPS $120.00 / $500.00"), or nothing ("BRB").
 
-  * The panel adds them by hand and you drag each one to its spot on the live preview.
+  * The panel adds them by hand and you drag each one to its spot on the live preview,
+    or send it to a corner, a side or the middle (/chips/api/place?at=center). A chip is
+    held by one point (`anchor`), so a centred one stays centred when its text changes.
   * A bot pushes the whole list (PUT /chips/api/chips) or one chip at a time
     (/chips/api/set, /remove, /clear), and counts a number up or down (/add, /sub).
   * A permanent chip stays through a new list, "remove all" and a countdown ending,
@@ -83,6 +85,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # --- where chips nobody has placed appear (percent of the stage); they stack downward ---
     "home_x": 2.0, "home_y": 8.0,
     "stack_gap": 10,               # stage px between stacked chips
+    "edge_margin": 24,             # stage px a chip keeps from the edge when it is sent to a corner or a side
 
     # --- text ---
     "font_family": "Inter",
@@ -151,6 +154,7 @@ def _clean_config(cfg: dict) -> dict:
     out["font_size"] = max(8, min(300, out["font_size"]))
     for k in ("home_x", "home_y"):
         out[k] = round(max(0.0, min(100.0, out[k])), 2)
+    out["edge_margin"] = max(0, min(400, out["edge_margin"]))
     return out
 
 
@@ -177,7 +181,7 @@ CONFIG = load_config()
 # chips
 # --------------------------------------------------------------------------
 # A chip: {"id", "label", "ends_at", "started_at", "value", "goal", "prefix", "suffix",
-#          "decimals", "permanent", "hidden", "color", "x", "y", "slot"}
+#          "decimals", "permanent", "hidden", "color", "x", "y", "anchor", "slot"}
 #   id          what it is known by: the `id` it was sent with, else its label (lowercased).
 #               Writing the same id again changes that chip; its spot is remembered under it.
 #   ends_at     Unix seconds the countdown runs to, or None.
@@ -189,7 +193,10 @@ CONFIG = load_config()
 #               (or /clear?all=1) takes it off.
 #   hidden      kept, with its number and spot, but not drawn.
 #   color       its own colour, or None to take palette[slot].
-#   x, y        top-left corner in percent of the stage, or None = stacked at the landing spot.
+#   x, y        its spot in percent of the stage, or None = stacked at the landing spot.
+#   anchor      which point of the chip sits on x, y: "top-left" (what it always was), "center",
+#               "bottom-right", ... (ANCHORS). A chip held by its centre stays centred when its
+#               text gets longer; one held by its right edge grows to the left.
 #   slot        which palette colour it takes; kept while the chip lives, so the others
 #               keep their colour when one drops off.
 
@@ -200,8 +207,47 @@ MAX_PLACES = 300
 _TIME_KEYS = ("ends_at", "seconds", "started_at", "elapsed")
 _KEPT_KEYS = ("color", "value", "goal", "prefix", "suffix", "decimals", "permanent", "hidden")
 
+# anchor -> how far along the chip the held point is (0 = left / top, 1 = right / bottom)
+ANCHORS: dict[str, tuple[float, float]] = {
+    "top-left": (0.0, 0.0), "top": (0.5, 0.0), "top-right": (1.0, 0.0),
+    "left": (0.0, 0.5), "center": (0.5, 0.5), "right": (1.0, 0.5),
+    "bottom-left": (0.0, 1.0), "bottom": (0.5, 1.0), "bottom-right": (1.0, 1.0),
+}
+_ANCHOR_WORDS = {"centre": "center", "middle": "center", "mid": "center", "upper": "top", "lower": "bottom"}
+STAGE_W, STAGE_H = 1920, 1080
+
 CHIPS: list[dict] = []
-PLACES: dict[str, list[float]] = {}     # id -> [x, y], where a chip was dragged to
+PLACES: dict[str, list] = {}            # id -> [x, y, anchor], where a chip was put
+
+
+def _anchor(v: Any) -> str | None:
+    """"Top Right", "centre", "bottom_center", "center-left" -> one of ANCHORS; None when it isn't one."""
+    words = [_ANCHOR_WORDS.get(w, w) for w in re.split(r"[\s_\-]+", str(v if v is not None else "").strip().lower()) if w]
+    if not words or len(words) > 2:
+        return None
+    ver = [w for w in words if w in ("top", "bottom")]
+    hor = [w for w in words if w in ("left", "right")]
+    mid = [w for w in words if w == "center"]
+    if len(ver) > 1 or len(hor) > 1 or len(ver) + len(hor) + len(mid) != len(words):
+        return None
+    name = "-".join(ver + hor) or "center"
+    return name if name in ANCHORS else None
+
+
+def named_spot(anchor: str, margin: float) -> list:
+    """The spot that puts a chip in that corner / side / the middle, `margin` stage px in from the edge."""
+    fx, fy = ANCHORS[anchor]
+    mx, my = margin / STAGE_W * 100, margin / STAGE_H * 100
+    return [_pct((mx, 50.0, 100.0 - mx)[int(fx * 2)]), _pct((my, 50.0, 100.0 - my)[int(fy * 2)]), anchor]
+
+
+def _settle(c: dict) -> dict:
+    """A chip that was sent without a spot takes the one remembered under its name."""
+    if c["x"] is None and c["id"] in PLACES:
+        x, y, a = PLACES[c["id"]]
+        c["x"], c["y"], c["anchor"] = x, y, c["anchor"] or a
+    c["anchor"] = c["anchor"] or "top-left"
+    return c
 
 
 def _now() -> float:
@@ -270,6 +316,8 @@ def _norm_chip(raw: Any, now: float) -> dict | None:
         "color": str(raw.get("color") or "").strip()[:32] or None,
         "x": _pct(x) if placed else None,
         "y": _pct(y) if placed else None,
+        # x and y alone mean the top-left corner, as they always did
+        "anchor": _anchor(raw.get("anchor")) or ("top-left" if placed else None),
         "slot": None,
     }
 
@@ -300,6 +348,8 @@ def _merged(old: dict, c: dict, p: dict) -> dict:
         c["ends_at"], c["started_at"] = old["ends_at"], old["started_at"]
     if c["x"] is None:
         c["x"], c["y"] = old["x"], old["y"]
+        c["anchor"] = c["anchor"] or old.get("anchor")
+    c["anchor"] = c["anchor"] or "top-left"
     c["slot"] = old["slot"]
     return c
 
@@ -363,8 +413,7 @@ def replace_chips(raws: list) -> list[dict]:
         if c["slot"] is None:
             c["slot"] = _free_slot(used)
             used.add(c["slot"])
-        if c["x"] is None and c["id"] in PLACES:
-            c["x"], c["y"] = PLACES[c["id"]]
+        _settle(c)
     CHIPS[:] = chips
     return CHIPS
 
@@ -382,10 +431,10 @@ def load_state() -> None:
     PLACES.clear()
     places = raw.get("places")
     for k, v in (places.items() if isinstance(places, dict) else []):
-        if isinstance(v, (list, tuple)) and len(v) == 2:
+        if isinstance(v, (list, tuple)) and len(v) in (2, 3):        # [x, y] is a file from before anchors
             x, y = _num(v[0]), _num(v[1])
             if _key(k) and x is not None and y is not None:
-                PLACES[_key(k)] = [_pct(x), _pct(y)]
+                PLACES[_key(k)] = [_pct(x), _pct(y), (_anchor(v[2]) if len(v) == 3 else None) or "top-left"]
     CHIPS.clear()
     saved = raw.get("chips")
     saved = saved if isinstance(saved, list) else []
@@ -583,7 +632,7 @@ async def api_put_chips(request: Request):
 @router.api_route("/api/set", methods=["GET", "POST"])
 async def api_set(request: Request):
     """Add one chip, or change the one with the same id / label; the others stay.
-    Params: label, id, color, x, y;
+    Params: label, id, color, x, y, anchor;
             seconds (from now) or ends_at (Unix seconds) for a countdown;
             elapsed (seconds already gone, 0 = from now) or started_at for a timer counting up;
             value, goal, prefix, suffix, decimals for a number;
@@ -637,9 +686,7 @@ async def _set(p: dict):
         if len(CHIPS) >= MAX_CHIPS:
             return _err("too_many_chips", detail=f"at most {MAX_CHIPS} chips at once")
         c["slot"] = _free_slot({x["slot"] for x in CHIPS})
-        if c["x"] is None and c["id"] in PLACES:
-            c["x"], c["y"] = PLACES[c["id"]]
-        CHIPS.append(c)
+        CHIPS.append(_settle(c))
     await _changed()
     return {**_listing(), "chip": c}
 
@@ -675,28 +722,55 @@ async def api_clear(request: Request):
 
 @router.api_route("/api/place", methods=["GET", "POST"])
 async def api_place(request: Request):
-    """Move a chip to x, y (percent of the stage, its top-left corner) and remember the
-    spot under its id, so it lands there next time too. Without x and y: forget the
-    spot and send the chip back to the stack. The chip does not have to be on screen."""
+    """Move a chip and remember the spot under its id, so it lands there next time too.
+    The chip does not have to be on screen.
+
+      at=center | top | top-right | left | bottom-left | ...   send it to that corner, side or the
+                 middle of the screen, `margin` stage px in from the edge (default: the panel's
+                 "Gap from the edge"); it is then held by that same point, so it stays put there
+                 when its text changes length
+      x, y       percent of the stage; `anchor` says which point of the chip sits there
+                 (top-left when left out). One of them alone moves a chip that already has a
+                 spot along that line only, e.g. x=50&anchor=top centres it left to right.
+      nothing    forget the spot and send the chip back to the stack"""
     p = await _params(request)
     key = _which(p)
     if not key:
         return _err("nothing_to_match", detail="pass label or id")
-    x, y = _num(p.get("x")), _num(p.get("y"))
     chip = _find(key) if live() is not None else None
-    if x is None or y is None:
-        PLACES.pop(key, None)
+    x, y = _num(p.get("x")), _num(p.get("y"))
+    said = p.get("anchor") not in (None, "")
+    anchor = _anchor(p.get("anchor")) if said else None
+    if said and anchor is None:
+        return _err("bad_anchor", detail="anchor is one of: " + ", ".join(ANCHORS))
+    spot: list | None
+    if p.get("at") not in (None, ""):
+        at = _anchor(p.get("at"))
+        if at is None:
+            return _err("bad_spot", detail="at is one of: " + ", ".join(ANCHORS))
+        margin = _num(p.get("margin"))
+        spot = named_spot(at, CONFIG["edge_margin"] if margin is None else max(0.0, min(400.0, margin)))
+    elif x is not None and y is not None:
+        spot = [_pct(x), _pct(y), anchor or "top-left"]
+    elif x is None and y is None and anchor is None:
         spot = None
-    else:
-        spot = [_pct(x), _pct(y)]
-        PLACES.pop(key, None)
+    else:                                                     # part of a spot: the rest stays as it is
+        if chip is not None and chip["x"] is not None:
+            had = [chip["x"], chip["y"], chip["anchor"]]
+        else:
+            had = PLACES.get(key)
+        if had is None:
+            return _err("no_spot_yet", detail="this chip has no spot yet: send both x and y, or at=...")
+        spot = [had[0] if x is None else _pct(x), had[1] if y is None else _pct(y), anchor or had[2]]
+    PLACES.pop(key, None)
+    if spot is not None:
         PLACES[key] = spot                                    # newest last
         while len(PLACES) > MAX_PLACES:
             PLACES.pop(next(iter(PLACES)))
     if chip is not None:
-        chip["x"], chip["y"] = spot if spot else (None, None)
+        chip["x"], chip["y"], chip["anchor"] = spot if spot else (None, None, "top-left")
     await _changed()
-    return {**_listing(), "id": key, "placed": spot is not None}
+    return {**_listing(), "id": key, "placed": spot is not None, "spot": spot}
 
 
 async def _ws(ws: WebSocket, group: set[WebSocket]) -> None:

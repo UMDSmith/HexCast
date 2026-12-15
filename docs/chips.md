@@ -23,6 +23,19 @@ Chips is a plugin: open the **+** tab, find **Chips** and press **Install** (or
 
 - **Every chip has its own spot.** In the panel, **Place the chips** shows the
   real overlay. Drag a chip to where you want it.
+- **Or send it straight to a key spot.** Click a chip in the preview (or pick it
+  under **Chip to place**) and press one of the nine squares under **Send it
+  to**: a corner, the middle of a side, or the middle of the screen. **Center
+  left ↔ right** and **Center top ↕ bottom** center it along one line only and
+  leave the other as it is. **Gap from the edge** is how far a chip in a corner
+  or on a side stays from the edge of the screen, in pixels of a 1920x1080
+  screen. **X %**, **Y %** and **Held by its** are for typing an exact spot.
+- **A chip is held by one point.** The yellow dot in the preview marks it. A
+  chip sent to the center is held by its center, so it stays centered when its
+  text gets longer (a countdown passing an hour, a total growing). A chip in a
+  right-hand corner is held by that corner and grows to the left. A chip you
+  only ever dragged is held by its top-left corner, as before. Dragging a chip
+  does not change which point holds it.
 - **A spot is remembered by the chip's name.** When `RAID` shows up again next
   week, from you or from a bot, it lands where you last dragged it. The name is
   the chip's label (upper and lower case count as the same), or its `id` if the
@@ -95,8 +108,15 @@ GET|POST /chips/api/sub       ?label=...&by=1   count its number down
 GET|POST /chips/api/remove    ?label=... or ?id=...
 GET|POST /chips/api/clear     take every chip off but the permanent ones
                               (?all=1 takes those too)
-GET|POST /chips/api/place     ?label=...&x=80&y=5   move it and remember the spot
-                              (no x and y: forget the spot, back to the stack)
+GET|POST /chips/api/place     move it and remember the spot:
+                              ?label=...&at=center          a key spot: top-left, top, top-right,
+                                                            left, center, right, bottom-left,
+                                                            bottom, bottom-right
+                              ?label=...&at=top-right&margin=40   with your own gap from the edge (px)
+                              ?label=...&x=80&y=5           percent of the screen (top-left corner)
+                              ?label=...&x=50&y=92&anchor=bottom   ... of the point named in anchor
+                              ?label=...&x=50&anchor=top    one of x / y alone: only that line moves
+                              ?label=...                    forget the spot, back to the stack
 
 GET|POST /chips/api/show · /chips/api/hide
 GET      /chips/api/status    overlays connected, visible, chip count
@@ -124,6 +144,7 @@ can only fetch URLs.
 | `hidden` | Optional. `1` / `true`: the chip is kept but not shown. `0` shows it again. |
 | `color` | Optional, for example `#22d3ee`. Without it the chip takes the next default color. |
 | `x`, `y` | Optional spot in percent of the screen (the chip's top-left corner; `0, 0` is the top left of the screen). Without them the chip goes to its remembered spot, or to the stack. |
+| `anchor` | Optional, with `x` and `y`: which point of the chip sits on that spot. One of `top-left` (the default), `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`. `x=50, y=50, anchor=center` is dead center whatever the chip says. Every chip in a list reads back with its `anchor`. |
 | `id` | Optional name to know the chip by. Give one when the label changes while the chip is up (`BOSS 80%`, `BOSS 60%`), so it stays the same chip in the same spot. |
 
 With no time and no value the chip is a plain label that stays until it is

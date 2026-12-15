@@ -15,13 +15,16 @@ The running program keeps its old code in memory, so the new version starts the 
 Hexcast is started; the launcher then installs any packages the new version needs. Installed
 modules are not changed: their own "Update to ..." buttons appear as usual.
 
-A git checkout (use `git pull`) and a Docker container (rebuild the image) are refused.
+A git checkout is updated with git itself instead (pull_checkout below): the same button runs a
+fast-forward-only `git pull`, and refuses - changing nothing - when the checkout has changes of
+its own. A Docker container (rebuild the image) is refused.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -41,10 +44,14 @@ REPLACE_TRIES = 8
 REPLACE_WAIT = 0.4
 
 
+def is_checkout(root: Path) -> bool:
+    return (Path(root) / ".git").exists()
+
+
 def blocked(root: Path) -> str:
     """Why this copy cannot update itself ("" when it can)."""
-    if (root / ".git").exists():
-        return "This copy of Hexcast is a git checkout - update it with: git pull"
+    if is_checkout(root) and not shutil.which("git"):
+        return "This copy of Hexcast is a git checkout, but git is not installed here - update it with: git pull"
     if os.path.exists("/.dockerenv"):
         return "Hexcast is running in Docker - update it by rebuilding the image"
     if not os.access(root, os.W_OK):
@@ -181,6 +188,57 @@ def apply_archive(zip_path: Path, root: Path, log=lambda line: None) -> dict:
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def _git(root: Path, *args: str, timeout: int = 180) -> subprocess.CompletedProcess:
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C")      # never sit waiting for a password
+    try:
+        return subprocess.run(["git", *args], cwd=root, env=env, capture_output=True, text=True,
+                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        raise InstallError("git did not answer in time - try again, or run: git pull")
+    except OSError as exc:
+        raise InstallError(f"git could not be started: {exc}")
+
+
+def _last_line(r: subprocess.CompletedProcess) -> str:
+    lines = [x.strip() for x in (r.stderr + "\n" + r.stdout).splitlines() if x.strip()]
+    return lines[-1][:300] if lines else "git gave no reason"
+
+
+def _version(root: Path) -> str:
+    try:
+        return (root / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def pull_checkout(root: Path, log=lambda line: None) -> dict:
+    """Update a git checkout the way its owner would: `git pull --ff-only`, from whatever the
+    checkout already follows. Nothing is changed when the checkout has edits of its own, or when
+    its history and the published one have gone different ways."""
+    root = Path(root)
+    before = _version(root)
+    r = _git(root, "status", "--porcelain", "--untracked-files=no")
+    if r.returncode:
+        raise InstallError(f"git could not read this checkout: {_last_line(r)}")
+    edited = [line[3:].strip() for line in r.stdout.splitlines() if line.strip()]
+    if edited:
+        more = f" and {len(edited) - 3} more" if len(edited) > 3 else ""
+        raise InstallError("This git checkout has changes of its own (" + ", ".join(edited[:3]) + more +
+                           ") - commit or undo them, then update again")
+    log("Pulling the new Hexcast with git ...")
+    r = _git(root, "pull", "--ff-only")
+    if r.returncode:
+        raise InstallError(f"git pull did not work: {_last_line(r)}")
+    version = _version(root)
+    if not version or len(version) > 40:
+        raise InstallError("the checkout has no usable VERSION after git pull")
+    if version == before:
+        raise InstallError("git pull brought no new version - this checkout may follow a different "
+                           "branch or repository than the one Hexcast checks for updates")
+    return {"version": version, "changed": 0, "removed": 0}
+
+
 class CoreUpdater:
     """One update at a time, on a background thread; the top bar polls view()."""
 
@@ -200,7 +258,8 @@ class CoreUpdater:
         with self._lock:
             if self.busy:
                 return False
-            self.busy, self.error, self.step = True, "", "Downloading the new Hexcast ..."
+            self.busy, self.error = True, ""
+            self.step = "Pulling the new Hexcast with git ..." if is_checkout(self.root) else "Downloading the new Hexcast ..."
         threading.Thread(target=self._run, args=(url,), name="hexcast-update", daemon=True).start()
         return True
 
@@ -209,6 +268,8 @@ class CoreUpdater:
         reason = blocked(self.root)
         if reason:
             raise InstallError(reason)
+        if is_checkout(self.root):
+            return pull_checkout(self.root, self._log)
         fd, tmp = tempfile.mkstemp(suffix=".zip")
         os.close(fd)
         try:

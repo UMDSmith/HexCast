@@ -51,7 +51,7 @@ def test_the_list_replaces_and_reads_back(c, clock):
     raid, brb, xp = r["chips"]
     assert raid == {"id": "raid", "label": "RAID", "ends_at": clock["now"] + 252, "started_at": None,
                     "value": None, "goal": None, "prefix": "", "suffix": "", "decimals": 0,
-                    "permanent": False, "hidden": False, "color": "#22d3ee", "x": None, "y": None, "slot": 0}
+                    "permanent": False, "hidden": False, "color": "#22d3ee", "x": None, "y": None, "anchor": "top-left", "slot": 0}
     assert brb["ends_at"] is None and brb["color"] is None and brb["slot"] == 1
     assert xp["ends_at"] == clock["now"] + 30
     assert c.get("/chips/api/chips").json()["chips"] == r["chips"]
@@ -190,12 +190,86 @@ def test_a_spot_is_remembered_by_name(c, clock, mod):
     assert c.get("/chips/api/place").status_code == 400
 
 
+def spot(c, label):
+    chip = next(x for x in c.get("/chips/api/chips").json()["chips"] if x["label"] == label)
+    return chip["x"], chip["y"], chip["anchor"]
+
+
+def test_a_chip_goes_to_a_key_spot(c, clock, mod):
+    c.put("/chips/api/chips", json=["RAID", "BRB"])
+    assert spot(c, "RAID") == (None, None, "top-left")
+    r = c.get("/chips/api/place?label=RAID&at=center").json()
+    assert r["placed"] and r["spot"] == [50.0, 50.0, "center"] and spot(c, "RAID") == (50.0, 50.0, "center")
+    # a corner keeps the panel's gap from the edge (24 px of 1920 x 1080 to start with), or the caller's own
+    assert c.get("/chips/api/place?label=RAID&at=top-right").json()["spot"] == [98.75, 2.22, "top-right"]
+    assert c.get("/chips/api/place?label=RAID&at=bottom-left&margin=0").json()["spot"] == [0.0, 100.0, "bottom-left"]
+    assert c.post("/chips/api/config", json={"edge_margin": 96}).json()["config"]["edge_margin"] == 96
+    assert c.get("/chips/api/place?label=RAID&at=bottom").json()["spot"] == [50.0, 91.11, "bottom"]
+    assert c.post("/chips/api/config", json={"edge_margin": 99999}).json()["config"]["edge_margin"] == 400
+    # said in other words
+    for said, means in (("Top Right", "top-right"), ("centre", "center"), ("middle", "center"), ("bottom_center", "bottom"),
+                        ("center-left", "left"), ("right-top", "top-right"), ("TOP", "top")):
+        assert c.post("/chips/api/place", json={"label": "RAID", "at": said}).json()["spot"][2] == means, said
+    for bad in ("nowhere", "top-bottom", "left-right", "top-left-right"):
+        assert c.get(f"/chips/api/place?label=RAID&at={bad}").json()["error"] == "bad_spot", bad
+    assert spot(c, "BRB") == (None, None, "top-left")                                   # the other chip never moved
+    # the spot and what holds it come back with the chip
+    c.put("/chips/api/chips", json=[])
+    assert c.get("/chips/api/set?label=raid").json()["chip"]["anchor"] == "top"                # the last one sent
+    mod.load_state()
+    assert mod.PLACES["raid"] == [50.0, 37.04, "top"] and spot(c, "raid") == (50.0, 37.04, "top")   # the gap was 400 px by then
+
+
+def test_a_chip_is_held_by_a_point(c, clock, mod):
+    c.put("/chips/api/chips", json=["RAID"])
+    assert c.get("/chips/api/place?label=RAID&x=50&anchor=top").json()["error"] == "no_spot_yet"
+    assert c.get("/chips/api/place?label=RAID&x=30&y=40").json()["spot"] == [30.0, 40.0, "top-left"]   # as it always was
+    assert c.get("/chips/api/place?label=RAID&x=50&anchor=top").json()["spot"] == [50.0, 40.0, "top"]  # one line only
+    assert c.get("/chips/api/place?label=RAID&y=50").json()["spot"] == [50.0, 50.0, "top"]
+    assert c.get("/chips/api/place?label=RAID&anchor=centre").json()["spot"] == [50.0, 50.0, "center"]
+    assert c.get("/chips/api/place?label=RAID&x=5&y=5&anchor=sideways").json()["error"] == "bad_anchor"
+    assert spot(c, "RAID") == (50.0, 50.0, "center")
+    # a write that doesn't mention the spot keeps it, and what holds it
+    assert c.get("/chips/api/set?label=RAID&value=3").json()["chip"]["anchor"] == "center"
+    c.put("/chips/api/chips", json=[{"label": "RAID", "permanent": True}])
+    c.put("/chips/api/chips", json=[{"label": "RAID"}])
+    assert spot(c, "RAID") == (50.0, 50.0, "center")
+    # a caller's own spot wins, and x, y alone still mean the top-left corner
+    assert c.get("/chips/api/set?label=RAID&x=10&y=20").json()["chip"]["anchor"] == "top-left"
+    r = c.post("/chips/api/set", json={"label": "RAID", "x": 90, "y": 90, "anchor": "bottom right"}).json()["chip"]
+    assert (r["x"], r["y"], r["anchor"]) == (90.0, 90.0, "bottom-right")
+    # a chip that isn't on screen can be placed too; a part of a spot then builds on the remembered one
+    c.get("/chips/api/place?label=LATER&at=left")
+    assert c.get("/chips/api/place?label=LATER&y=80").json()["spot"] == [1.25, 80.0, "left"]
+    assert c.get("/chips/api/set?label=later").json()["chip"]["anchor"] == "left"
+    r = c.get("/chips/api/place?label=later").json()
+    assert not r["placed"] and r["spot"] is None and spot(c, "later") == (None, None, "top-left")
+
+
+def test_spots_from_before_anchors_still_load(c, clock, mod):
+    mod.STATE_PATH.write_text(json.dumps({
+        "chips": [{"id": "raid", "label": "RAID", "x": 12, "y": 34, "slot": 0}, {"id": "brb", "label": "BRB"}],
+        "places": {"raid": [12, 34], "brb": [70, 80], "odd": [1, 2, "upside-down"], "bad": [1]}}), encoding="utf-8")
+    mod.load_state()
+    assert mod.PLACES == {"raid": [12.0, 34.0, "top-left"], "brb": [70.0, 80.0, "top-left"], "odd": [1.0, 2.0, "top-left"]}
+    assert spot(c, "RAID") == (12.0, 34.0, "top-left") and spot(c, "BRB") == (70.0, 80.0, "top-left")
+
+
+def test_the_pages_have_the_key_spots(c, mod):
+    panel, overlay = c.get("/chips").text, c.get("/chips/overlay").text
+    for name in mod.ANCHORS:
+        assert f"'{name}'" in panel and f"'{name}'" in overlay, name
+    for bit in ('id="spot-grid"', 'id="sp-cx"', 'id="sp-cy"', 'id="sp-margin"', 'id="sp-anchor"', "at=center"):
+        assert bit in panel, bit
+    assert "anchor: c.anchor" in overlay
+
+
 def test_chips_and_spots_survive_a_restart(c, clock, mod):
     c.put("/chips/api/chips", json=[{"label": "A", "seconds": 5}, "B", {"label": "C", "seconds": 500}])
     c.put("/chips/api/chips", json=["B", {"label": "C", "seconds": 500}, {"label": "A", "seconds": 5}])   # slots 1, 2, 0
     c.get("/chips/api/place?label=C&x=40&y=60")
     saved = json.loads(mod.STATE_PATH.read_text(encoding="utf-8"))
-    assert [x["label"] for x in saved["chips"]] == ["B", "C", "A"] and saved["places"] == {"c": [40.0, 60.0]}
+    assert [x["label"] for x in saved["chips"]] == ["B", "C", "A"] and saved["places"] == {"c": [40.0, 60.0, "top-left"]}
     clock["now"] += 6                                                                   # A ran out while it was off
     mod.load_state()
     assert [(x["label"], x["slot"], x["x"]) for x in mod.live()] == [("B", 1, None), ("C", 2, 40.0)]

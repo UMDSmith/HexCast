@@ -57,6 +57,19 @@
     border:1px solid var(--line);border-radius:8px;overflow:hidden}
   #pl-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent}
 
+  /* send the picked chip to a key spot */
+  #spots{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end;margin:0 0 14px}
+  #spot-grid{display:grid;grid-template-columns:repeat(3,44px);grid-template-rows:repeat(3,30px);gap:4px;
+             padding:6px;background:#08080c;border:1px solid var(--line);border-radius:8px}
+  #spot-grid button{position:relative;background:#1c1c25;border:1px solid var(--line);border-radius:5px;cursor:pointer;padding:0}
+  #spot-grid button:hover{border-color:var(--accent)}
+  #spot-grid button.on{border-color:#ffd23f}
+  #spot-grid button::after{content:'';position:absolute;width:14px;height:8px;border-radius:2px;background:var(--dim);
+             left:calc(4px + var(--fx) * (100% - 22px));top:calc(4px + var(--fy) * (100% - 16px))}
+  #spot-grid button:hover::after,#spot-grid button.on::after{background:#ffd23f}
+  #spots .col{display:flex;flex-direction:column;gap:7px}
+  #spots .line{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+
   table.chips{width:100%;border-collapse:collapse}
   table.chips th{font:600 11px inherit;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);
                  text-align:left;padding:4px 8px}
@@ -146,7 +159,27 @@
 
   <div class="card">
     <h2>Place the chips</h2>
-    <p class="hint">This is the real overlay, live. <b>Drag any chip to where you want it.</b> Its spot is remembered by the chip's name, so the next time that chip shows up (from you or a bot) it lands in the same place. A chip nobody has placed appears under the <b>New chips land here</b> marker, stacked one under another; drag the marker to move that spot.</p>
+    <p class="hint">This is the real overlay, live. <b>Drag any chip to where you want it</b>, or click one and send it straight to a corner, a side or the middle with the buttons. A chip is held by the point marked with the yellow dot: a centered chip stays centered when its text gets longer, and one in a right-hand corner grows to the left. Its spot is remembered by the chip's name, so the next time that chip shows up (from you or a bot) it lands in the same place. A chip nobody has placed appears under the <b>New chips land here</b> marker, stacked one under another; drag the marker to move that spot.</p>
+    <div id="spots">
+      <label class="f" style="flex:0 0 220px">Chip to place<select id="sp-chip"></select></label>
+      <div class="col">
+        <span class="f" style="font-size:12px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase;font-weight:600">Send it to</span>
+        <div id="spot-grid" title="A corner, a side or the middle of the screen"></div>
+      </div>
+      <div class="col">
+        <div class="line">
+          <button type="button" class="sec sm" id="sp-cx" title="Move it to the middle, left to right. It keeps its height on screen.">Center left ↔ right</button>
+          <button type="button" class="sec sm" id="sp-cy" title="Move it to the middle, top to bottom. It keeps its place left to right.">Center top ↕ bottom</button>
+        </div>
+        <div class="line">
+          <label class="f" style="flex:0 0 200px">Gap from the edge (px)<input type="number" id="sp-margin" min="0" max="400" step="1"></label>
+          <label class="f" style="flex:0 0 90px">X %<input type="number" id="sp-x" min="0" max="100" step="0.1"></label>
+          <label class="f" style="flex:0 0 90px">Y %<input type="number" id="sp-y" min="0" max="100" step="0.1"></label>
+          <label class="f" style="flex:0 0 150px">Held by its<select id="sp-anchor"></select></label>
+        </div>
+      </div>
+    </div>
+    <p class="hint" id="sp-hint" style="margin-top:-4px"></p>
     <div id="pl-stage"><iframe id="preview" title="Chips preview"></iframe></div>
   </div>
 
@@ -370,6 +403,7 @@ function renderList(force){
   var shown = CHIPS.filter(function(c){ return c.ends_at == null || c.ends_at > t || c.permanent; });
   var sig = JSON.stringify(shown.map(function(c){
     return [c.id, c.label, colorOf(c), c.x == null, c.value == null, !!c.permanent, !!c.hidden]; }));
+  renderSpots(shown);
   var body = $('list').tBodies[0];
   if(force || sig !== _sig){
     _sig = sig;
@@ -515,8 +549,9 @@ function renderApi(){
     '#   permanent   1 = stays until removed by name: through restarts, a new list and /clear',
     '#   hidden      1 = off screen, but kept with its number and its spot (0 brings it back)',
     '#   color       optional; without it the chip takes the next default color',
-    '#   x, y        optional spot, in percent of the screen (the chip\'s top-left corner);',
-    '#               without them the chip goes where it was last dragged to on this page',
+    '#   x, y        optional spot, in percent of the screen (the chip\'s top-left corner, or the',
+    '#               point named in "anchor": center, top-right, bottom, ...); without them the',
+    '#               chip goes where it was last put on this page',
     '',
     '# count a number up or down (by 1 unless you say); a chip that isn\'t there yet starts from 0',
     'GET  ' + b + '/add?label=DEATHS',
@@ -536,11 +571,125 @@ function renderApi(){
     '# read the current list (and this server\'s clock, "now")',
     'GET  ' + b + '/chips',
     '',
-    '# move a chip (and remember the spot) · show / hide every chip',
+    '# move a chip (and remember the spot): to a key spot, or to x, y · no spot = back to the stack',
+    'GET  ' + b + '/place?label=BRB&at=center',
+    'GET  ' + b + '/place?label=BRB&at=top-right&margin=40',
+    '#   at          top-left, top, top-right, left, center, right, bottom-left, bottom, bottom-right',
+    '#   margin      optional gap from the edge in px (of 1920x1080); default is the panel\'s setting',
     'GET  ' + b + '/place?label=BRB&x=80&y=5',
+    'GET  ' + b + '/place?label=BRB&x=50&y=92&anchor=bottom',
+    'GET  ' + b + '/place?label=BRB&x=50&anchor=top        # just left-to-right; its height stays',
+    '',
+    '# show / hide every chip',
     'GET  ' + b + '/show    GET ' + b + '/hide'
   ].join('\n');
 }
+
+// ---- key spots: send the picked chip to a corner, a side or the middle ------
+var ANCHOR_NAMES = [['top-left','top-left corner'], ['top','top edge'], ['top-right','top-right corner'],
+                    ['left','left edge'], ['center','center'], ['right','right edge'],
+                    ['bottom-left','bottom-left corner'], ['bottom','bottom edge'], ['bottom-right','bottom-right corner']];
+var PICK = null;         // id of the chip the spot buttons act on
+var _spotSig = null, _spotFor = null;
+$('spot-grid').innerHTML = ANCHOR_NAMES.map(function(a, i){
+  return '<button type="button" data-at="' + a[0] + '" style="--fx:' + (i % 3) / 2 + ';--fy:' + Math.floor(i / 3) / 2 +
+         '" title="' + (a[0] === 'center' ? 'The middle of the screen' : 'The ' + a[1] + ' of the screen') + '"></button>';
+}).join('');
+$('sp-anchor').innerHTML = ANCHOR_NAMES.map(function(a){ return '<option value="' + a[0] + '">' + a[1] + '</option>'; }).join('');
+function tellPreview(){
+  try{ $('preview').contentWindow.postMessage({type: 'chips-pick', id: PICK}, location.origin); }catch(e){}
+}
+function renderSpots(shown){
+  shown = shown || [];
+  if(!chipIn(shown, PICK)) PICK = shown.length ? shown[0].id : null;
+  var sel = $('sp-chip');
+  var sig = JSON.stringify(shown.map(function(c){ return [c.id, c.label]; }));
+  if(sig !== _spotSig){
+    _spotSig = sig;
+    sel.innerHTML = shown.map(function(c){
+      return '<option value="' + esc(c.id) + '">' + esc(c.label || c.id) + '</option>'; }).join('') ||
+      '<option value="">(no chips yet)</option>';
+    tellPreview();
+  }
+  if(sel.value !== (PICK || '')) sel.value = PICK || '';
+  var c = PICK ? chipIn(shown, PICK) : null, placed = !!(c && c.x != null);
+  ['sp-chip','sp-cx','sp-cy','sp-x','sp-y','sp-anchor'].forEach(function(id){ $(id).disabled = !c; });
+  Array.prototype.forEach.call($('spot-grid').children, function(b){
+    b.disabled = !c;
+    b.classList.toggle('on', placed && isAt(c, b.dataset.at));
+  });
+  var a = _spotFor === PICK ? document.activeElement : null;      // another chip: what was being typed is dropped
+  _spotFor = PICK;
+  if(a !== $('sp-x')) $('sp-x').value = placed ? c.x : '';
+  if(a !== $('sp-y')) $('sp-y').value = placed ? c.y : '';
+  if(a !== $('sp-anchor')) $('sp-anchor').value = placed ? (c.anchor || 'top-left') : 'top-left';
+  if(a !== $('sp-margin') && CFG) $('sp-margin').value = CFG.edge_margin;
+  $('sp-hint').textContent = !c ? 'Add a chip first, then place it here.' :
+    !placed ? 'This chip is in the stack. Pick a spot or drag it.' : '';
+}
+function chipIn(list, id){
+  for(var i = 0; i < list.length; i++) if(list[i].id === id) return list[i];
+  return null;
+}
+// is the chip sitting at that key spot, with the gap the panel is set to?
+function isAt(c, at){
+  if((c.anchor || 'top-left') !== at || !CFG) return false;
+  var i = -1; ANCHOR_NAMES.forEach(function(a, n){ if(a[0] === at) i = n; });
+  var mx = CFG.edge_margin / 1920 * 100, my = CFG.edge_margin / 1080 * 100;
+  var x = [mx, 50, 100 - mx][i % 3], y = [my, 50, 100 - my][Math.floor(i / 3)];
+  return Math.abs(c.x - x) < 0.02 && Math.abs(c.y - y) < 0.02;
+}
+function place(body){
+  if(!PICK) return;
+  body.id = PICK;
+  api('/chips/api/place', body).catch(function(err){ toast(err.message); });
+}
+// "top-right" -> ["top", "right"]; a side or the center fills in with "center"
+function anchorParts(a){
+  var v = /top/.test(a) ? 'top' : /bottom/.test(a) ? 'bottom' : 'center';
+  var h = /left/.test(a) ? 'left' : /right/.test(a) ? 'right' : 'center';
+  return [v, h];
+}
+function anchorName(v, h){
+  return v === 'center' ? h : h === 'center' ? v : v + '-' + h;
+}
+// center along one line only; a chip still in the stack goes to the middle of the top / left edge instead
+function centerLine(across){
+  var c = chipById(PICK); if(!c) return;
+  if(c.x == null){ place({at: across ? 'top' : 'left'}); return; }
+  var p = anchorParts(c.anchor || 'top-left');
+  if(across) place({x: 50, anchor: anchorName(p[0], 'center')});
+  else place({y: 50, anchor: anchorName('center', p[1])});
+}
+$('spot-grid').addEventListener('click', function(e){
+  var b = e.target.closest('button'); if(b && !b.disabled) place({at: b.dataset.at});
+});
+$('sp-cx').onclick = function(){ centerLine(true); };
+$('sp-cy').onclick = function(){ centerLine(false); };
+$('sp-chip').addEventListener('change', function(){ PICK = $('sp-chip').value || null; tellPreview(); renderList(true); });
+function typedSpot(){
+  var x = parseFloat($('sp-x').value), y = parseFloat($('sp-y').value);
+  if(isNaN(x) || isNaN(y)) return;                    // both numbers, or nothing happens yet
+  place({x: x, y: y, anchor: $('sp-anchor').value});
+}
+$('sp-x').addEventListener('change', typedSpot);
+$('sp-y').addEventListener('change', typedSpot);
+$('sp-anchor').addEventListener('change', function(){
+  var c = chipById(PICK); if(!c) return;
+  if(c.x == null) typedSpot(); else place({anchor: $('sp-anchor').value});
+});
+$('sp-margin').addEventListener('change', function(){
+  var m = Math.max(0, Math.min(400, parseInt($('sp-margin').value, 10) || 0));
+  $('sp-margin').value = m;
+  api('/chips/api/config', {edge_margin: m}).then(function(d){ CFG = d.config; renderList(true); })
+    .catch(function(err){ toast('Save failed: ' + err.message); });
+});
+window.addEventListener('message', function(e){           // a chip was clicked or dragged in the preview
+  if(e.origin !== location.origin || !e.data || e.data.type !== 'chips-pick') return;
+  if(e.source !== $('preview').contentWindow) return;
+  PICK = e.data.id || null; renderList(true);
+});
+$('preview').addEventListener('load', tellPreview);
 
 // ---- wiring --------------------------------------------------------------
 function connect(){

@@ -49,6 +49,13 @@
   body.edit .chip{ cursor:move; outline:2px dashed rgba(78,161,255,.9); outline-offset:4px; touch-action:none; user-select:none; }
   body.edit .chip.drag{ outline-color:#fff; animation:none; }
   body.edit .chip.off{ opacity:.35; outline-style:dotted; }
+  body.edit .chip.sel{ outline:3px solid #ffd23f; }
+  /* the point a placed chip is held by: it stays there when the text changes length */
+  body.edit .chip.placed::after{
+    content:''; position:absolute; left:calc(var(--ax,0) * 100%); top:calc(var(--ay,0) * 100%);
+    width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; z-index:2; pointer-events:none;
+    background:#ffd23f; box-shadow:0 0 0 2px #0a0a0e;
+  }
   body.edit #home{
     display:block; position:absolute; left:0; top:0; transform:translateY(-100%);
     font:700 20px/1 'Segoe UI',system-ui,sans-serif; letter-spacing:.06em; text-transform:uppercase;
@@ -68,6 +75,11 @@ var CFG = null;
 var CHIPS = [];         // the server's list: {id, label, ends_at, started_at, value, goal, ..., color, x, y, slot}
 var OFFSET = 0;         // server clock minus this machine's, in seconds
 var ELS = {};           // chip id -> element
+var SEL = null;         // the chip picked in the panel (preview only)
+// which point of a chip sits on its x, y: [across, down], 0 = left / top, 1 = right / bottom
+var ANCHORS = {'top-left':[0,0], 'top':[.5,0], 'top-right':[1,0], 'left':[0,.5], 'center':[.5,.5], 'right':[1,.5],
+               'bottom-left':[0,1], 'bottom':[.5,1], 'bottom-right':[1,1]};
+function anchorOf(c){ return ANCHORS[c.anchor] || ANCHORS['top-left']; }
 
 // Scale px sizes as if the source were 1920x1080, but stretch the stage itself to
 // cover the whole window, so % placement reaches edge to edge even when the source
@@ -176,7 +188,8 @@ function render(){
     var bar = CFG.goal_bar && c.value != null && c.goal != null;
     var full = bar ? (c.goal > 0 ? clamp(c.value / c.goal, 0, 1) : (c.value >= c.goal ? 1 : 0)) : 0;
     var cls = 'chip' + bg + (bar ? ' goal' + (full >= 1 ? ' done' : '') : '') +
-              (c.hidden ? ' off' : '') + (el._drag ? ' drag' : '');
+              (c.hidden ? ' off' : '') + (el._drag ? ' drag' : '') +
+              (EDIT && c.x != null && c.y != null ? ' placed' : '') + (EDIT && SEL === c.id ? ' sel' : '');
     if(el.className !== cls) el.className = cls;
     var col = colorOf(c);
     if(el._col !== col){ el._col = col; el.style.setProperty('--c', col); }
@@ -198,7 +211,13 @@ function render(){
     if(c.x == null || c.y == null){                              // nobody placed it: the stack
       x = CFG.home_x / 100 * W; y = stackY;
       stackY += el.offsetHeight + gap;
-    } else { x = c.x / 100 * W; y = c.y / 100 * H; }
+    } else {                                                     // held by its anchor point
+      var a = anchorOf(c);
+      x = c.x / 100 * W - a[0] * el.offsetWidth; y = c.y / 100 * H - a[1] * el.offsetHeight;
+      if(EDIT && el._anc !== c.anchor){
+        el._anc = c.anchor; el.style.setProperty('--ax', a[0]); el.style.setProperty('--ay', a[1]);
+      }
+    }
     el.style.left = clamp(x, 0, W - el.offsetWidth) + 'px';      // never off the edge of the screen
     el.style.top = clamp(y, 0, H - el.offsetHeight) + 'px';
   });
@@ -237,6 +256,7 @@ function makeDraggable(el, minTop, done){
       try{ el.releasePointerCapture(ev.pointerId); }catch(_){}
       el._drag = false; el.classList.remove('drag');
       if(moved) done(el, el.offsetLeft / stage.offsetWidth * 100, el.offsetTop / stage.offsetHeight * 100);
+      if(el._chip) pick(el._chip.id);                            // a click or a drag picks it in the panel
     }
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -245,10 +265,22 @@ function makeDraggable(el, minTop, done){
 }
 function dropChip(el, x, y){
   var c = el._chip; if(!c) return;
-  c.x = +x.toFixed(2); c.y = +y.toFixed(2);
-  post('/chips/api/place', {id: c.id, x: c.x, y: c.y});
+  // a chip keeps the point it is held by: one that was centred is still held by its centre after a drag
+  var a = anchorOf(c), W = stage.offsetWidth, H = stage.offsetHeight;
+  c.anchor = ANCHORS[c.anchor] ? c.anchor : 'top-left';
+  c.x = +((el.offsetLeft + a[0] * el.offsetWidth) / W * 100).toFixed(2);
+  c.y = +((el.offsetTop + a[1] * el.offsetHeight) / H * 100).toFixed(2);
+  post('/chips/api/place', {id: c.id, x: c.x, y: c.y, anchor: c.anchor});
   render();
 }
+function pick(id){
+  SEL = id; render();
+  try{ parent.postMessage({type: 'chips-pick', id: id}, location.origin); }catch(_){}
+}
+if(EDIT) window.addEventListener('message', function(e){
+  if(e.origin !== location.origin || !e.data || e.data.type !== 'chips-pick') return;
+  SEL = e.data.id || null; render();
+});
 if(EDIT){
   makeDraggable(homeEl, function(){ return homeEl.offsetHeight; }, function(el, x, y){
     if(!CFG) return;

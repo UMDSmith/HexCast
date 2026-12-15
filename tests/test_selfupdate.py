@@ -130,10 +130,81 @@ def test_a_file_in_use_stops_the_update_before_the_version_changes(install, tmp_
     assert selfupdate.apply_archive(put(tmp_path, archive()), install)["version"] == "9.9.0"
 
 
-def test_git_checkouts_are_refused(install):
+def git(cwd, *args):
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                        "-c", "core.autocrlf=false", *args], cwd=cwd, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    """A published Hexcast 1.0 (`origin`) and somebody's clone of it, with their own sounds."""
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    for name, text in {"hexcast.py": "print('old')\n", "VERSION": "1.0.0\n", "hexcast_core/__init__.py": "# old\n",
+                       ".gitignore": "media/\nconfig/\nplugins/\n"}.items():
+        (origin / name).parent.mkdir(parents=True, exist_ok=True)
+        (origin / name).write_text(text, encoding="utf-8", newline="")
+    git(origin, "add", "-A")
+    git(origin, "commit", "-q", "-m", "1.0")
+    clone = tmp_path / "Hexcast"
+    git(tmp_path, "clone", "-q", "-c", "core.autocrlf=false", str(origin), str(clone))
+    (clone / "media").mkdir()
+    (clone / "media" / "horn.wav").write_text("my sound")
+    return origin, clone
+
+
+def publish(origin, version="9.9.0"):
+    (origin / "VERSION").write_text(version + "\n", encoding="utf-8", newline="")
+    (origin / "hexcast.py").write_text("print('new')\n", encoding="utf-8", newline="")
+    git(origin, "commit", "-q", "-am", version)
+
+
+def test_a_git_checkout_is_updated_with_git_pull(checkout):
+    origin, clone = checkout
+    assert selfupdate.is_checkout(clone) and selfupdate.blocked(clone) == ""
+    publish(origin)
+    up = selfupdate.CoreUpdater(clone)
+    assert up.run("http://127.0.0.1:9/never-fetched.zip")["version"] == "9.9.0"      # no ZIP is downloaded
+    assert (clone / "hexcast.py").read_text() == "print('new')\n"
+    assert (clone / "media" / "horn.wav").read_text() == "my sound"
+    assert git(clone, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+def test_a_checkout_with_changes_of_its_own_is_left_alone(checkout):
+    origin, clone = checkout
+    publish(origin)
+    (clone / "hexcast.py").write_text("print('mine')\n", encoding="utf-8", newline="")
+    with pytest.raises(InstallError, match="changes of its own.*hexcast.py"):
+        selfupdate.CoreUpdater(clone).run("")
+    assert (clone / "hexcast.py").read_text() == "print('mine')\n"
+    assert (clone / "VERSION").read_text().strip() == "1.0.0"
+
+
+def test_a_checkout_that_went_its_own_way_is_left_alone(checkout):
+    origin, clone = checkout
+    publish(origin)
+    (clone / "notes.txt").write_text("mine")
+    git(clone, "add", "notes.txt")
+    git(clone, "commit", "-q", "-m", "my own commit")
+    with pytest.raises(InstallError, match="git pull did not work"):
+        selfupdate.CoreUpdater(clone).run("")
+    assert (clone / "VERSION").read_text().strip() == "1.0.0"
+
+
+def test_a_pull_that_brings_no_new_version_says_so(checkout):
+    origin, clone = checkout
+    with pytest.raises(InstallError, match="no new version"):
+        selfupdate.CoreUpdater(clone).run("")
+
+
+def test_a_checkout_without_git_installed_keeps_the_link(install, monkeypatch):
     assert selfupdate.blocked(install) == ""
     (install / ".git").mkdir()
-    assert "git pull" in selfupdate.blocked(install)
+    monkeypatch.setattr(selfupdate.shutil, "which", lambda name: None)
+    assert "git is not installed" in selfupdate.blocked(install)
     with pytest.raises(InstallError, match="git pull"):
         selfupdate.CoreUpdater(install).run("http://127.0.0.1:9/x.zip")
 
@@ -189,8 +260,9 @@ def test_the_mac_launchers_are_committed_as_executable():
     assert modes == {"start.command": "100755", "start.sh": "100755"}
 
 
-def test_the_running_app_offers_the_button_only_where_it_can_work():
-    """The tests run from a git checkout, where the top bar must keep the download link."""
+def test_the_running_app_updates_a_checkout_with_git():
+    """The tests run from a git checkout: the button is offered and says it uses git. It is not
+    pressed here - that would pull into the very checkout under test."""
     if not (ROOT / ".git").exists():
         pytest.skip("not a git checkout")
     import importlib
@@ -201,9 +273,9 @@ def test_the_running_app_offers_the_button_only_where_it_can_work():
     try:
         with TestClient(hexcast.app) as client:
             v = client.get("/api/version").json()
-            assert v["can_update"] is False and "git pull" in v["update_blocked"]
+            assert v["update_how"] == "git" and v["update_blocked"] == ""
+            assert v["can_update"] is v["check_enabled"]
             assert v["update"] == {"busy": False, "step": "", "error": "", "done": False, "version": ""}
-            assert client.post("/api/core/update").status_code == 400
             assert client.post("/api/core/update", headers={"sec-fetch-site": "cross-site"}).status_code == 403
     finally:
         for name in [n for n in sys.modules if n == "hexcast" or n.startswith("hexcast_plugins")]:

@@ -7,7 +7,9 @@
     panel or let a bot do it. A <b>permanent</b> chip stays until it is removed by name: through restarts, a
     bot's new list and <code>clear</code>. Everything is kept in <code>config/chips_list.json</code>.
     Every chip has its own spot: drag it on the panel's live preview and the spot is remembered by the
-    chip's name, so it lands there next time too. A chip nobody has placed stacks under the panel's
+    chip's name, so it lands there next time too. Or click a chip and send it straight to a corner, a side
+    or the middle of the screen with the <b>Send it to</b> squares; a chip placed that way is held by that
+    point (the yellow dot), so a centered chip stays centered when its text gets longer. A chip nobody has placed stacks under the panel's
     <b>New chips land here</b> marker. Countdowns run in the overlay from <code>ends_at</code>, so a bot
     only sends when the list changes, and a chip that reaches 0:00 drops off by itself. A chip with no
     color takes the next one from the panel's default colors. Details: <code>docs/chips.md</code>.</p>
@@ -17,7 +19,7 @@
     <tr><td>GET|POST /chips/api/set</td><td>add one chip or change the one with the same <code>id</code> / <code>label</code>; the rest stay. Same fields; what you leave out of a change is kept.</td></tr>
     <tr><td>GET|POST /chips/api/add · sub</td><td><code>label</code> or <code>id</code>, and <code>by</code> (1 if left out): count the chip's number up · down. A chip that isn't there yet is made, starting from 0. Takes <code>set</code>'s fields too.</td></tr>
     <tr><td>GET|POST /chips/api/remove · clear</td><td>take one off by <code>label</code> or <code>id</code> · take off all but the permanent ones (<code>all=1</code> for those too)</td></tr>
-    <tr><td>GET|POST /chips/api/place</td><td><code>label</code> or <code>id</code>, with <code>x</code> and <code>y</code>: move it and remember the spot. Without them: forget the spot (back to the stack).</td></tr>
+    <tr><td>GET|POST /chips/api/place</td><td><code>label</code> or <code>id</code>, with <code>at</code> (<code>center</code>, <code>top</code>, <code>top-right</code>, <code>left</code>, <code>bottom-left</code>… and an optional <code>margin</code> in px from the edge) or with <code>x</code> and <code>y</code> in percent (plus an optional <code>anchor</code>: the point of the chip that sits there): move it and remember the spot. Without them: forget the spot (back to the stack).</td></tr>
     <tr><td>GET|POST /chips/api/show · hide</td><td>show or hide every chip</td></tr>
     <tr><td>GET /chips/api/status</td><td>overlays connected, <code>visible</code>, chip count</td></tr>
     <tr><td>GET|POST /chips/api/config</td><td>the look: merge-and-save any subset of keys (<code>colors</code> is the default palette)</td></tr>
