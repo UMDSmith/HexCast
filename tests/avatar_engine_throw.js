@@ -68,12 +68,13 @@ function owned() {
 }
 
 async function thrown() {
+  const loaded = [];
   class Sprite { constructor(t) { this.texture = t; this.anchor = { set() {} }; this.scale = { set() {} }; } destroy() {} }
   class Container {
     constructor() { this.children = []; this.position = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } }; this.scale = { x: 1, y: 1, set() {} }; this.rotation = 0; }
     addChild(c) { this.children.push(c); } destroy() { this.gone = true; }
   }
-  const { HA, env } = load(file, { PIXI: { Sprite, Container, Assets: { load: async () => ({ height: 64 }) } } });
+  const { HA, env } = load(file, { PIXI: { Sprite, Container, Assets: { load: async (u) => { loaded.push(u); return { height: 64 }; } } } });
   const av = bare(HA, STILL);
   attach(av, STD);
   const events = [], added = [];
@@ -97,8 +98,14 @@ async function thrown() {
     if (i === 3) firstSeen.push(added[0].visible, Math.round(added[0].position.x) < 0, added[1].visible);
   }
   av.command({ cmd: 'throw', id: 't2', items: ['doll'], count: 5, seed: 1 });   // nothing that can be thrown: nothing happens
-  return { made, items: av.shots.length, events: events.map((e) => ({ event: e.event, n: e.n, id: e.id, item: e.item, sound: e.sound, after: +(e.at - t0).toFixed(2) })),
-           knocks, dirs: av.knocks.map((k) => [+k.x.toFixed(2), k.y > 0]), hitAt, firstSeen, gone: added.every((n) => n.gone), nodes: added.length };
+  const left = av.shots.length, nodes = added.length, gone = added.every((n) => n.gone);
+  loaded.length = 0;                                          // `things`: pictures by URL, not of the item library (the Throw plugin's)
+  av.command({ cmd: 'throw', id: 't3', items: ['~0'], things: { '~0': { id: '~0', ok: true, kind: 'image', url: '/throw/objects/pie.png' } }, count: 2, seed: 3 });
+  const byUrl = av.shots.length - left;
+  await new Promise((r) => setTimeout(r, 5));
+  av._clearShots();
+  return { made, items: left, byUrl, urls: loaded.slice(), events: events.map((e) => ({ event: e.event, n: e.n, id: e.id, item: e.item, sound: e.sound, after: +(e.at - t0).toFixed(2) })),
+           knocks, dirs: av.knocks.map((k) => [+k.x.toFixed(2), k.y > 0]), hitAt, firstSeen, gone, nodes };
 }
 
 (async () => {

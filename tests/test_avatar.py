@@ -2349,6 +2349,22 @@ def test_throw_settings_and_the_command(av):
     assert "throw" in av.mod.COMMANDS and any("/throw" in line for line in av.get("/avatar/api").json()["routes"])
 
 
+def test_a_throw_takes_pictures_that_are_not_in_the_item_library(av):
+    """`things`: pictures by URL (what the Throw plugin sends) - no item of the library is needed."""
+    av.post("/avatar/api/avatars", json={"name": "main"})
+    with av.websocket_connect("/avatar/ws/render") as ws:
+        ws.receive_json()
+        r = av.post("/avatar/api/avatars/main/throw", json={"things": [{"url": "/throw/objects/pie.png?v=3"}, {"url": "/x/dance.GIF"}],
+                                                            "count": 4}).json()
+        assert r["ok"] and r["items"] == ["~0", "~1"] and r["count"] == 4
+        assert r["things"] == {"~0": {"id": "~0", "kind": "image", "url": "/throw/objects/pie.png?v=3", "ok": True},
+                               "~1": {"id": "~1", "kind": "gif", "url": "/x/dance.GIF", "ok": True}}
+        assert ws.receive_json()["things"] == r["things"]
+    for bad in ([{"url": "https://example.com/a.png"}], [{"url": "//example.com/a.png"}], "pie.png", [{}]):
+        assert av.post("/avatar/api/avatars/main/throw", json={"things": bad}).status_code == 400
+    assert av.post("/avatar/api/avatars/main/throw", json={"things": []}).status_code == 404   # nothing: the Throw tab's own, and it has none
+
+
 def test_a_hit_plays_the_throws_sound_once(av, monkeypatch):
     played = []
 
@@ -2414,6 +2430,7 @@ def test_a_throw_flies_in_hits_once_each_and_is_gone(thrown):
     assert t["events"][0]["after"] > 0.3 and t["events"][2]["after"] - t["events"][0]["after"] == pytest.approx(0.2, abs=0.06)
     assert t["knocks"] == 3 and all(x > 0.5 and down for x, down in t["dirs"])          # from the left: knocked to the right
     assert all(abs(x - 1000) < 40 and abs(y - 332) < 40 for x, y in t["hitAt"])         # at the head
+    assert t["byUrl"] == 2 and t["urls"] == ["/throw/objects/pie.png"] * 2              # `things`: pictures by URL are thrown too
 
 
 # ---- macOS: no loopback taps, a microphone that was not allowed, VTube Studio inside its app ----

@@ -1,0 +1,34 @@
+<section id="throw">
+<div class="card">
+  <h2>Throw <span class="tag">/throw</span></h2>
+  <p class="hint">Viewers throw things at you: tomatoes, pies, or any picture or GIF you add in the tab. Each thing
+    flies in from off screen, hits you and drops away; a hit can play a Soundboard sound. Who gets hit is set in
+    the tab: a <b>VTube Studio model</b> (Hexcast reads where the model is from VTube Studio, aims at its head and
+    knocks the head at each hit), a <b>Hexcast avatar</b> (drawn on the avatar's own overlay), or
+    <b>a spot on the screen</b> you place over a webcam or any other program. For a VTube Studio model or a spot,
+    add <code>/throw/overlay</code> (1920×1080) as a Browser source in OBS, above whatever shows you.
+    A ticked object is in the mix; a throw that names no objects picks from the ticked ones.
+    With <b>Bot-Free Redeems</b> a channel point redeem, a <b>!command</b> or bits can throw (so many per
+    redeem, or one for every 100 bits). Details: <code>docs/throw.md</code>.</p>
+  <h3>VTube Studio</h3>
+  <p class="hint">In VTube Studio's settings switch on <b>Start API (allow plugins)</b>, then pick
+    <b>A VTube Studio model</b> in the Throw tab and press <b>Allow</b> when VTube Studio asks about
+    <b>Hexcast Throw</b> (asked once). If things land beside your head, drag the crosshair onto it in the tab's
+    preview; it stays on the head when the model moves or is resized. If the head does not react, switch
+    <b>When something lands</b> to <b>the whole model is pushed</b>.</p>
+  <h3>API</h3>
+  <table class="api">
+    <tr><td>GET|POST /throw/api/throw</td><td>throw now. All optional: <code>count</code> (1-60), <code>item</code> or <code>items</code> (object ids, <code>pie,tomato</code> or a list; default: the ticked ones), <code>size</code>, <code>speed</code>, <code>force</code> (0-3: how hard a hit knocks), <code>interval</code> (seconds between two), <code>from</code> (<code>sides</code>, <code>left</code>, <code>right</code>, <code>top</code>, <code>random</code>), <code>sound</code> (a Soundboard clip per hit), <code>flinch</code>, <code>target</code> (<code>spot</code>, <code>vts</code>, <code>avatar</code>), <code>avatar</code></td></tr>
+    <tr><td>GET|POST /throw/api/stop</td><td>take everything in flight off the screen</td></tr>
+    <tr><td>GET /throw/api/objects</td><td>the objects: <code>id</code>, <code>name</code>, <code>url</code>, <code>on</code> (in the mix)</td></tr>
+    <tr><td>POST /throw/api/objects?name=pie.png</td><td>add a picture (.png, .jpg, .webp, .gif): the file is the request body. The same name replaces it.</td></tr>
+    <tr><td>POST /throw/api/objects/&lt;id&gt;</td><td><code>{"on": false}</code> takes it out of the mix · <code>DELETE</code> deletes one of your own</td></tr>
+    <tr><td>GET|POST /throw/api/target</td><td><code>x</code>, <code>y</code> in percent of the screen: put the target there</td></tr>
+    <tr><td>GET|POST /throw/api/config</td><td>the settings: merge-and-save any subset of keys</td></tr>
+    <tr><td>GET /throw/api/status</td><td>overlays connected, who gets hit, VTube Studio's state</td></tr>
+  </table>
+  <pre>curl "http://localhost:4747/throw/api/throw?count=10"
+curl "http://localhost:4747/throw/api/throw?count=3&amp;items=tomato,pie&amp;from=top"
+curl -X POST "http://localhost:4747/throw/api/objects?name=shoe.png" --data-binary @shoe.png</pre>
+</div>
+</section>

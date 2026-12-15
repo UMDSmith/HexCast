@@ -3,7 +3,8 @@ HexCast - Bot-Free Redeems
 ==========================
 
 Twitch channel point redeems, chat commands (`!airhorn`) and bits play soundboard clips - straight from Twitch to
-the soundboard, with no bot or AI in between. For a streamer who has no bot of their own: everything is set up in
+the soundboard, with no bot or AI in between. A row can also throw things at the streamer (the Throw plugin, when it
+is installed): so many a redeem, or one for every N bits. For a streamer who has no bot of their own: everything is set up in
 the tab, and the clips play on the Soundboard overlay (/overlay) like any other soundboard clip.
 
 A row can also (or only) say a line in the Twitch chat: `!discord` answers with the Discord address. That line is
@@ -73,12 +74,17 @@ TRIGGER_DEFAULTS: dict[str, Any] = {
     "bits": 100,                # bits: a cheer of at least this many (the biggest row that fits wins)
     "clips": [],                # soundboard clip names; with several, one at random
     "message": "",              # a line said in the Twitch chat ({user}, {channel}, {uptime}, {bits}, {reward})
+    "throw": 0,                 # things thrown at the streamer (the Throw plugin); 0 = none
+    "throw_per_bits": 0,        # bits: one thing for every so many bits, up to `throw` (0 = always `throw`)
+    "throw_items": [],          # which of the Throw tab's objects (their ids); empty = the ticked ones
     "who": "everyone",          # command: who may use it (everyone | subs | vips | mods | broadcaster)
     "cooldown": 30,             # command: seconds before anyone can use it again
     "user_cooldown": 0,         # command: seconds before the same viewer can use it again
     "channel": "primary",       # primary | all | a channel's login
 }
-LIMITS = {"bits": (1, 1_000_000), "cooldown": (0, 86400), "user_cooldown": (0, 86400)}
+LIMITS = {"bits": (1, 1_000_000), "cooldown": (0, 86400), "user_cooldown": (0, 86400),
+          "throw": (0, 60), "throw_per_bits": (0, 1_000_000)}
+MAX_THROW_ITEMS = 40
 TRIGGER_ID = re.compile(r"^[a-z0-9]{4,16}$")
 REWARD_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 REWARD_TITLE_MAX = 45           # what Twitch allows for a reward's title
@@ -136,6 +142,7 @@ def clean_trigger(raw: Any, base: dict | None = None) -> dict:
         raise Problem("a row is an object")
     t = {**TRIGGER_DEFAULTS, **(base or {})}
     t["clips"] = list(t["clips"])
+    t["throw_items"] = list(t["throw_items"])
     if "id" in raw:
         t["id"] = str(raw["id"] or "").strip().lower()
     if "kind" in raw:
@@ -152,9 +159,18 @@ def clean_trigger(raw: Any, base: dict | None = None) -> dict:
         t["reward"] = " ".join(str(raw["reward"] or "").split())[:REWARD_TITLE_MAX]
     if "command" in raw:
         t["command"] = clean_command(raw["command"])
-    for key in ("bits", "cooldown", "user_cooldown"):
+    for key in ("bits", "cooldown", "user_cooldown", "throw", "throw_per_bits"):
         if key in raw:
             t[key] = _int(raw[key], key)
+    if "throw_items" in raw:
+        items = raw["throw_items"]
+        if isinstance(items, str):
+            items = re.split(r"[,\s]+", items)
+        if not isinstance(items, list):
+            raise Problem("throw items is a list of the Throw tab's object names")
+        t["throw_items"] = list(dict.fromkeys(str(i).strip().lower()[:48] for i in items if str(i).strip()))
+        if len(t["throw_items"]) > MAX_THROW_ITEMS:
+            raise Problem(f"at most {MAX_THROW_ITEMS} objects on one row")
     if "clips" in raw:
         t["clips"] = clean_clips(raw["clips"])
     if "message" in raw:
@@ -222,6 +238,21 @@ CONFIG = load_config()
 # which row a redeem / command / cheer plays
 # --------------------------------------------------------------------------
 
+def does(t: dict) -> bool:
+    """A row does something: it plays a sound, says a line or throws things."""
+    return bool(t["clips"] or t["message"] or t["throw"])
+
+
+def throw_count(t: dict, bits: int = 0) -> int:
+    """How many things a row throws: its `throw` - or, on a bits row that counts by the cheer, one for every
+    `throw_per_bits` bits (at least one), never more than `throw`."""
+    if not t["throw"]:
+        return 0
+    if t["kind"] == "bits" and t["throw_per_bits"] > 0:
+        return max(1, min(t["throw"], bits // t["throw_per_bits"]))
+    return t["throw"]
+
+
 def _here(t: dict, login: str) -> bool:
     """A row listens in this channel: the primary, every channel, or the one it names."""
     if t["channel"] == "all":
@@ -232,11 +263,12 @@ def _here(t: dict, login: str) -> bool:
 
 
 def _live_rows(kind: str, login: str) -> list[dict]:
-    """The rows of a kind that can play in a channel right now: switched on, with a sound or a chat message."""
+    """The rows of a kind that can play in a channel right now: switched on, with a sound, a chat message or
+    a throw."""
     if not CONFIG["on"]:
         return []
     return [t for t in CONFIG["triggers"]
-            if t["kind"] == kind and t["on"] and (t["clips"] or t["message"]) and _here(t, login)]
+            if t["kind"] == kind and t["on"] and does(t) and _here(t, login)]
 
 
 def match_redeem(reward_id: str, title: str, login: str) -> dict | None:
@@ -314,13 +346,13 @@ def claims(kind: str, ev: dict, login: str) -> bool:
 APP = None                                  # the app: the soundboard is called in-process, never over loopback
 
 
-async def soundboard(path: str) -> tuple[int, dict]:
+async def soundboard(path: str, body: dict | None = None) -> tuple[int, dict]:
     """One of the soundboard's own routes, called in-process (a loopback socket can be taken over by a port forward
     and land on another Hexcast) -> (status code, its JSON or {})."""
     if APP is None:
         return 503, {}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=APP), base_url="http://hexcast", timeout=6) as c:
-        r = await c.get(path)
+        r = await (c.get(path) if body is None else c.post(path, json=body))
     try:
         body = r.json()
     except ValueError:
@@ -365,6 +397,30 @@ async def play(clip: str) -> str:
     if not body.get("delivered"):
         return "nobody heard it - the Soundboard overlay (/overlay) is not open in OBS"
     return ""
+
+
+async def throw_objects() -> list[dict] | None:
+    """The Throw plugin's objects ({id, name, url, on}), or None when the plugin is not running."""
+    try:
+        code, body = await soundboard("/throw/api/objects")
+    except Exception:
+        return None
+    if code != 200 or not isinstance(body.get("objects"), list):
+        return None
+    return [o for o in body["objects"] if isinstance(o, dict)]
+
+
+async def throw_now(count: int, items: list[str]) -> str:
+    """Throw `count` things (the Throw plugin). '' when they flew, else why nobody saw them."""
+    try:
+        code, body = await soundboard("/throw/api/throw", {"count": count, **({"items": items} if items else {})})
+    except Exception as exc:
+        return f"the Throw plugin did not answer ({exc})"
+    if code == 404 and "error" not in body:
+        return "nothing was thrown - the Throw plugin is not installed (the + tab)"
+    if code >= 400:
+        return "nothing was thrown - " + str(body.get("error") or f"the Throw plugin answered {code}")
+    return str(body.get("note") or "")
 
 
 class Seen:
@@ -458,13 +514,21 @@ async def say(text: str, login: str) -> str:
 
 
 async def fire(t: dict, kind: str, what: str, user: str, login: str, **values: Any) -> str:
-    """Play a row's sound and say its chat message, and note it. '' when either went out, else why not."""
-    clip, played, said, errs = "", False, False, []
+    """Play a row's sound, throw its things and say its chat message, and note it. '' when any of them went
+    out, else why not."""
+    clip, played, said, heard, errs = "", False, False, False, []
+    n = throw_count(t, int(values.get("bits") or 0))
+    if n:
+        err = await throw_now(n, t["throw_items"])
+        played = not err                            # (a throw counts as the row having played)
+        if err:
+            errs.append(err)
     if t["clips"]:
         clip = pick(t)
         LAST_CLIP[t["id"]] = clip
         err = await play(clip)
-        played = not err
+        heard = not err
+        played = played or heard
         if err:
             errs.append(err)
     if t["message"]:
@@ -478,7 +542,7 @@ async def fire(t: dict, kind: str, what: str, user: str, login: str, **values: A
     if not (played or said):
         log(kind, what, user, login, "failed", note, t, clip)
     else:
-        log(kind, what, user, login, "played", note, t, clip if played else "", said)
+        log(kind, what, user, login, "played", note, t, clip if heard else "", said)
         s = STATS.setdefault(t["id"], {"played": 0, "last": 0.0, "by": ""})
         s["played"] += 1
         s["last"], s["by"] = time.time(), user
@@ -615,21 +679,29 @@ def _say_problem(login: str) -> str:
     return ""
 
 
-def problem(t: dict, earlier: list[dict], clips: list[str] | None) -> str:
+def problem(t: dict, earlier: list[dict], clips: list[str] | None, things: list[dict] | None | bool = True) -> str:
     """What stops a row from playing, said for the streamer, or ''."""
     if t["kind"] == "redeem" and not (t["reward_id"] or t["reward"]):
         return "pick a reward"
     if t["kind"] == "command" and not t["command"]:
         return "type a command, like !airhorn"
-    if not t["clips"] and not t["message"]:
-        return "pick a sound or type a chat message"
+    if not does(t):
+        return ("pick a sound, type a chat message or set a throw" if isinstance(things, list)
+                else "pick a sound or type a chat message")
+    if t["throw"] and things is None:
+        return "the Throw plugin is not installed - add it in the + tab (or set the throw to 0)"
+    if t["throw"] and isinstance(things, list):
+        known = {o.get("id") for o in things}
+        gone = [i for i in t["throw_items"] if i not in known]
+        if gone:
+            return "not in the Throw tab (renamed or deleted?): " + ", ".join(gone)
     if clips is not None:
         names = {c.lower() for c in clips}
         gone = [c for c in t["clips"] if c.lower() not in names]
         if gone:
             return "not on the Soundboard (renamed or deleted?): " + ", ".join(gone)
     for e in earlier:                               # the same trigger on a row above wins
-        if (e["kind"] != t["kind"] or not e["on"] or not (e["clips"] or e["message"])
+        if (e["kind"] != t["kind"] or not e["on"] or not does(e)
                 or not set(where(e)) & set(where(t))):
             continue
         if t["kind"] == "command" and set(e["command"].split()) & set(t["command"].split()):
@@ -650,17 +722,18 @@ def problem(t: dict, earlier: list[dict], clips: list[str] | None) -> str:
 
 async def status() -> dict:
     clips = await soundboard_clips()
+    things = await throw_objects()
     rows = []
     for i, t in enumerate(CONFIG["triggers"]):
         s = STATS.get(t["id"]) or {"played": 0, "last": 0.0, "by": ""}
-        rows.append({**t, "problem": problem(t, CONFIG["triggers"][:i], clips), "played": s["played"],
+        rows.append({**t, "problem": problem(t, CONFIG["triggers"][:i], clips, things), "played": s["played"],
                      "last": s["last"] or None, "by": s["by"]})
     channels = []
     for r in tc.configured_channels():
         channels.append({"login": r["login"], "label": r.get("label", ""), "enabled": r.get("enabled", True),
                          "redeems": _redeem_problem(r["login"]), "chat": _chat_problem(r["login"])})
     return {"on": CONFIG["on"], "triggers": rows, "recent": list(RECENT)[::-1], "channels": channels,
-            "clips": clips, "panels": len(HUB.panels), "now": time.time()}
+            "clips": clips, "throw": things, "panels": len(HUB.panels), "now": time.time()}
 
 
 class Hub:
@@ -771,17 +844,24 @@ async def api_rewards(channel: str = ""):
 
 @router.post("/api/test")
 async def api_test(request: Request):
-    """{"clips": [...], "message": "...", "channel": "primary"} - play one of the clips now on the Soundboard
-    overlay, and post the message in the channel's chat, the way a redeem would."""
+    """{"clips": [...], "message": "...", "throw": 5, "throw_items": [...], "channel": "primary"} - play one of
+    the clips now on the Soundboard overlay, throw the things and post the message in the channel's chat, the way
+    a redeem would."""
     try:
-        t = clean_trigger({k: v for k, v in (await _body(request)).items() if k in ("clips", "message", "channel")})
+        t = clean_trigger({k: v for k, v in (await _body(request)).items() if k in ("clips", "message", "channel", "throw", "throw_items")})
     except Problem as exc:
         return _bad(exc)
-    if not t["clips"] and not t["message"]:
-        return _bad(Problem("pick a sound or type a chat message first"))
+    if not does(t):
+        return _bad(Problem("pick a sound, type a chat message or set a throw first"))
     logins = where(t)
     login = logins[0] if logins else tc.primary_login()
-    clip, said, errs = "", False, []
+    clip, said, thrown, errs = "", False, 0, []
+    if t["throw"]:
+        err = await throw_now(t["throw"], t["throw_items"])
+        if err:
+            errs.append(err)
+        else:
+            thrown = t["throw"]
     if t["clips"]:
         clip = random.choice(t["clips"])
         err = await play(clip)
@@ -795,12 +875,13 @@ async def api_test(request: Request):
         if err:
             errs.append(err)
     note = "; ".join(errs)
-    log("test", clip or t["message"][:40], "you (Test button)", login, "played" if clip or said else "failed", note,
-        clip=clip, said=said)
+    log("test", clip or t["message"][:40] or f"throw {t['throw']}", "you (Test button)", login,
+        "played" if clip or said or thrown else "failed", note, clip=clip, said=said)
     await HUB.status()
+    more = {"thrown": thrown} if t["throw"] else {}
     if errs:
-        return JSONResponse({"ok": False, "error": note, "clip": clip, "said": said}, status_code=400)
-    return {"ok": True, "clip": clip, "said": said}
+        return JSONResponse({"ok": False, "error": note, "clip": clip, "said": said, **more}, status_code=400)
+    return {"ok": True, "clip": clip, "said": said, **more}
 
 
 @router.websocket("/ws")

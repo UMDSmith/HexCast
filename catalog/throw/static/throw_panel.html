@@ -1,0 +1,412 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/hexcast.png">
+<link rel="stylesheet" href="/static/hexbar.css?v=2">
+<title>HexCast - Throw</title>
+<style>
+  :root{
+    --bg:var(--hb-bg); --panel:var(--hb-panel); --line:var(--hb-line); --ink:var(--hb-ink);
+    --dim:var(--hb-dim); --accent:var(--hb-accent); --good:var(--hb-good); --warn:var(--hb-warn);
+    --mono:var(--hb-mono);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 'Segoe UI',system-ui,-apple-system,sans-serif}
+  main{padding:18px 22px 60px;max-width:1180px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h2{margin:0 0 4px;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+  .card p.hint{margin:0 0 14px;color:var(--dim);font-size:13px}
+  .card ol.hint{margin:0 0 14px;padding-left:20px;color:var(--dim);font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+  label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
+          letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  input,select{background:#08080c;border:1px solid var(--line);color:var(--ink);
+        border-radius:8px;padding:9px 10px;font:14px/1.3 inherit;width:100%}
+  input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  input[type=range]{padding:0}
+  input[type=checkbox]{width:auto}
+  label.sw{flex-direction:row;align-items:center;gap:9px;text-transform:none;font-size:14px;color:var(--ink);letter-spacing:0;font-weight:400}
+  button.act{background:var(--accent);color:#fff;border:0;border-radius:9px;padding:10px 16px;font:700 14px inherit;cursor:pointer}
+  button.act:hover{filter:brightness(1.12)}
+  button.sec{background:#1c1c25;color:var(--ink);border:1px solid var(--line);border-radius:9px;
+             padding:9px 14px;font:600 13px inherit;cursor:pointer}
+  button.sec:hover{border-color:var(--accent)}
+  button.danger:hover{border-color:#ff5a5a;color:#ff8a8a}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  .url{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .url a{flex:1;background:#08080c;border:1px solid var(--line);border-radius:8px;padding:9px 11px;
+         font:13px var(--mono);color:var(--good);overflow:auto;white-space:nowrap;text-decoration:none}
+  .url a:hover{border-color:var(--accent);text-decoration:underline}
+  .pill{font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;
+        border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .pill.on{color:var(--good);border-color:var(--good)}
+  .pill.warn{color:var(--warn);border-color:var(--warn)}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:var(--accent);
+         color:#fff;padding:11px 20px;border-radius:99px;font-weight:700;font-size:14px;
+         transition:transform .25s ease;z-index:20;max-width:80vw}
+  #toast.up{transform:translate(-50%,0)}
+
+  .who{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-bottom:14px}
+  .who label{position:relative;display:block;border:1px solid var(--line);border-radius:10px;padding:12px 14px;cursor:pointer;background:#0d0d13}
+  .who label:hover{border-color:var(--accent)}
+  .who label.on{border-color:var(--accent);background:#14141f}
+  .who label b{display:block;font-size:15px}
+  .who label span{display:block;color:var(--dim);font-size:13px;margin-top:2px}
+  .who input{position:absolute;opacity:0;pointer-events:none}
+  .t-block[hidden]{display:none}
+  .t-block{border-top:1px solid var(--line);padding-top:14px;margin-bottom:14px}
+  #vts-line{font-size:14px;margin:0 0 10px}
+  #vts-line.bad{color:var(--warn)}
+  #vts-line.good{color:var(--good)}
+
+  /* the live overlay; the target is dragged inside it */
+  #pl-wrap[hidden]{display:none}
+  #pl-stage{position:relative;width:100%;aspect-ratio:16/9;background:
+      repeating-linear-gradient(0deg,#0c0c11 0 39px,#141420 39px 40px),
+      repeating-linear-gradient(90deg,#0c0c11 0 39px,#141420 39px 40px),#0a0a0e;
+    border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none}
+  #pl-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none}
+
+  #objs{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px}
+  .obj{position:relative;border:1px solid var(--line);border-radius:10px;background:#0d0d13;padding:8px;text-align:center}
+  .obj.off{opacity:.5}
+  .obj .pic{height:84px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .obj img{max-width:100%;max-height:84px;object-fit:contain}
+  .obj .nm{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:4px 0 6px}
+  .obj .ln{display:flex;gap:6px;align-items:center;justify-content:space-between}
+  .obj .ln label{font-size:12px;display:flex;gap:5px;align-items:center;cursor:pointer}
+  .obj button{padding:3px 8px;font-size:12px}
+  .obj .x{position:absolute;top:-7px;right:-7px;width:22px;height:22px;padding:0;border-radius:50%;
+          font:700 11px/1 inherit;background:#1c1c25;color:var(--ink);border:1px solid var(--line);cursor:pointer}
+  .obj .x:hover{border-color:#ff5a5a;color:#ff8a8a}
+  #drop{margin-top:14px;border:2px dashed var(--line);border-radius:10px;padding:18px;text-align:center;color:var(--dim);font-size:14px;cursor:pointer}
+  #drop.over{border-color:var(--accent);color:var(--ink)}
+  .val{font:12px var(--mono);color:var(--ink);float:right;text-transform:none;letter-spacing:0}
+  pre.api{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:12px;
+          font:12.5px/1.55 var(--mono);color:#cfd3ff;overflow:auto;white-space:pre}
+</style></head>
+<body>
+<div id="hexbar" data-section="Throw" data-key="throw"></div>
+
+<main>
+  <div class="card">
+    <h2>Throw</h2>
+    <p class="hint">Things fly in from off screen, hit you and drop away. Try it here; on stream a bot calls the address at the bottom of this page, or <a href="/redeems" style="color:var(--accent)">Bot-Free Redeems</a> throws from a channel point redeem, a <b>!command</b> or bits.</p>
+    <div class="row" style="margin-top:0">
+      <button class="act" data-n="1">Throw one</button>
+      <button class="sec" data-n="10">Throw 10</button>
+      <button class="sec" data-n="40">Throw 40</button>
+      <button class="sec" id="btn-stop">Clear the screen</button>
+      <span style="flex:1"></span>
+      <span class="pill" id="who-pill">—</span>
+      <span class="pill" id="ov-pill">—</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Who gets hit</h2>
+    <p class="hint">Pick what shows you on stream.</p>
+    <div class="who" id="who">
+      <label><input type="radio" name="target" value="vts"><b>A VTube Studio model</b><span>Hexcast finds the model's head and knocks it when something lands.</span></label>
+      <label><input type="radio" name="target" value="avatar"><b>A Hexcast avatar</b><span>One of the avatars of the Avatars tab.</span></label>
+      <label><input type="radio" name="target" value="spot"><b>A spot on the screen</b><span>A webcam, a PNGtuber or any other program: you place the spot.</span></label>
+    </div>
+
+    <div class="t-block" id="t-vts" hidden>
+      <p id="vts-line">—</p>
+      <ol class="hint">
+        <li>In VTube Studio open the settings (the gear) and switch on <b>Start API (allow plugins)</b>.</li>
+        <li>VTube Studio asks whether to allow <b>Hexcast Throw</b>: press <b>Allow</b>. That is asked once.</li>
+        <li>In OBS put the Throw source below <b>over</b> your VTube Studio source. The VTube Studio source should fill the whole canvas, as it comes out of VTube Studio; if you cropped or shrank it, drag the target onto your head once (below).</li>
+      </ol>
+      <div class="row" style="align-items:flex-end;margin-top:0">
+        <label class="f" style="flex:0 0 250px">When something lands<select id="vts_knock">
+          <option value="params">the head is knocked (best)</option>
+          <option value="move">the whole model is pushed</option>
+        </select></label>
+        <label class="f" style="flex:0 0 190px">VTube Studio is on<input type="text" id="vts_host" placeholder="localhost"></label>
+        <label class="f" style="flex:0 0 110px">Port<input type="number" id="vts_port" min="1" max="65535"></label>
+        <button class="sec" id="btn-vts">Connect again</button>
+      </div>
+    </div>
+
+    <div class="t-block" id="t-avatar" hidden>
+      <p class="hint" id="av-line">The objects are drawn by the avatar's own OBS source (the one from the Avatars tab), where its head is known exactly - you do not need the Throw source for this.</p>
+      <label class="f" style="max-width:320px">Which avatar<select id="avatar"></select></label>
+    </div>
+
+    <div id="pl-wrap">
+      <div class="t-block">
+        <h2 style="font-size:12px;color:var(--dim)">OBS browser source</h2>
+        <p class="hint">Add this as a Browser source in OBS (1920×1080), stretch it over the whole canvas and put it above whatever shows you. Uncheck <b>Shutdown source when not visible</b>.</p>
+        <div class="url"><a id="u-overlay" target="_blank" rel="noopener"></a><button class="sec" id="copy-overlay">Copy</button></div>
+      </div>
+      <p class="hint" id="pl-hint">The crosshair is where things land. Click or drag in the picture to move it.</p>
+      <div id="pl-stage"><iframe id="pl-frame" title="Throw preview"></iframe></div>
+      <div class="row">
+        <label class="f sw" title="Draws the crosshair on stream too, so you can see in OBS whether it sits on your head. Switch it off again when it does."><input type="checkbox" id="aim"> Show the crosshair in OBS too, while I line it up</label>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Objects</h2>
+    <p class="hint">What gets thrown. A ticked object is <b>in the mix</b>: a throw picks from the ticked ones at random. A redeem or a bot can also name the objects it throws, ticked or not. Click a picture to throw that one.</p>
+    <div id="objs"></div>
+    <div id="drop">Drop pictures or GIFs here, or click to pick them (.png with a see-through background looks best)</div>
+    <input type="file" id="file" accept=".png,.jpg,.jpeg,.webp,.gif" multiple hidden>
+  </div>
+
+  <div class="card">
+    <h2>How they fly</h2>
+    <p class="hint">What a throw uses when the call says nothing else. Saved as you change it.</p>
+    <div class="grid">
+      <label class="f">How many at once<span class="val" id="v-count"></span><input type="range" id="count" min="1" max="60" step="1"></label>
+      <label class="f">Size<span class="val" id="v-size"></span><input type="range" id="size" min="0.1" max="1.5" step="0.05"></label>
+      <label class="f">Speed<span class="val" id="v-speed"></span><input type="range" id="speed" min="0.3" max="3" step="0.1"></label>
+      <label class="f">How hard a hit knocks<span class="val" id="v-force"></span><input type="range" id="force" min="0" max="3" step="0.1"></label>
+      <label class="f">Time between two<span class="val" id="v-interval"></span><input type="range" id="interval" min="0" max="1" step="0.01"></label>
+      <label class="f">They come from<select id="from">
+        <option value="sides">both sides</option><option value="left">the left</option><option value="right">the right</option>
+        <option value="top">above</option><option value="random">anywhere</option>
+      </select></label>
+      <label class="f">Sound at each hit<select id="sound"></select></label>
+    </div>
+    <div class="row">
+      <label class="f sw" title="VTube Studio models and Hexcast avatars"><input type="checkbox" id="flinch"> The eyes shut at a hit</label>
+    </div>
+    <p class="hint" style="margin:10px 0 0">The sound is a Soundboard clip, so it plays where your other clips play (the Soundboard's OBS source).</p>
+  </div>
+
+  <div class="card">
+    <h2>For a bot</h2>
+    <p class="hint">One call throws. Everything after the <b>?</b> is optional.</p>
+<pre class="api" id="api"></pre>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script src="/static/hexbar.js?v=2"></script>
+<script>
+var $ = function(id){ return document.getElementById(id); };
+var CFG = null, OBJECTS = [], STATUS = null, ORIGIN = location.origin;
+var NUMS = ['count', 'size', 'speed', 'force', 'interval'];
+var _toastT = 0;
+function toast(msg){
+  var t = $('toast'); t.textContent = msg; t.classList.add('up');
+  clearTimeout(_toastT); _toastT = setTimeout(function(){ t.classList.remove('up'); }, 2600);
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function copyText(str){
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(str).then(function(){ toast('Copied'); }, function(){ toast(str); });
+  else toast(str);
+}
+function api(method, path, body){
+  var opt = {method: method};
+  if(body !== undefined){ opt.headers = {'Content-Type': 'application/json'}; opt.body = JSON.stringify(body); }
+  return fetch('/throw/api/' + path, opt).then(function(r){ return r.json().catch(function(){ return {ok: false, error: 'Hexcast answered ' + r.status}; }); })
+    .catch(function(){ return {ok: false, error: 'Hexcast is not answering'}; });
+}
+
+/* ---- throwing */
+function throwNow(q){
+  api('POST', 'throw', q).then(function(r){
+    if(!r.ok) toast(r.error || 'That did not work');
+    else if(r.note) toast(r.note);
+  });
+}
+Array.prototype.forEach.call(document.querySelectorAll('button[data-n]'), function(b){
+  b.onclick = function(){ throwNow({count: +b.dataset.n}); };
+});
+$('btn-stop').onclick = function(){ api('POST', 'stop'); };
+
+/* ---- settings */
+var _saveT = 0, _pending = {};
+function save(part, now){
+  for(var k in part){ CFG[k] = part[k]; _pending[k] = part[k]; }
+  clearTimeout(_saveT);
+  _saveT = setTimeout(function(){
+    var send = _pending; _pending = {};
+    api('POST', 'config', send).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
+  }, now ? 0 : 250);
+}
+function fmt(k, v){
+  if(k === 'count') return String(v);
+  if(k === 'interval') return (+v).toFixed(2) + ' s';
+  if(k === 'force' && +v === 0) return 'not at all';
+  return '×' + (+v).toFixed(k === 'size' ? 2 : 1);
+}
+function showConfig(){
+  Array.prototype.forEach.call(document.querySelectorAll('input[name=target]'), function(r){
+    r.checked = r.value === CFG.target;
+    r.parentNode.classList.toggle('on', r.checked);
+  });
+  $('t-vts').hidden = CFG.target !== 'vts';
+  $('t-avatar').hidden = CFG.target !== 'avatar';
+  $('pl-wrap').hidden = CFG.target === 'avatar';
+  $('pl-hint').textContent = CFG.target === 'vts'
+    ? 'The crosshair is where things land; the dashed box is your model as VTube Studio reports it. Hexcast aims at the head by itself - if it is off, click or drag in the picture to put the crosshair on your head. It then stays there when the model moves or is resized.'
+    : 'The crosshair is where things land. Click or drag in the picture to move it onto yourself.';
+  NUMS.forEach(function(k){
+    if(document.activeElement !== $(k)) $(k).value = CFG[k];
+    $('v-' + k).textContent = fmt(k, CFG[k]);
+  });
+  $('from').value = CFG.from;
+  $('flinch').checked = !!CFG.flinch;
+  $('vts_knock').value = CFG.vts_knock;
+  if(document.activeElement !== $('vts_host')) $('vts_host').value = CFG.vts_host;
+  if(document.activeElement !== $('vts_port')) $('vts_port').value = CFG.vts_port;
+  fillSound(); fillAvatars();
+}
+Array.prototype.forEach.call(document.querySelectorAll('input[name=target]'), function(r){
+  r.onchange = function(){ save({target: r.value}, true); showConfig(); if(r.value === 'avatar') loadAvatars(); };
+});
+NUMS.forEach(function(k){
+  $(k).oninput = function(){ $('v-' + k).textContent = fmt(k, this.value); save((function(o){ o[k] = +$(k).value; return o; })({})); };
+});
+$('from').onchange = function(){ save({from: this.value}); };
+$('sound').onchange = function(){ save({sound: this.value}); };
+$('flinch').onchange = function(){ save({flinch: this.checked}); };
+$('vts_knock').onchange = function(){ save({vts_knock: this.value}); };
+$('vts_host').onchange = function(){ save({vts_host: this.value.trim() || 'localhost'}); };
+$('vts_port').onchange = function(){ save({vts_port: +this.value || 8001}); };
+$('avatar').onchange = function(){ save({avatar: this.value}); };
+$('btn-vts').onclick = function(){ api('POST', 'vts/connect').then(function(r){ if(!r.ok) toast(r.error); }); };
+$('aim').onchange = function(){ api('POST', 'aim', {on: this.checked}); };
+
+/* the Soundboard's clips, for the hit sound */
+var CLIPS = null;
+function fillSound(){
+  var names = (CLIPS || []).slice(), cur = CFG ? CFG.sound : '';
+  if(cur && names.indexOf(cur) < 0) names.unshift(cur);
+  $('sound').innerHTML = '<option value="">no sound</option>' + names.map(function(n){ return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
+  $('sound').value = cur;
+}
+function loadClips(){
+  fetch('/api/list').then(function(r){ return r.json(); }).then(function(d){
+    CLIPS = (d.audio || []).concat(d.video || []).map(String);
+    if(CFG) fillSound();
+  }).catch(function(){});
+}
+/* the avatars of the Avatars plugin (when it is there) */
+var AVATARS = null;
+function fillAvatars(){
+  var sel = $('avatar');
+  if(AVATARS === null){ sel.innerHTML = '<option value="">…</option>'; return; }
+  if(AVATARS === false){
+    sel.innerHTML = '<option value="">—</option>';
+    $('av-line').innerHTML = 'The <b>Avatars</b> plugin is not installed or is switched off. Install it from the <b>+</b> tab, or pick another target.';
+    return;
+  }
+  sel.innerHTML = '<option value="">the first one' + (AVATARS[0] ? ' (' + esc(AVATARS[0]) + ')' : '') + '</option>'
+    + AVATARS.map(function(n){ return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
+  sel.value = AVATARS.indexOf(CFG.avatar) >= 0 ? CFG.avatar : '';
+}
+function loadAvatars(){
+  fetch('/avatar/api/avatars').then(function(r){ if(!r.ok) throw 0; return r.json(); }).then(function(d){
+    AVATARS = (d.avatars || []).map(function(a){ return a.name; });
+  }).catch(function(){ AVATARS = false; }).then(function(){ if(CFG) fillAvatars(); });
+}
+
+/* ---- status */
+function showStatus(){
+  var s = STATUS, v = s.vts || {}, n = s.overlays || 0;
+  var ov = $('ov-pill'), who = $('who-pill');
+  if(s.target === 'avatar'){ ov.textContent = 'on the avatar\'s overlay'; ov.className = 'pill'; }
+  else { ov.textContent = n ? n + ' overlay' + (n === 1 ? '' : 's') + ' in OBS' : 'no overlay in OBS'; ov.className = 'pill ' + (n ? 'on' : 'warn'); }
+  who.textContent = s.target === 'vts' ? 'VTube Studio' : s.target === 'avatar' ? 'Hexcast avatar' : 'a spot';
+  who.className = 'pill' + (s.target === 'vts' ? (v.state === 'connected' ? ' on' : ' warn') : '');
+  var line = $('vts-line');
+  if(v.state === 'connected'){
+    line.textContent = v.sees_model ? 'Connected to VTube Studio' + (v.model ? ' - model: ' + v.model : '') + '.' + (v.note ? ' VTube Studio said: ' + v.note : '')
+                                    : 'Connected to VTube Studio, but no model is loaded there.';
+    line.className = v.sees_model && !v.note ? 'good' : 'bad';
+  } else {
+    line.textContent = v.note || (v.state === 'off' ? 'Not connected.' : 'Connecting to VTube Studio…');
+    line.className = 'bad';
+  }
+  $('aim').checked = !!s.aim;
+}
+
+/* ---- objects */
+function showObjects(){
+  $('objs').innerHTML = OBJECTS.map(function(o){
+    return '<div class="obj' + (o.on ? '' : ' off') + '" data-id="' + esc(o.id) + '">'
+      + (o.starter ? '' : '<button class="x" title="Delete this object">✕</button>')
+      + '<div class="pic" title="Throw this one"><img src="' + esc(o.url) + '" alt=""></div>'
+      + '<div class="nm" title="' + esc(o.id) + '">' + esc(o.name) + '</div>'
+      + '<div class="ln"><label><input type="checkbox" class="mix"' + (o.on ? ' checked' : '') + '> in the mix</label></div></div>';
+  }).join('') || '<p class="hint">No objects yet - add a picture below.</p>';
+}
+$('objs').addEventListener('click', function(e){
+  var card = e.target.closest('.obj'); if(!card) return;
+  var id = card.dataset.id;
+  if(e.target.classList.contains('x')){
+    if(e.target.dataset.sure !== '1'){ e.target.dataset.sure = '1'; e.target.textContent = '?'; e.target.title = 'Click again to delete'; return; }
+    fetch('/throw/api/objects/' + encodeURIComponent(id), {method: 'DELETE'}).then(function(r){ return r.json(); }).then(function(r){ if(!r.ok) toast(r.error); });
+  } else if(e.target.closest('.pic')) throwNow({item: id, count: 1});
+});
+$('objs').addEventListener('change', function(e){
+  if(!e.target.classList.contains('mix')) return;
+  api('POST', 'objects/' + encodeURIComponent(e.target.closest('.obj').dataset.id), {on: e.target.checked});
+});
+function upload(files){
+  Array.prototype.reduce.call(files, function(chain, f){
+    return chain.then(function(){
+      return fetch('/throw/api/objects?name=' + encodeURIComponent(f.name), {method: 'POST', body: f})
+        .then(function(r){ return r.json(); }).then(function(r){ toast(r.ok ? 'Added ' + r.object.name : f.name + ': ' + r.error); })
+        .catch(function(){ toast(f.name + ': could not be sent'); });
+    });
+  }, Promise.resolve());
+}
+var drop = $('drop');
+drop.onclick = function(){ $('file').click(); };
+$('file').onchange = function(){ upload(this.files); this.value = ''; };
+drop.ondragover = function(e){ e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = function(){ drop.classList.remove('over'); };
+drop.ondrop = function(e){ e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files); };
+
+/* ---- placing the target: click or drag in the preview */
+var stage = $('pl-stage'), _placeT = 0, _placeAt = null;
+function place(e){
+  var r = stage.getBoundingClientRect();
+  _placeAt = {x: Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)), y: Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100))};
+  if(_placeT) return;
+  _placeT = setTimeout(function(){
+    _placeT = 0;
+    api('POST', 'target', _placeAt).then(function(r){ if(!r.ok) toast(r.error); });
+  }, 40);
+}
+stage.addEventListener('pointerdown', function(e){ stage.setPointerCapture(e.pointerId); place(e); });
+stage.addEventListener('pointermove', function(e){ if(e.buttons & 1) place(e); });
+
+/* ---- start */
+$('u-overlay').textContent = $('u-overlay').href = ORIGIN + '/throw/overlay';
+$('copy-overlay').onclick = function(){ copyText(ORIGIN + '/throw/overlay'); };
+$('pl-frame').src = '/throw/overlay?preview=1';
+$('api').textContent =
+  ORIGIN + '/throw/api/throw?count=10\n' +
+  ORIGIN + '/throw/api/throw?count=3&items=tomato,pie&from=top\n' +
+  ORIGIN + '/throw/api/stop\n\n' +
+  'count 1-60 · items: object names (under each picture) · size, speed, force · from: sides, left, right, top, random\n' +
+  'sound: a Soundboard clip · the whole list: ' + ORIGIN + '/throw/api';
+
+function connect(){
+  var proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  var ws = new WebSocket(proto + '://' + location.host + '/throw/ws/panel');
+  ws.onmessage = function(e){
+    var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
+    if(m.type !== 'state') return;
+    var first = !CFG;
+    var mine = _pending;                              // (what was changed here a moment ago is not overwritten)
+    CFG = m.config; for(var k in mine) CFG[k] = mine[k];
+    OBJECTS = m.objects; STATUS = m.status;
+    showConfig(); showObjects(); showStatus();
+    if(first && CFG.target === 'avatar') loadAvatars();
+  };
+  ws.onclose = function(){ setTimeout(connect, 1500); };
+}
+connect(); loadClips();
+window.addEventListener('focus', function(){ loadClips(); if(CFG && CFG.target === 'avatar') loadAvatars(); });
+</script>
+</body></html>

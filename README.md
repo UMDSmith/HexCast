@@ -43,7 +43,7 @@ set of OBS browser-source overlays from a web control panel. **That is all you
 get on a fresh download** — one tab, **Soundboard**, and a **+** next to it.
 
 Everything else is a **plugin** you add with one click from that **+** tab:
-Twitch, Bot-Free Redeems, Chat Timers, Giveaways, Music, Avatars, Discord, Clips, Countdown, Games, Ticker and Chips. Each is
+Twitch, Bot-Free Redeems, Chat Timers, Giveaways, Music, Avatars, Discord, Clips, Countdown, Games, Ticker, Chips and Throw. Each is
 self-contained, with its own overlay and settings panel, and gets its own tab in
 the top bar once installed. Add as many or as few as you like; none of them
 changes how the soundboard behaves, and a plugin you never install costs you
@@ -426,6 +426,17 @@ one scrolls off, so changes land mid-scroll without a restart. New lines jump
 the queue. Feeds can also come from `config/ticker_feeds.json`, which is
 watched and reloaded within a second, or from a polled JSON URL. See
 [docs/ticker.md](docs/ticker.md).
+
+### 🍅 Throw *(plugin)*
+
+**What it does.** Viewers throw things at you: tomatoes, pies, or any picture
+or GIF you add. Each one flies in from off screen, hits you and drops away,
+with a sound if you like. It works on a **VTube Studio model** (Hexcast reads
+where the model is from VTube Studio, aims at the head and knocks it), on a
+**Hexcast avatar**, or on **a spot you place** over a webcam or any other
+program. One call throws (`/throw/api/throw?count=10`), and with Bot-Free
+Redeems a channel point redeem, a `!command` or bits can throw: so many per
+redeem, or one for every 100 bits. Details: [docs/throw.md](docs/throw.md).
 
 ### 🏷️ Chips *(plugin)*
 
@@ -855,6 +866,16 @@ GET|POST /ticker/api/ticker/{name}/set?box_y=40&angle=-8 → make / move / turn 
 GET      /ticker/api/items · feeds · tickers · status   ·   GET|POST /ticker/api/show · hide · config
 ```
 
+**Throw** (`/throw/api/…`; the full list is in [docs/throw.md](docs/throw.md#api)):
+
+```
+GET|POST /throw/api/throw?count=10                   → throw things at the streamer (the ticked objects, the tab's settings)
+GET|POST /throw/api/throw?count=3&items=tomato,pie&from=top&sound=bonk
+                                                     → name the objects; size, speed, force, interval, flinch, target too
+GET|POST /throw/api/stop                             → take everything in flight off the screen
+GET      /throw/api/objects                          → the objects   ·   POST ?name=pie.png (the file as the body) adds one
+```
+
 **Chips** (`/chips/api/…`; the full list is in [docs/chips.md](docs/chips.md#api)):
 
 ```
@@ -964,7 +985,7 @@ only marks that the clips from before that existed have been given their old def
 
 - **Repository & downloads:** <https://github.com/UMDSmith/hexcast>
 - **Plugins:** [how plugins work & how to write one](docs/plugins.md)
-- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md)
+- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md)
 - **License:** MIT — see [LICENSE](LICENSE)
 
 <p align="center">

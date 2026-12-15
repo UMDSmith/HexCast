@@ -68,6 +68,13 @@
   .clip button{padding:7px 10px}
   .clips .hint{font-size:12px;color:var(--dim)}
   .tr-say{margin-top:12px}
+  .tr-throw{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:12px}
+  .tr-throw label.f{flex:0 0 200px}
+  .tr-throw .things{flex:1 1 260px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .tr-throw .things .cap{flex:0 0 100%;font-size:12px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  .tr-throw .thing{display:flex;gap:5px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:3px 8px 3px 5px;font-size:13px;cursor:pointer}
+  .tr-throw .thing img{width:24px;height:24px;object-fit:contain}
+  .tr-throw .thing input{width:auto}
   .tr-say .hint{font-size:12px;color:var(--dim);margin-top:4px;text-transform:none;letter-spacing:0;font-weight:400}
   .tr-st{margin-top:10px;font:12.5px/1.7 var(--mono);color:var(--dim)}
   .tr-st .ok{color:var(--good)} .tr-st .bad{color:var(--warn)}
@@ -129,7 +136,8 @@
           cost there, and the cooldown and limits too - Twitch checks them before the points are spent, so a viewer is
           never charged for a sound that does not play. Skip <i>Require Viewer to Enter Text</i> for a plain sound.</li>
         <li><b>Add a row below</b> for each reward, command or bits amount, pick its sound - or type a chat message,
-          or both - and press <b>Save</b>. Press
+          or both - and press <b>Save</b>. With the <b>Throw</b> plugin installed (the <b>+</b> tab) a row can also
+          throw things at you: so many for a redeem or a command, or one for every 100 bits. Press
           <b>&#9654; Test</b> to hear it on stream, then try it for real from your chat. The <b>Recent</b> list at the
           bottom shows every redeem, command and cheer, and why one did not play.</li>
       </ol>
@@ -222,6 +230,9 @@ function cleanRows(rows){
     var c = clone(t);
     c.clips = c.clips.filter(function(x){ return x; });
     c.message = String(c.message || '').replace(/\s+/g, ' ').trim();
+    c.throw = Math.max(0, Math.min(60, Math.floor(+c.throw || 0)));
+    c.throw_per_bits = Math.max(0, Math.floor(+c.throw_per_bits || 0));
+    c.throw_items = c.throw_items || [];
     return c;
   });
 }
@@ -231,6 +242,7 @@ function isDirty(){
 function markDirty(){ $('dirty').textContent = isDirty() ? 'Not saved yet' : ''; }
 function blank(kind){
   return {id: '', kind: kind, on: true, reward_id: '', reward: '', command: '', bits: 100, clips: [''], message: '',
+          throw: 0, throw_per_bits: 0, throw_items: [],
           who: 'everyone', cooldown: 30, user_cooldown: 0, channel: 'primary'};
 }
 
@@ -308,6 +320,27 @@ function clipsField(t){
   return '<label class="f">Sound</label><div class="clips">' + html + '</div>';
 }
 
+/* ---------------------------------------------------------------- throwing (the Throw plugin, when it is installed) */
+function things(){ return STATUS && STATUS.throw; }
+function throwField(t){
+  var list = things();
+  if(!list && !t.throw) return '';                       // no Throw plugin and nothing set: nothing to show
+  var html = '<label class="f" title="Things thrown at you on stream (the Throw tab). 0 = this row throws nothing.">Throw at me (0 = nothing)'
+    + '<input type="number" class="r-throw" min="0" max="60" value="' + esc(t.throw || 0) + '"></label>';
+  if(t.kind === 'bits') html += '<label class="f" title="e.g. 100: a cheer of 500 bits throws 5 - never more than the number on the left. 0 = every cheer throws that number.">One for every (bits, 0 = off)'
+    + '<input type="number" class="r-tpb" min="0" max="1000000" value="' + esc(t.throw_per_bits || 0) + '"></label>';
+  if(list && t.throw){
+    var extra = (t.throw_items || []).filter(function(id){ return !list.some(function(o){ return o.id === id; }); });
+    html += '<div class="things"><span class="cap">Which objects (none ticked = the ones ticked in the Throw tab)</span>'
+      + list.map(function(o){
+          return '<label class="thing"><input type="checkbox" class="r-titem" value="' + esc(o.id) + '"' + ((t.throw_items || []).indexOf(o.id) >= 0 ? ' checked' : '') + '>'
+            + '<img src="' + esc(o.url) + '" alt="">' + esc(o.name) + '</label>'; }).join('')
+      + extra.map(function(id){ return '<label class="thing"><input type="checkbox" class="r-titem" value="' + esc(id) + '" checked>' + esc(id) + ' (gone)</label>'; }).join('')
+      + '</div>';
+  }
+  return '<div class="tr-throw">' + html + '</div>';
+}
+
 /* ---------------------------------------------------------------- rows */
 function rowHtml(t, i){
   var head = '<label class="sw" title="Switch this row on or off"><input type="checkbox" class="r-on"' + (t.on ? ' checked' : '') + '></label>';
@@ -333,6 +366,7 @@ function rowHtml(t, i){
     +   '<button class="sec r-del" title="Delete this row">&times;</button></div>'
     + '</div>'
     + say
+    + throwField(t)
     + (more ? '<div class="tr-more">' + more + '</div>' : '')
     + '<div class="tr-st"></div></div>';
 }
@@ -407,6 +441,9 @@ function readRow(card){
   if(q('.r-ucooldown')) t.user_cooldown = Math.max(0, +q('.r-ucooldown').value || 0);
   if(q('.r-channel')) t.channel = q('.r-channel').value;
   if(q('.r-message')) t.message = q('.r-message').value;
+  if(q('.r-throw')) t.throw = Math.max(0, Math.min(60, Math.floor(+q('.r-throw').value || 0)));
+  if(q('.r-tpb')) t.throw_per_bits = Math.max(0, Math.floor(+q('.r-tpb').value || 0));
+  if(q('.things')) t.throw_items = Array.prototype.filter.call(card.querySelectorAll('.r-titem'), function(c){ return c.checked; }).map(function(c){ return c.value; });
   t.clips = Array.prototype.map.call(card.querySelectorAll('.r-clip'), function(s){ return s.value; });
   card.classList.toggle('is-on', t.on);
 }
@@ -498,7 +535,7 @@ function save(){
   DRAFT.on = $('on').checked;
   var body = {on: DRAFT.on, triggers: cleanRows(DRAFT.triggers)};
   var unfinished = body.triggers.filter(function(t){
-    return (!t.clips.length && !t.message) || (t.kind === 'redeem' && !t.reward && !t.reward_id) || (t.kind === 'command' && !t.command.trim());
+    return (!t.clips.length && !t.message && !t.throw) || (t.kind === 'redeem' && !t.reward && !t.reward_id) || (t.kind === 'command' && !t.command.trim());
   }).length;
   $('save').disabled = true;
   return fetch('/redeems/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
@@ -506,7 +543,7 @@ function save(){
     .then(function(res){
       if(!res.ok){ toast(res.d.error || 'Not saved'); return false; }
       SAVED = res.d.config; DRAFT = clone(SAVED); TYPED = []; render();
-      toast(unfinished ? 'Saved - a row with no reward or command, or with neither a sound nor a chat message, does nothing' : 'Saved');
+      toast(unfinished ? 'Saved - a row with no reward or command, or with no sound, chat message or throw, does nothing' : 'Saved');
       return true;
     }, function(){ toast('Not saved - Hexcast did not answer'); })
     .finally(function(){ $('save').disabled = false; });
@@ -514,12 +551,12 @@ function save(){
 
 function test(t, b){
   var clips = t.clips.filter(function(c){ return c; }), message = String(t.message || '').trim();
-  if(!clips.length && !message){ toast('Pick a sound or type a chat message first'); return; }
+  if(!clips.length && !message && !t.throw){ toast('Pick a sound, type a chat message or set a throw first'); return; }
   b.disabled = true;
-  fetch('/redeems/api/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({clips: clips, message: message, channel: t.channel})})
+  fetch('/redeems/api/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({clips: clips, message: message, channel: t.channel, throw: t.throw || 0, throw_items: t.throw_items || []})})
     .then(function(r){ return r.json(); })
     .then(function(d){
-      var did = [d.clip ? 'Playing ' + d.clip + ' on the Soundboard overlay' : '', d.said ? (d.clip ? 'said it in chat' : 'Said it in chat') : ''].filter(function(x){ return x; }).join(', ');
+      var did = [d.clip ? 'Playing ' + d.clip + ' on the Soundboard overlay' : '', d.thrown ? 'Threw ' + d.thrown : '', d.said ? 'Said it in chat' : ''].filter(function(x){ return x; }).join(', ');
       toast(d.ok ? did : (did ? did + ' - but: ' : '') + (d.error || 'Did not play')); },
           function(){ toast('Hexcast did not answer'); })
     .finally(function(){ b.disabled = false; });
@@ -549,8 +586,9 @@ document.addEventListener('change', function(e){
     }
   }
   else if(card){
-    var before = DRAFT.triggers[+card.dataset.i].channel;
+    var before = DRAFT.triggers[+card.dataset.i].channel, listed = !!card.querySelector('.things');
     readRow(card);
+    if(!!(DRAFT.triggers[+card.dataset.i].throw && things()) !== listed){ render(); markDirty(); return; }   // (the object list comes and goes with the number)
     if(DRAFT.triggers[+card.dataset.i].channel !== before){ loadRewards(rewardChannel(DRAFT.triggers[+card.dataset.i])); render(); return; }
   }
   paintStatus();
@@ -614,11 +652,12 @@ function connect(){
   ws.onmessage = function(e){
     var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
     if(m.type !== 'status') return;
-    var before = JSON.stringify(channels().map(function(c){ return c.login; }));
+    var key = function(){ return JSON.stringify([channels().map(function(c){ return c.login; }), (things() || [0]).map(function(o){ return o.id; })]); };
+    var before = key(), had = JSON.stringify(channels().map(function(c){ return c.login; }));
     STATUS = m.status; SKEW = STATUS.now * 1000 - Date.now();
-    var now = JSON.stringify(channels().map(function(c){ return c.login; }));
-    if(DRAFT && before !== now){
-      loadRewards(primary());
+    if(DRAFT && before !== key()){
+      if(had !== JSON.stringify(channels().map(function(c){ return c.login; }))) loadRewards(primary());
+      document.querySelectorAll('.tr').forEach(readRow);    // (what is typed in the rows stays)
       render();
     } else paintStatus();
   };

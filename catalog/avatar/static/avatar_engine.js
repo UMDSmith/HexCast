@@ -2221,7 +2221,7 @@
   }
 
   Shot.prototype._load = async function () {
-    var meta = this.av.stage.items[this.item], disp = null;
+    var meta = (this.c.things && this.c.things[this.item]) || this.av.stage.items[this.item], disp = null;
     try { disp = await loadDisplay(meta, meta.fps); } catch (e) { this.dead = true; return; }
     if (!disp || this.dead) { if (disp) { try { disp.destroy(); } catch (e2) {} } this.dead = true; return; }
     if (disp.anchor) disp.anchor.set(0.5);
@@ -2284,7 +2284,8 @@
 
   /* the throw arrives: one Shot per thing, `interval` seconds apart; which item each one is comes from the seed */
   Avatar.prototype._throw = function (c) {
-    var lib = this.stage.items || {}, ids = (c.items || []).filter(function (id) { return lib[id] && lib[id].ok && lib[id].kind !== 'live2d'; });
+    var lib = this.stage.items || {}, own = c.things || {};         // (`things`: pictures by URL, not of the item library)
+    var ids = (c.items || []).filter(function (id) { var m = own[id] || lib[id]; return m && m.ok && m.kind !== 'live2d'; });
     if (!ids.length) return;
     var n = clamp(c.count || 1, 1, 60), now = nowSec();
     for (var i = 0; i < n && this.shots.length < 200; i++) {

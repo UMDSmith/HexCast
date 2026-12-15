@@ -211,6 +211,17 @@ curl -X POST http://localhost:4747/avatar/api/avatars/main/throw -H "Content-Typ
 
 Nothing is saved by a throw, and it needs no bot at all to try: the tab's buttons send the same call.
 
+**The Throw plugin.** The separate [Throw](throw.md) plugin has its own objects and can throw them at a VTube Studio
+model, a spot on the screen, or one of these avatars. For an avatar it calls this same command with `"things"`:
+pictures by address instead of items of the library (Avatars 1.13+).
+
+```bash
+curl -X POST http://localhost:4747/avatar/api/avatars/main/throw -H "Content-Type: application/json" \
+  -d '{"things": [{"url": "/throw/objects/shoe.png"}], "count": 5}'
+```
+
+A thing's `url` is a path on this Hexcast (a picture or a GIF); `things` wins over `item` / `items`.
+
 ## Hanging one avatar from another
 
 A mini model on a big model's head, a pet on a shoulder: on the small avatar's **Placement** tab pick **Hang from** → the other avatar (it has to be on the **same overlay**), then a **Pin point** of the other avatar's model. From then on it goes wherever that part goes — the head turns and nods, it turns and nods with it; the parent moves, grows, tilts or is flipped, and it comes along. It does not just float where the head used to be.
@@ -369,7 +380,7 @@ For values every frame (your own lipsync, head motion from a tracker of your own
 | `POST …/face` | `{"smile": 0.6, "brows": 0.3, "eyes": 0.9, "for": 3}` or `{"release": true}` |
 | `POST …/look` | `{"x": 0.7, "y": 0.2}`, `{"at": "camera"}`, `{"stage_x": 85, "stage_y": 30}`, `"head": 1`, `"for": 4`, `"speed": 1`, or `{"release": true}` |
 | `POST …/gesture` | `{"name": "nod", "amount": 1, "duration": 0.7}` |
-| `POST …/throw` | `{"count": 10}` throws with the avatar's own [Throw settings](#throwing-things-at-an-avatar). Any of them can be sent instead: `"item"` or `"items": [...]` (ids of the item library; one is picked per thing), `"count"` (1-60), `"interval"` (seconds between things, 0.09), `"size"`, `"force"` (0-3; the knock), `"speed"`, `"from"` (`sides`, `left`, `right`, `top`, `random`), `"at"` (`head`, `body` or a pin point), `"sound"` (a Soundboard sound per hit, `""` for none), `"flinch"`. The answer has the throw's `id`. |
+| `POST …/throw` | `{"count": 10}` throws with the avatar's own [Throw settings](#throwing-things-at-an-avatar). Any of them can be sent instead: `"item"` or `"items": [...]` (ids of the item library; one is picked per thing), `"things": [{"url": "/..."}]` (pictures by address instead, 1.13+), `"count"` (1-60), `"interval"` (seconds between things, 0.09), `"size"`, `"force"` (0-3; the knock), `"speed"`, `"from"` (`sides`, `left`, `right`, `top`, `random`), `"at"` (`head`, `body` or a pin point), `"sound"` (a Soundboard sound per hit, `""` for none), `"flinch"`. The answer has the throw's `id`. |
 | `POST …/transform` | `{"x": 70, "y": 55, "scale": 1.2, "rotation": 0, "flip": false, "duration": 1, "ease": "out"}`; `by_x` / `by_y` / `by_scale` / `by_rotation` move relative; `"save": true` keeps it; `{"reset": true}` goes back to the saved placement |
 | `POST …/show` · `POST …/hide` | `{"fade": 0.4, "save": false}`; `POST …/visible` `{"state": "on"\|"off"\|"toggle"}` (or `{"visible": false}`) does the same, and `toggle` flips whatever it is now. The answer has `visible`. Without `save` it's for now: the saved **Visible** setting comes back when Hexcast restarts. Over the WebSocket: `{"cmd": "visible", "avatar": "main", "state": "toggle"}` |
 | `POST …/speak` | the audio: a multipart file field `audio`, the raw bytes as the body, or JSON `{"url": "https://…"}` / `{"audio_b64": "…"}`; options `volume` (0–2), `text` (for the log), `interrupt` (stop what is playing; otherwise lines queue), `wait=1` (answer when the line has finished) |

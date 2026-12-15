@@ -42,10 +42,18 @@ class Board:
     def __init__(self):
         self.played, self.reply = [], None
         self.clips = {"audio": ["airhorn", "bonk", "ding"], "video": ["wow"]}
+        self.things, self.thrown, self.throw_reply = None, [], (200, {"ok": True})    # the Throw plugin (None: not installed)
 
-    async def call(self, path):
+    async def call(self, path, body=None):
         if path == "/api/list":
             return 200, self.clips
+        if path == "/throw/api/objects":
+            return (404, {}) if self.things is None else (200, {"ok": True, "objects": self.things})
+        if path == "/throw/api/throw":
+            if self.things is None:
+                return 404, {}
+            self.thrown.append(body)
+            return self.throw_reply
         if self.reply is not None:
             return self.reply
         self.played.append(unquote(path.rsplit("/", 1)[1]))
@@ -506,3 +514,50 @@ def test_a_twitch_alert_keeps_its_clip_quiet_for_a_sound_played_here(real_world,
     finally:
         for name in CONFIGS:
             (real_world.config / name).unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------- throwing (the Throw plugin)
+
+THINGS = [{"id": "tomato", "name": "tomato", "url": "/t.png", "on": True}, {"id": "pie", "name": "pie", "url": "/p.png", "on": True}]
+
+
+def test_a_row_throws_so_many_and_bits_throw_one_for_every_n(rd):
+    watch(rd.tc)
+    rd.board.things = THINGS
+    rows(rd, {"kind": "redeem", "reward": "Tomatoes", "throw": 8, "throw_items": "Tomato, tomato"},
+         {"kind": "command", "command": "!pie", "throw": 3, "clips": ["bonk"]},
+         {"kind": "bits", "bits": 100, "throw": 20, "throw_per_bits": 100})
+    assert rd.CONFIG["triggers"][0]["throw_items"] == ["tomato"]
+    redeem(rd, "r-1", "Tomatoes", rid="t1")
+    assert rd.board.thrown == [{"count": 8, "items": ["tomato"]}] and last(rd)["result"] == "played"
+    chat(rd, "!pie", mid="t2")                                                # a throw and a sound on one row
+    assert rd.board.thrown[-1] == {"count": 3} and rd.board.played == ["bonk"] and last(rd)["clip"] == "bonk"
+    chat(rd, "cheer500", mid="t3", bits=500)
+    assert rd.board.thrown[-1] == {"count": 5}                                # one for every 100 bits
+    chat(rd, "cheer150", mid="t4", bits=150)
+    assert rd.board.thrown[-1] == {"count": 1}
+    chat(rd, "cheer9000", mid="t5", bits=9000)
+    assert rd.board.thrown[-1] == {"count": 20}                               # never more than the row's number
+    t = rd.clean_trigger({"kind": "bits", "throw": 7})
+    assert rd.throw_count(t, 5000) == 7 and rd.throw_count(rd.clean_trigger({"kind": "bits"}), 5000) == 0
+    with pytest.raises(rd.Problem):
+        rd.clean_trigger({"kind": "redeem", "throw": 61})
+
+
+def test_a_throw_that_nobody_saw_is_said(rd):
+    watch(rd.tc)
+    rows(rd, {"kind": "command", "command": "!t", "throw": 4})
+    s = run(rd.status())
+    assert s["throw"] is None and "Throw plugin is not installed" in s["triggers"][0]["problem"]
+    chat(rd, "!t", mid="n1")
+    assert last(rd)["result"] == "failed" and "not installed" in last(rd)["note"]
+    rd.board.things = THINGS
+    assert run(rd.status())["triggers"][0]["problem"] == ""
+    rd.board.throw_reply = (200, {"ok": True, "note": "nobody saw it - the Throw overlay (/throw/overlay) is not open in OBS"})
+    chat(rd, "!t", mid="n2")
+    assert last(rd)["result"] == "failed" and "not open in OBS" in last(rd)["note"]
+    rd.board.throw_reply = (404, {"ok": False, "error": "no object 'shoe'"})
+    chat(rd, "!t", mid="n3")
+    assert "no object 'shoe'" in last(rd)["note"]
+    rows(rd, {"kind": "command", "command": "!t", "throw": 4, "throw_items": ["shoe"]})
+    assert "not in the Throw tab" in run(rd.status())["triggers"][0]["problem"]

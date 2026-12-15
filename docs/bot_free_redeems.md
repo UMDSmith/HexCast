@@ -153,6 +153,23 @@ Anything else in `{...}` stays as typed. A line is at most 500 characters, which
   clip.
 - Want a line posted every so often instead, without anyone asking? That is the **Chat Timers** plugin.
 
+## Throwing things
+
+With the **Throw** plugin installed (the **+** tab; see [throw.md](throw.md)) every row gets a **Throw at me** number:
+when the row plays, that many things are thrown at you - at your VTube Studio model, your Hexcast avatar, or a spot on
+the screen, whichever the Throw tab is set to. 0 means the row throws nothing. A row can throw and play a sound and say
+a line, or any one of them.
+
+- **Redeems and commands** throw the row's number every time.
+- **Bits**: fill in **One for every (bits)** and the number follows the cheer. With 100 there, 500 bits throw 5 and
+  150 bits throw 1 - never more than **Throw at me**, which is the most one cheer can throw (60 at the very most).
+  Leave it at 0 and every cheer that reaches the row throws the row's number.
+- **Which objects**: tick some and the row throws only those (a tomato redeem). With none ticked it uses the objects
+  that are ticked in the Throw tab.
+
+**▶ Test** throws too. If nothing flies, the row's status and the Recent list say why (the Throw source is not open in
+OBS, the plugin is not installed, an object was renamed).
+
 ## Several sounds on one row
 
 **+ another sound** adds more sounds to a row (up to 10). Each time the row plays, one of them is picked at random,

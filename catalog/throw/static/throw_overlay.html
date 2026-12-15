@@ -1,0 +1,164 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>HexCast - Throw overlay</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
+  /* a 1920x1080 stage, scaled to whatever size the source has */
+  #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden}
+  .shot{position:absolute;left:0;top:0;will-change:transform;pointer-events:none;user-select:none}
+  .pow{position:absolute;left:0;top:0;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;
+       border:5px solid #fff;opacity:.85;pointer-events:none;animation:pow .28s ease-out forwards}
+  @keyframes pow{to{transform:scale(13);opacity:0;border-width:1px}}
+  #box{position:absolute;border:2px dashed rgba(255,210,63,.55);border-radius:10px;display:none;pointer-events:none}
+  #aim{position:absolute;width:0;height:0;display:none;pointer-events:none}
+  #aim i{position:absolute;left:-46px;top:-46px;width:92px;height:92px;border-radius:50%;
+         border:4px solid #ffd23f;box-shadow:0 0 0 2px rgba(0,0,0,.55),inset 0 0 0 2px rgba(0,0,0,.55)}
+  #aim b{position:absolute;background:#ffd23f;box-shadow:0 0 0 2px rgba(0,0,0,.55)}
+  #aim b.h{left:-64px;top:-2px;width:128px;height:4px}
+  #aim b.v{left:-2px;top:-64px;width:4px;height:128px}
+</style></head>
+<body>
+<div id="stage"><div id="box"></div><div id="aim"><i></i><b class="h"></b><b class="v"></b></div></div>
+<script>
+/* Throw overlay. The server sends {type:'throw', throw:{...}} and where the target is ({type:'target'});
+   each thing waits its turn, flies in from off screen on a shallow arc to the target (followed while it moves),
+   hits - reported back as {type:'hit'} - and drops away. Everything random hangs on the throw's seed, so every
+   page that draws a throw draws the same one. ?preview=1 (the tab's own preview) always shows the target. */
+var W = 1920, H = 1080, SPEED = 1700, GRAVITY = 3000;          // stage px, px / s, px / s2
+var PREVIEW = /[?&]preview=1/.test(location.search);
+var stage = document.getElementById('stage'), aimEl = document.getElementById('aim'), boxEl = document.getElementById('box');
+var TARGET = { x: 50, y: 32, mode: 'spot', aim: false, box: null };
+var shots = [], ws = null, last = 0;
+
+function fit(){
+  var s = Math.min(innerWidth / W, innerHeight / H) || 1;
+  stage.style.transform = 'translate(' + (innerWidth - W * s) / 2 + 'px,' + (innerHeight - H * s) / 2 + 'px) scale(' + s + ')';
+}
+addEventListener('resize', fit); fit();
+
+function clamp(v, a, b){ return v < a ? a : v > b ? b : v; }
+function hash(seed, k){ var x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); }
+function now(){ return performance.now() / 1000; }
+
+function showTarget(){
+  var on = (PREVIEW || TARGET.aim) && TARGET.mode !== 'avatar';
+  aimEl.style.display = on ? 'block' : 'none';
+  aimEl.style.left = TARGET.x / 100 * W + 'px';
+  aimEl.style.top = TARGET.y / 100 * H + 'px';
+  var b = on && TARGET.box;
+  boxEl.style.display = b ? 'block' : 'none';
+  if(b){
+    boxEl.style.left = b[0] / 100 * W + 'px'; boxEl.style.top = b[1] / 100 * H + 'px';
+    boxEl.style.width = (b[2] - b[0]) / 100 * W + 'px'; boxEl.style.height = (b[3] - b[1]) / 100 * H + 'px';
+  }
+}
+
+function Shot(c, i, thing, t0){
+  this.c = c; this.i = i; this.t0 = t0; this.state = 'wait'; this.ready = false; this.dead = false;
+  var seed = (c.seed || 1) + i * 131, r = function(k){ return hash(seed, k); };
+  var side = c.from || 'sides';
+  if(side === 'sides') side = r(1) < 0.5 ? 'left' : 'right';
+  else if(side === 'random') side = ['left', 'right', 'top'][Math.floor(r(1) * 3) % 3];
+  this.side = side;
+  this.r2 = r(2); this.jx = r(3) * 2 - 1; this.jy = r(4) * 2 - 1; this.r5 = r(6);
+  this.spin = (r(5) * 2 - 1) * 9;                               // rad / s
+  this.rot = 0;
+  this.h = H * 0.25 * (c.size || 0.4);
+  this.pos = { x: 0, y: 0 }; this.vel = { x: 0, y: 0 }; this.from = null;
+  var img = this.el = new Image(), self = this;
+  img.className = 'shot';
+  img.style.height = this.h + 'px';
+  img.style.visibility = 'hidden';
+  img.onload = function(){ self.ready = true; };
+  img.onerror = function(){ self.destroy(); };
+  img.src = thing.url;
+  stage.appendChild(img);
+}
+Shot.prototype.tick = function(dt, t){
+  if(this.dead) return;
+  if(!this.ready){ if(this.t0 < t) this.t0 = t; return; }       // (a picture still loading is thrown when it is there)
+  if(t < this.t0) return;
+  if(this.state === 'wait'){
+    var pad = this.h;
+    this.from = this.side === 'top' ? { x: W * (0.12 + 0.76 * this.r2), y: -pad }
+      : { x: this.side === 'left' ? -pad : W + pad, y: H * (0.1 + 0.5 * this.r2) };
+    this.state = 'fly';
+    this.el.style.visibility = 'visible';
+  }
+  if(this.state === 'fly'){
+    var tx = TARGET.x / 100 * W + this.jx * 26, ty = TARGET.y / 100 * H + this.jy * 26;
+    var dx = tx - this.from.x, dy = ty - this.from.y, dist = Math.hypot(dx, dy) || 1;
+    var dur = clamp(dist / (SPEED * (this.c.speed || 1)), 0.16, 1.4), u = (t - this.t0) / dur;
+    var arc = this.side === 'top' ? 0 : dist * 0.11;
+    if(u < 1){
+      this.pos.x = this.from.x + dx * u;
+      this.pos.y = this.from.y + dy * u - arc * 4 * u * (1 - u);
+    } else {                                                    // the hit: which way it was going -> the knock, the bounce
+      var vx = dx / dur, vy = (dy + 4 * arc) / dur, v = Math.hypot(vx, vy) || 1;
+      this.pos.x = tx; this.pos.y = ty;
+      send({ type: 'hit', id: this.c.id, n: this.i, dx: vx / v, dy: vy / v });
+      pow(tx, ty);
+      this.vel.x = -vx * (0.2 + 0.16 * this.r5) + this.jx * 140;
+      this.vel.y = -Math.abs(vy) * 0.15 - 420 - 260 * this.r5;
+      this.spin *= -1.7;
+      this.state = 'fall';
+      this.tHit = t;
+    }
+  } else if(this.state === 'fall'){
+    this.vel.y += GRAVITY * dt;
+    this.pos.x += this.vel.x * dt;
+    this.pos.y += this.vel.y * dt;
+    var age = t - this.tHit;
+    this.el.style.opacity = clamp(1 - (age - 0.9) / 0.5, 0, 1);
+    if(age > 1.4 || this.pos.y > H + this.h * 2){ this.destroy(); return; }
+  }
+  this.rot += this.spin * dt;
+  this.el.style.transform = 'translate(' + this.pos.x + 'px,' + this.pos.y + 'px) translate(-50%,-50%) rotate(' + this.rot + 'rad)';
+};
+Shot.prototype.destroy = function(){ this.dead = true; if(this.el.parentNode) this.el.parentNode.removeChild(this.el); };
+
+function pow(x, y){
+  var p = document.createElement('div');
+  p.className = 'pow'; p.style.left = x + 'px'; p.style.top = y + 'px';
+  stage.appendChild(p);
+  setTimeout(function(){ if(p.parentNode) p.parentNode.removeChild(p); }, 320);
+}
+
+function startThrow(c){
+  var things = c.things || [];
+  if(!things.length) return;
+  var n = clamp(c.count || 1, 1, 60), t = now();
+  for(var i = 0; i < n && shots.length < 200; i++){
+    var thing = things[Math.floor(hash((c.seed || 1) + 17, i) * things.length) % things.length];
+    shots.push(new Shot(c, i, thing, t + i * (c.interval || 0)));
+  }
+}
+function clearShots(){ shots.forEach(function(s){ s.destroy(); }); shots = []; }
+
+function frame(ms){
+  var t = ms / 1000, dt = Math.min(0.05, last ? t - last : 0);
+  last = t;
+  for(var i = shots.length - 1; i >= 0; i--){
+    shots[i].tick(dt, t);
+    if(shots[i].dead) shots.splice(i, 1);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function send(m){ if(ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+function connect(){
+  var proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(proto + '://' + location.host + '/throw/ws/overlay' + (PREVIEW ? '?preview=1' : ''));
+  ws.onmessage = function(e){
+    var m; try { m = JSON.parse(e.data); } catch(err){ return; }
+    if(m.type === 'target'){ TARGET = m; showTarget(); }
+    else if(m.type === 'throw') startThrow(m.throw);
+    else if(m.type === 'stop') clearShots();
+  };
+  ws.onclose = function(){ setTimeout(connect, 1500); };
+}
+connect();
+window.ThrowOverlay = { shots: function(){ return shots; }, target: function(){ return TARGET; } };   // (for tests)
+</script>
+</body></html>

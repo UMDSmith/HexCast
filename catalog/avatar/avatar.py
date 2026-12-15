@@ -1574,6 +1574,27 @@ def _throwable(iid: Any) -> str:
     return meta["id"]
 
 
+def _throw_things(raw: Any) -> dict:
+    """`things` of a throw: pictures that are not in the item library, by URL - [{"url": "/throw/objects/pie.png"}, ...]
+    (the Throw plugin sends its own objects this way). Only pictures and GIFs this Hexcast serves (a path, not a site).
+    -> {"~0": item meta, ...}, the ids the throw's `items` then names."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, list):
+        raise CommandError("`things` is a list of {\"url\": \"/...\"}")
+    out: dict = {}
+    for t in raw[:40]:
+        url = str((t.get("url") if isinstance(t, dict) else t) or "").strip()
+        if not url.startswith("/") or url.startswith("//") or len(url) > 400:
+            raise CommandError("a thing's `url` is a path on this Hexcast, like /throw/objects/pie.png")
+        kind = str(t.get("kind") or "") if isinstance(t, dict) else ""
+        if kind not in ("image", "gif"):
+            kind = "gif" if url.split("?")[0].lower().endswith(".gif") else "image"
+        key = f"~{len(out)}"
+        out[key] = {"id": key, "kind": kind, "url": url, "ok": True}
+    return out
+
+
 def _throw_command(a: dict, cmd: dict) -> dict:
     """`throw`: things of the item library fly in from off screen, hit the avatar (its head, or a pin point) and drop away;
     each hit knocks the head. What the call leaves out comes from the avatar's own throw settings (its Throw tab). Nothing is
@@ -1582,7 +1603,10 @@ def _throw_command(a: dict, cmd: dict) -> dict:
     if cmd.get("items") is not None and not isinstance(cmd.get("items"), list):
         raise CommandError("`items` is a list of item ids (or send one as `item`)")
     asked = cmd.get("items") or ([cmd["item"]] if cmd.get("item") else None)
-    if asked:
+    things = _throw_things(cmd.get("things"))
+    if things:
+        items = list(things)
+    elif asked:
         items = [_throwable(i) for i in asked[:40]]
     else:                                        # the avatar's own: the ones that are still in the library
         items = []
@@ -1607,7 +1631,8 @@ def _throw_command(a: dict, cmd: dict) -> dict:
             if "at" in cmd:
                 raise
             at = ""                              # the saved one is of another model: the head
-    return {"id": uuid.uuid4().hex[:8], "items": items, "count": int(_num(cmd.get("count"), 1, MAX_THROW, 1)),
+    return {"id": uuid.uuid4().hex[:8], "items": items, **({"things": things} if things else {}),
+            "count": int(_num(cmd.get("count"), 1, MAX_THROW, 1)),
             "interval": _num(cmd.get("interval"), 0, 5, 0.09), "size": _num(cmd.get("size"), 0.03, 4, d["size"]),
             "force": _num(cmd.get("force"), 0, 3, d["force"]), "speed": _num(cmd.get("speed"), 0.2, 4, d["speed"]),
             "from": src, "at": at, "sound": str(cmd["sound"] or "").strip()[:120] if "sound" in cmd else d["sound"],
@@ -2872,7 +2897,7 @@ API_ROUTES = [
     "POST /avatar/api/avatars/<name>/look          {x,y} -1..1, {at:camera|left|...}, {stage_x,stage_y} or {release:true}",
     "POST /avatar/api/avatars/<name>/gesture       {name:nod|shake|tilt|bounce|lean_left|lean_right|look_away|double_nod}",
     "POST /avatar/api/avatars/<name>/throw         {item or items:[...], count, interval, size, force, speed, from:sides|left|right|top|random, at:head|body|<pin point>, sound, flinch} - "
-    "throw things of the item library at the avatar: each one flies in, knocks the head and drops away ({} uses the avatar's Throw tab)",
+    "throw things of the item library at the avatar: each one flies in, knocks the head and drops away ({} uses the avatar's Throw tab); things:[{url:\"/...\"}] throws pictures by URL instead (the Throw plugin's objects)",
     "POST /avatar/api/avatars/<name>/transform     {x,y,scale,rotation,flip, duration, save}",
     "POST /avatar/api/avatars/<name>/show | hide   {fade, save}  |  .../visible {state:on|off|toggle, fade, save} - the answer has visible",
     "POST /avatar/api/avatars/<name>/speak         audio (multipart / raw / {url} / {audio_b64}), ?wait=1",
