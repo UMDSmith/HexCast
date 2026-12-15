@@ -10,12 +10,20 @@
     chroma filter on the OBS source itself.</p>
   <table class="api">
     <tr><td>GET /api/list</td><td>every triggerable name, grouped audio / video</td></tr>
-    <tr><td>GET /api/play/{name}</td><td>play by name across both kinds (audio checked first)</td></tr>
+    <tr><td>GET /api/play/{name}</td><td>play by name across both kinds (audio checked first). Answers <code>{ok, delivered, length}</code>: the overlays that got it, and the seconds this play lasts (with its trim; left out when unknown or looping) — what to wait before playing the next</td></tr>
     <tr><td>GET /api/play/{kind}/{name}</td><td>same, but explicit — kind is <code>audio</code> or <code>video</code></td></tr>
     <tr><td>GET /api/stop</td><td>clear all overlay visuals and stop all audio</td></tr>
     <tr><td>GET /api/stop/{name}</td><td>stop just that clip: every copy of it playing, a looping one too</td></tr>
     <tr><td>GET /api</td><td>this reference as JSON</td></tr>
+    <tr><td>GET /api/clips/sheet</td><td>every clip's settings as a CSV sheet, one row per clip (the Soundboard's <b>Export</b> button)</td></tr>
+    <tr><td>POST /api/clips/sheet</td><td>the sheet back, as the request body or the form field <code>file</code> (the <b>Import</b> button):
+      saves the settings of the clips it lists. An empty cell = that setting's default; a column or a clip that is not in the sheet
+      stays as it is. Answers <code>{updated, unchanged, skipped: [{line, file, why}], not_in_sheet}</code></td></tr>
   </table>
+  <p class="hint"><b>New clips.</b> A sound you add starts at 50% volume, and a video, GIF or picture that would be bigger than the
+    screen starts at the size that just fills it. <b>Settings sheet.</b> Under the drop box on the Soundboard, <b>Export</b> downloads
+    one spreadsheet file (CSV) with every clip's position, size, volume, trim and cooldown; change the numbers in Excel or Google
+    Sheets, save as CSV, and <b>Import</b> it to set up many clips at once.</p>
   <h3>Per-play overrides (query params)</h3>
   <table class="api">
     <tr><td>?x=50&amp;y=50&amp;scale=2</td><td>position/size, video only (percent of canvas, scale factor)</td></tr>

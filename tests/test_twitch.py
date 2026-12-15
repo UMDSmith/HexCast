@@ -294,6 +294,168 @@ def test_the_queue_waits_as_before_when_no_overlay_is_connected(tw):
     assert _play_alert(tw, "hexacore_ai", {}) is True
 
 
+# ---------------------------------------------------------------- the clips an alert fires
+
+def test_an_alert_fires_every_one_of_its_clips_together(tw, monkeypatch):
+    played = []
+
+    async def play_clip(clip):
+        played.append(clip)
+
+    monkeypatch.setattr(tw, "play_clip", play_clip)
+    tw.CONFIG["alerts"]["follow"].update(clips=["airhorn", "video/confetti"], clip_mode="all")
+    alert = tw.build_alert("follow", user="Viewer")
+    assert alert["clips"] == ["airhorn", "video/confetti"] and alert["clip"] == "airhorn"
+    assert _play_alert(tw, "hexacore_ai", {}) is True
+    assert played == ["airhorn", "video/confetti"]
+
+
+def test_an_alert_set_to_one_at_random_plays_one_and_not_the_same_twice_running(tw):
+    tw.CONFIG["alerts"]["follow"].update(clips=["a", "b", "c"], clip_mode="random")
+    picks = [tw.build_alert("follow", user="Viewer")["clips"] for _ in range(30)]
+    assert all(len(p) == 1 and p[0] in "abc" for p in picks)
+    assert all(a != b for a, b in zip(picks, picks[1:]))
+
+
+def test_an_alert_queued_before_it_could_have_several_clips_still_plays_its_one(tw):
+    assert tw.alert_clips({"clip": "airhorn"}) == ["airhorn"]
+    assert tw.alert_clips({"clip": ""}) == [] and tw.alert_clips({}) == []
+    assert tw.alert_clips({"clip": "airhorn", "clips": []}) == []                   # kept quiet by Bot-Free Redeems
+
+
+def test_a_config_with_the_old_single_clip_keeps_playing_it(tw):
+    tw.CONFIG_PATH.write_text(json.dumps({"alerts": {"follow": {"clip": "airhorn"}, "raid": {"clip": ""}}}),
+                              encoding="utf-8")
+    cfg = tw.load_config()
+    assert cfg["alerts"]["follow"]["clips"] == ["airhorn"] and cfg["alerts"]["follow"]["clip"] == "airhorn"
+    assert cfg["alerts"]["raid"]["clips"] == [] and cfg["alerts"]["subscribe"]["clips"] == []
+    assert cfg["alerts"]["follow"]["clip_mode"] == "all"
+
+
+def test_the_config_api_takes_a_list_of_clips_and_the_old_single_clip(api, tw):
+    r = api.post("/twitch/api/config", json={"alerts": {"subscribe": {"clips": ["airhorn", " ", "video/wow", "airhorn"],
+                                                                      "clip_mode": "sideways"}}})
+    sub = r.json()["config"]["alerts"]["subscribe"]
+    assert (sub["clips"], sub["clip"], sub["clip_mode"]) == (["airhorn", "video/wow", "airhorn"], "airhorn", "all")
+    # a bot that still sets the one clip replaces the list; clearing it clears the list
+    sub = api.post("/twitch/api/config", json={"alerts": {"subscribe": {"clip": "bonk"}}}).json()["config"]["alerts"]["subscribe"]
+    assert (sub["clips"], sub["clip"]) == (["bonk"], "bonk")
+    sub = api.post("/twitch/api/config", json={"alerts": {"subscribe": {"clip": ""}}}).json()["config"]["alerts"]["subscribe"]
+    assert (sub["clips"], sub["clip"]) == ([], "")
+    # the panel sends both: the list is what counts
+    sub = api.post("/twitch/api/config", json={"alerts": {"subscribe": {"clip": "", "clips": ["ding", "wow"]}}}).json()["config"]["alerts"]["subscribe"]
+    assert (sub["clips"], sub["clip"]) == (["ding", "wow"], "ding")
+    assert api.post("/twitch/api/config", json={"alerts": {"subscribe": {"clips": "ding"}}}).status_code == 400
+    many = api.post("/twitch/api/config", json={"alerts": {"subscribe": {"clips": [f"c{i}" for i in range(20)]}}})
+    assert len(many.json()["config"]["alerts"]["subscribe"]["clips"]) == tw.MAX_ALERT_CLIPS
+
+
+def test_each_clip_has_its_own_delay_and_a_blank_clip_takes_its_delay_with_it(api, tw):
+    post = lambda rule: api.post("/twitch/api/config", json={"alerts": {"raid": rule}}).json()["config"]["alerts"]["raid"]
+    raid = post({"clips": ["airhorn", "", "wow", "ding"], "clip_delays": [1.5, 9, "2", -4], "clip_mode": "sequence"})
+    assert (raid["clips"], raid["clip_delays"], raid["clip_mode"]) == (["airhorn", "wow", "ding"], [1.5, 2.0, 0.0], "sequence")
+    assert post({"clip_delays": [0, 5000]})["clip_delays"] == [0.0, tw.MAX_CLIP_DELAY, 0.0]      # capped, one per clip
+    # a new list of clips without delays starts without any: the old ones never land on other clips
+    assert post({"clips": ["bonk", "ding"]})["clip_delays"] == [0.0, 0.0]
+    assert post({"clip_delays": [3]})["clip_delays"] == [3.0, 0.0] and post({"clip": "bonk"})["clip_delays"] == [0.0]
+    assert api.post("/twitch/api/config", json={"alerts": {"raid": {"clip_delays": 3}}}).status_code == 400
+    alert = tw.build_alert("raid", user="V", amount="5")
+    assert (alert["clips"], alert["clip_delays"], alert["clip_mode"]) == (["bonk"], [0.0], "sequence")
+
+
+def _clip_times(tw, monkeypatch, rule, lengths, after=None, wait=1.2):
+    """Run the queue over one follow alert with this clip rule; -> [(clip, seconds after the first one's turn)],
+    and how long the queue held the alert. `after(started)` runs once the alert is playing."""
+    import time
+    played, t0 = [], [0.0]
+
+    async def play_clip(clip):
+        t0[0] = t0[0] or time.monotonic()                            # (the clock starts as the alert pops up)
+        played.append((clip, round(time.monotonic() - t0[0], 1)))
+        return lengths.get(clip, 0.0)
+
+    monkeypatch.setattr(tw, "play_clip", play_clip)
+    setup(tw, [PRIMARY])
+    only_beta = FakeWS()
+    tw.HUB.events.update({only_beta: "hexacoreai"})                 # nothing shows it: no ack to wait for
+    tw.CONFIG["alerts"]["follow"].update(rule)
+    alert = tw.build_alert("follow", user="Viewer", ch=tw.tc.STATE.primary())
+
+    async def go():
+        await tw.ALERT_QUEUE.enqueue(alert)
+        stop = asyncio.Event()
+        task = asyncio.create_task(tw.queue_loop(stop))
+        while tw.ALERT_QUEUE.playing is None:
+            await asyncio.sleep(0.02)
+        t0[0] = t0[0] or time.monotonic()
+        if after:
+            await after()
+        while tw.ALERT_QUEUE.playing is not None and time.monotonic() - t0[0] < wait:
+            await asyncio.sleep(0.02)
+        held = time.monotonic() - t0[0]
+        stop.set()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return held
+
+    try:
+        return played, run(go())
+    finally:
+        tw.HUB.events.pop(only_beta, None)
+
+
+def test_clips_played_together_each_start_after_their_own_delay(tw, monkeypatch):
+    played, held = _clip_times(tw, monkeypatch, dict(clips=["pop", "video/confetti", "pop"], clip_delays=[0, 0.3, 0.6],
+                                                     clip_mode="all"), {"pop": 5.0})
+    assert [c for c, _ in played] == ["pop", "video/confetti", "pop"]
+    assert [t for _, t in played] == pytest.approx([0, 0.3, 0.6], abs=0.15)
+    assert 0.5 < held < 1.0                 # the next alert waits for the last clip to start, not for it to end
+
+
+def test_clips_played_one_after_another_wait_for_the_one_before_to_end(tw, monkeypatch):
+    played, held = _clip_times(tw, monkeypatch, dict(clips=["fanfare", "video/confetti", "ding"], clip_delays=[0, 0, 0.2],
+                                                     clip_mode="sequence"), {"fanfare": 0.3, "video/confetti": 0.2, "ding": 9.0})
+    assert [c for c, _ in played] == ["fanfare", "video/confetti", "ding"]
+    assert [t for _, t in played] == pytest.approx([0, 0.3, 0.7], abs=0.15)        # 0.3 fanfare; 0.2 confetti + 0.2 wait
+    assert held < 1.1                                                             # (not the 9 s of the last clip)
+
+
+def test_a_soundboard_that_cannot_say_how_long_a_clip_is_only_waits_the_delays(tw, monkeypatch):
+    played, _ = _clip_times(tw, monkeypatch, dict(clips=["a", "b"], clip_delays=[0, 0.3], clip_mode="sequence"), {})
+    assert played == [("a", pytest.approx(0, abs=0.15)), ("b", pytest.approx(0.3, abs=0.15))]
+
+
+def test_skipping_an_alert_drops_the_clips_that_have_not_started(tw, monkeypatch):
+    async def skip_soon():
+        await asyncio.sleep(0.2)
+        tw.ALERT_QUEUE.skip()
+
+    played, held = _clip_times(tw, monkeypatch, dict(clips=["a", "b"], clip_delays=[0, 0.8], clip_mode="all"), {}, after=skip_soon)
+    assert [c for c, _ in played] == ["a"] and held < 0.6
+
+
+def test_a_sound_played_by_bot_free_redeems_keeps_all_of_the_alerts_clips_quiet(tw, monkeypatch):
+    setup(tw, [PRIMARY])
+    tw.CONFIG["alerts"]["redeem"].update(clips=["airhorn", "wow"], clip_mode="all")
+    ch = tw.tc.STATE.primary()
+    monkeypatch.setattr(tw, "sound_elsewhere", lambda stype, ev, ch: True)
+    alert = tw.quiet_if_elsewhere(tw.build_alert("redeem", user="V", reward="Hydrate", ch=ch), "x", {}, ch)
+    assert alert["clips"] == [] and alert["clip"] == "" and tw.alert_clips(alert) == []
+    monkeypatch.setattr(tw, "sound_elsewhere", lambda stype, ev, ch: False)
+    alert = tw.quiet_if_elsewhere(tw.build_alert("redeem", user="V", reward="Hydrate", ch=ch), "x", {}, ch)
+    assert alert["clips"] == ["airhorn", "wow"]
+
+
+def test_the_alerts_tab_picks_its_clips_from_the_soundboard(api):
+    page = api.get("/twitch").text
+    for bit in ("clipsCtl", "/api/list", "+ another clip", "Play them all together", "Play them one after another",
+                "Play one at random", "clip-wait", "clip_delays"):
+        assert bit in page, bit
+
+
 # ---------------------------------------------------------------- shoutouts
 
 class Resp:
@@ -790,7 +952,7 @@ def test_every_overlay_setting_can_be_edited_in_the_panel(tw):
     for scope in ("chat", "events"):
         missing = set(tw.DEFAULT_CONFIG[scope]) - fields - placement
         assert not missing, f"{scope} settings with no field in the panel: {sorted(missing)}"
-    alert_keys = set(tw.DEFAULT_CONFIG["alerts"]["raid"]) - {"on"}                        # the switch is the row's own
+    alert_keys = set(tw.DEFAULT_CONFIG["alerts"]["raid"]) - {"on", "clip", "clip_delays"}  # the switch is the row's own; these two go with `clips`
     assert not alert_keys - fields, sorted(alert_keys - fields)
 
 

@@ -139,6 +139,13 @@ function showVisual(url, x, y, scale, volume, start, end, hasAudio, chroma, loop
   let keyer = null;
   if (chroma && window.HexChroma) {
     keyer = HexChroma.attach(el, chroma);
+    // Say so in hexcast.log when the key is not the fast one, or not there at all -
+    // otherwise the clip just plays with its background and nobody knows why.
+    if (!keyer) reportError("chroma key unavailable here (no WebGL, no canvas): the clip plays unkeyed", url);
+    else if (keyer.mode === "2d" && !window._chroma2dSaid) {
+      window._chroma2dSaid = true;
+      reportError("chroma key: this browser source has no WebGL, using the slower 2D key", url);
+    }
     if (keyer) {
       visual = keyer.canvas;
       if (isVideo) {

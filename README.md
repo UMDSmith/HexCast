@@ -67,6 +67,25 @@ Each clip has an in-panel **editor**:
 **Edit Mode** and **Delete Mode** let you tune or remove clips without touching
 the filesystem.
 
+**A new clip starts sensibly.** A sound you add starts at **50% volume** (raw sound
+files are usually much louder than a stream), and a video, GIF or picture that would
+come out bigger than the screen starts at the size that **just fills the screen**
+(smaller ones start at the usual 3×). Change either in the editor; **Reset** goes back
+to that start. Clips you already had keep the settings they have been playing with.
+
+**The settings sheet — set up many clips at once.** Under the drop box, **⬇ Export**
+downloads `hexcast-clip-settings.csv`: one row per clip, one column per setting
+(`x`, `y`, `scale`, `volume`, `start`, `end`, `cooldown_ms`, the chroma key and the
+lock to an avatar). Open it in Excel, Google Sheets or LibreOffice, change the numbers
+— copy a volume down a hundred rows, put every clip in the same corner — save it as
+**CSV** and press **⬆ Import**. The rules:
+
+- A clip is found by its `kind` and `file` cells. A clip that is not in the sheet is left alone, so you can delete the rows you do not care about.
+- Every settings column in the sheet is saved. An **empty cell** puts that setting back to its default (no trim end, no cooldown, no chroma key, no lock). To leave a setting alone for every clip, delete its **column**.
+- `x` and `y` are % of the screen (50, 50 is the middle), `scale` is a multiple of the clip's own size, `volume` is 0–1 (`0.5`; `50%` works too), `start` / `end` are seconds, `cooldown_ms` is milliseconds. `duration` and `has_audio` are there to help and are never read back.
+- A row that cannot be read (a word where a number goes, a clip that is not there) is skipped and listed under the buttons; every other row is still saved.
+- Excel in some countries saves with `;` between the cells and `0,5` for a half: both are read. The sheet is also a handy backup of all your clip settings.
+
 **How it works.** A small local web server hosts the control panel at
 `http://localhost:4747/` and drives the overlay at `/overlay` over a websocket.
 Media lives in `media/audio/` and `media/video/`; a folder watcher imports new
@@ -397,7 +416,10 @@ solid, gradient or glass bar, and bar and ticker transparency. What scrolls is
 a set of named **feeds** (for example `news`, `balances` or `announce`). You can
 edit the feeds in the panel, and a bot can write them over HTTP, one line or a
 whole feed at a time. Lines with a `key` update in place, so every viewer's
-hexcoin balance can scroll and stay current.
+hexcoin balance can scroll and stay current. You can run **several tickers**
+at once, each with its own spot, angle and look (a strip along the bottom, one
+standing up a side, a tilted one a bot slides across the screen), and a line
+can be **hidden** without removing it, to bring back later.
 
 **How it works.** The overlay takes the next line from the live list as each
 one scrolls off, so changes land mid-scroll without a restart. New lines jump
@@ -641,6 +663,9 @@ GET|POST /api/play/{kind}/{name}   → explicit: kind = audio | video
 GET|POST /api/stop                 → clear all visuals + stop all audio (panic)
 GET|POST /api/stop/{name}          → stop just that clip (every copy playing, a looping one too)
 GET  /api/memory                   → JSON: memory in use, its history, each module's share (the /memory page; read-only)
+GET  /api/clips/sheet              → every clip's settings as a CSV sheet (one row per clip)
+POST /api/clips/sheet              → the CSV back (request body, or form field "file"): saves the rows' settings;
+                                     answers {updated, unchanged, skipped: [{line, file, why}], not_in_sheet}
 POST /rename                       → {file, kind, new_stem} → rename media + sidecar + poster
 POST /attach                       → {file, kind: "video", attach: {avatar, anchor, ...} | null} → lock a clip to an avatar
 ```
@@ -822,8 +847,10 @@ GET|POST /ticker/api/say?text=...&ttl=60             → one-off line, scrolls n
 GET|POST /ticker/api/feed/{name}/add?text=...        → add a line (feed created if new)
 GET|POST /ticker/api/feed/{name}/set?key=alice&value=1300 → keyed upsert: same key updates in place
 POST     /ticker/api/feed/{name}  {"values":{...}} | {"items":[...]} + label/template/sort/limit/source
+GET|POST /ticker/api/feed/{name}/hide?key=… · show?key=…  → hide a line without removing it · bring it back
 GET|POST /ticker/api/feed/{name}/remove?key=… · clear · enable?on=0 · refresh · delete
-GET      /ticker/api/items · feeds · status   ·   GET|POST /ticker/api/show · hide · config
+GET|POST /ticker/api/ticker/{name}/set?box_y=40&angle=-8 → make / move / turn one of several tickers · show · hide · delete
+GET      /ticker/api/items · feeds · tickers · status   ·   GET|POST /ticker/api/show · hide · config
 ```
 
 **Chips** (`/chips/api/…`; the full list is in [docs/chips.md](docs/chips.md#api)):
@@ -908,8 +935,11 @@ hexcast/
 ```
 
 Each clip may have adjacent files: `airhorn.mp4` (media), `airhorn.json` (saved
-settings, non-default values only), `airhorn.poster.jpg` (auto thumbnail). You
-can hand-edit the JSON; the watcher ignores `.json` writes.
+settings), `airhorn.poster.jpg` (auto thumbnail). You
+can hand-edit the JSON; the watcher ignores `.json` writes. A clip with no `.json` is
+a new clip: it gets one with its starting settings (half volume for a sound, a size
+that fits the screen for a video) the next time the folder is read. `media/.hexcast-media.json`
+only marks that the clips from before that existed have been given their old defaults.
 
 ### Troubleshooting
 

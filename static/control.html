@@ -95,6 +95,15 @@
               transition: background 100ms, border-color 100ms; margin-bottom: 8px; }
   .dropzone:hover, .dropzone.over { border-color: var(--red-soft); background: #1f1414; color: var(--text); }
   .dropzone a { color: var(--red-soft); text-decoration: underline; }
+  /* the settings sheet: every clip's settings out to a spreadsheet file and back */
+  .sheet { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .sheet b { color: var(--text); font-weight: 600; }
+  .sheet .hint { flex: 1 1 320px; }
+  .sheet-result { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+                  font-size: 12px; color: var(--text); background: #141010; }
+  .sheet-result.err { border-color: var(--red); }
+  .sheet-result ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); max-height: 180px; overflow: auto; }
+  .sheet-result .x { float: right; cursor: pointer; color: var(--muted); background: none; border: 0; font-size: 14px; }
 
   /* modal */
   .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7);
@@ -244,6 +253,15 @@
       <input type="file" id="fileinput" multiple accept="audio/*,video/*,image/*" style="display:none">
       <span>Drop files here or <a id="browse">click to browse</a></span>
     </div>
+    <div class="sheet">
+      <b>Settings sheet</b>
+      <a class="editmode-btn" id="sheetexport" href="/api/clips/sheet" download="hexcast-clip-settings.csv" title="Download one spreadsheet file (CSV) with a row for every sound and video and a column for every setting">⬇ Export</a>
+      <button class="editmode-btn" id="sheetimport" title="Read an exported sheet back in: every clip it lists gets the settings in its row">⬆ Import</button>
+      <input type="file" id="sheetfile" accept=".csv,.txt,text/csv,text/plain" style="display:none">
+      <span class="hint">Set up many clips at once: export every clip's position, size, volume, trim and cooldown as one
+        spreadsheet file, change the numbers in Excel or Google Sheets, save it as CSV and import it again.</span>
+    </div>
+    <div class="sheet-result" id="sheetresult" hidden></div>
   </div>
 
   <h2>Audio</h2>
@@ -746,7 +764,11 @@ function openEditor(item) {
     if (srcEl) srcEl.style.visibility = "";
     if (!chromaOn || !srcEl || !window.HexChroma) return;
     const k = HexChroma.attach(srcEl, {color: chromaColor, tolerance: chromaTol});
-    if (!k) return;
+    if (!k) { toast("this browser cannot do the chroma key (no WebGL, no canvas)", true); return; }
+    if (k.mode === "2d" && !ov._warned2d) {
+      ov._warned2d = true;
+      toast("no WebGL in this browser - using the slower chroma key");
+    }
     previewKeyer = k;
     srcEl.style.visibility = "hidden";
     wrapper.appendChild(k.canvas);
@@ -789,11 +811,10 @@ function openEditor(item) {
       const rect = srcEl.getBoundingClientRect();
       const px = Math.max(1, Math.min(w - 2, Math.round((e.clientX - rect.left) / rect.width * w)));
       const py = Math.max(1, Math.min(h - 2, Math.round((e.clientY - rect.top) / rect.height * h)));
-      const c = document.createElement("canvas");
-      c.width = 1; c.height = 1;
-      const ctx = c.getContext("2d", {willReadFrequently: true});
-      ctx.drawImage(srcEl, px - 1, py - 1, 3, 3, 0, 0, 1, 1);
-      const d = ctx.getImageData(0, 0, 1, 1).data;
+      // Read the pixel the way the keyer reads it (chroma.js): a browser can give a
+      // wide-colour video to a 2D canvas and to WebGL as different numbers.
+      const d = window.HexChroma && HexChroma.sample(srcEl, px, py);
+      if (!d) { toast("could not read that pixel", true); return; }
       chromaColor = "#" + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, "0")).join("");
       chromaColorInput.value = chromaColor;
       if (!chromaOn) { chromaOn = true; chromaOnBox.checked = true; }
@@ -925,12 +946,14 @@ function openEditor(item) {
     if (!confirm("Reset all settings to defaults (name unchanged)?")) return;
     stopPreview();
     try {
-      await fetch("/position", {
+      const r = await fetch("/position", {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({file: item.file, kind, reset: true})
       });
-      item.pos = {x: 50, y: 50, scale: 3};
-      if (hasVolume) item.volume = 1.0;
+      // Back to what a new clip starts with (a size that fits the screen): the server says what that is.
+      const d = ((await r.json().catch(() => ({}))) || {}).settings || {};
+      item.pos = {x: d.x ?? 50, y: d.y ?? 50, scale: d.scale ?? 3};
+      if (hasVolume) item.volume = d.volume ?? 1.0;
       item.start = 0;
       item.end = null;
       item.cooldown_ms = 0;
@@ -1089,11 +1112,13 @@ function openAudioEditor(item) {
     if (!confirm("Reset volume, trim, and cooldown to defaults (name unchanged)?")) return;
     stopPreview();
     try {
-      await fetch("/position", {
+      const r = await fetch("/position", {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({file: item.file, kind: "audio", reset: true})
       });
-      item.volume = 1.0;
+      // Back to what a new sound starts with (half volume): the server says what that is.
+      const d = ((await r.json().catch(() => ({}))) || {}).settings || {};
+      item.volume = d.volume ?? 1.0;
       item.start = 0;
       item.end = null;
       item.cooldown_ms = 0;
@@ -1129,6 +1154,61 @@ async function uploadFiles(files) {
     } catch (e) { toast(`upload failed: ${e.message}`, true); }
   }
 }
+
+// ---- the settings sheet ----
+const sheetFile = $("#sheetfile"), sheetResult = $("#sheetresult");
+$("#sheetimport").onclick = () => sheetFile.click();
+function showSheetResult(html, isErr) {
+  sheetResult.className = "sheet-result" + (isErr ? " err" : "");
+  sheetResult.innerHTML = `<button class="x" title="Close">×</button>` + html;
+  sheetResult.hidden = false;
+  sheetResult.querySelector(".x").onclick = () => { sheetResult.hidden = true; };
+}
+const escHtml = (s) => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+// Export fetches the file first, so a server that cannot make it says so here instead of on an error page.
+$("#sheetexport").onclick = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await fetch("/api/clips/sheet", {cache: "no-store"});
+    if (!r.ok) {
+      showSheetResult(r.status === 404
+        ? "<b>Nothing was exported.</b> This Hexcast was started before the settings sheet was added: close Hexcast, start it again, and press Export once more."
+        : `<b>Nothing was exported.</b> Hexcast answered ${r.status} ${escHtml(r.statusText)}.`, true);
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = "hexcast-clip-settings.csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (err) { showSheetResult(`<b>Nothing was exported.</b> ${escHtml(err.message)}`, true); }
+};
+sheetFile.onchange = async () => {
+  const f = sheetFile.files[0];
+  sheetFile.value = "";
+  if (!f) return;
+  try {
+    const fd = new FormData();
+    fd.append("file", f);
+    const r = await fetch("/api/clips/sheet", {method: "POST", body: fd});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showSheetResult("<b>Nothing was changed.</b> " + (r.status === 404 || r.status === 405
+        ? "This Hexcast was started before the settings sheet was added: close Hexcast, start it again, and import once more."
+        : escHtml(j.detail || r.statusText)), true);
+      return;
+    }
+    const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    let html = `<b>${n(j.updated, "clip", "clips")} updated</b>`
+      + (j.unchanged ? `, ${j.unchanged} already had these settings` : "")
+      + (j.not_in_sheet ? `, ${n(j.not_in_sheet, "clip", "clips")} not in the sheet left as ${j.not_in_sheet === 1 ? "it was" : "they were"}` : "") + ".";
+    if (j.skipped.length) {
+      html += ` <b>${n(j.skipped.length, "row", "rows")} skipped:</b><ul>`
+        + j.skipped.map(s => `<li>row ${s.line}${s.file ? " (" + escHtml(s.file) + ")" : ""}: ${escHtml(s.why)}</li>`).join("") + "</ul>";
+    }
+    showSheetResult(html, j.skipped.length > 0);
+  } catch (e) { showSheetResult(`<b>Nothing was changed.</b> ${escHtml(e.message)}`, true); }
+};
 
 // ---- websocket / live index ----
 const statusEl = $("#status");

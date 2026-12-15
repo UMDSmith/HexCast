@@ -374,9 +374,34 @@ overlay (saved settings).
 
 - **Title / Text** — templates supporting `{user} {amount} {tier} {months} {reward} {channel}`
 - **Seconds on screen**
-- **Soundboard clip** — a Hexcast clip name to fire alongside the alert
 - **Smallest number of bits / gifted subs / raid size** — smaller ones show
   nothing (bits, gift subs and raids; 1 ignores nothing)
+
+**What plays with it** (from Twitch 1.5)
+
+- **Soundboard clips** — the clips fired as the alert pops up, picked from what
+  is on your Soundboard: a sound, a video, or both. **+ another clip** adds a
+  row (up to 8), **▶** plays that clip now, **✕** takes it off. Each clip plays
+  the way it is set up on the Soundboard (volume, position, size, trim). The
+  same clip can be there twice (a ding, and a second later another).
+- **wait … s** on each clip — how many seconds it is held back (0–120).
+- **With several clips**
+  - *Play them all together* — every clip starts as the alert pops up, or
+    after its own wait: the fanfare at once, the confetti video 2 s later.
+  - *Play them one after another* — each clip starts when the one before it
+    has ended, plus its own wait (a pause between the two).
+  - *Play one at random* — one of them (never the same one twice running),
+    after its wait.
+
+The next alert in the queue holds until the last clip of this one has
+*started* (not until it has ended), so a long sequence is never cut into by
+the next alert's clips. **Skip** on the Alert Queue tab drops the clips that
+have not started yet.
+
+Playing one after another needs to know how long each clip lasts: the
+soundboard says so in its answer to a play (`length`, from Hexcast 2.7, and
+only with ffmpeg installed). When it cannot say, the next clip follows after
+just its wait.
 
 **How it looks** — each alert can differ from the others:
 
@@ -389,15 +414,30 @@ overlay (saved settings).
 
 The preview's drop-down picks which alert it shows; opening a row selects it.
 
-The clip goes through the same `GET /api/play/{name}` endpoint the bot API uses,
-so a raid can trigger an airhorn and a gif in the same beat. It is
-fire-and-forget with a short timeout — a missing clip logs a failure and the
-alert still shows.
+Every clip goes through the same `GET /api/play/{name}` endpoint the bot API
+uses. Played together with no waits they are all sent at once, so a raid can
+trigger an airhorn and a gif in the same beat. It is fire-and-forget with a short timeout — a missing clip
+logs a failure and the alert still shows. A video that shares its name with a
+sound is kept as `video/name`, so the right one plays.
 
-The redeem and bits alerts have one clip for every redeem and every cheer. For a
-different sound per reward, per bits amount or per chat command, install
+Over the API the clips are a list on the alert, `clips`, with the seconds each
+one waits in `clip_delays` (same order; left out = no waits) and `clip_mode`
+`all`, `sequence` or `random`:
+
+```
+POST /twitch/api/config
+{"alerts": {"subscribe": {"clips": ["fanfare", "video/confetti"], "clip_delays": [0, 2], "clip_mode": "sequence"}}}
+```
+
+The old single `clip` is still read and written: setting it replaces the list
+with that one clip, and when reading it is the first clip of the list. An alert
+sent to the overlay or to `forward_url` carries both (`clips`, and `clip`),
+with `clip_delays` and `clip_mode`.
+
+The redeem and bits alerts have the same clips for every redeem and every cheer.
+For a different sound per reward, per bits amount or per chat command, install
 [Bot-Free Redeems](bot_free_redeems.md). A redeem or cheer that has a sound there
-plays only that sound: the alert still shows, but its own clip stays quiet for it
+plays only that sound: the alert still shows, but its own clips stay quiet for it
 (from Twitch 1.3.2).
 
 ### Known gap

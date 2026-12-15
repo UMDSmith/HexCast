@@ -9,7 +9,15 @@
 //   keyer.update({ tolerance: 0.5 });   // live re-tune
 //   keyer.destroy();                    // stop the render loop, free the context
 //
-// Returns null when WebGL is unavailable — callers fall back to the plain <video>.
+// keyer.mode is "webgl", or "2d" where the browser has no WebGL: the same key done on
+// the processor with a 2D canvas - slower, but the colour still comes out.
+// Returns null only when neither works — callers fall back to the plain <video>.
+//
+//   HexChroma.sample(videoOrImg, x, y)  -> [r, g, b] (0-255) of that source pixel, read
+//   the way the keyer reads it. The colour picker must use this and not its own 2D
+//   canvas: a browser can hand a wide-colour video (a Mac screen recording, iPhone
+//   footage) to WebGL and to a 2D canvas as different numbers, and a colour picked one
+//   way is then never found the other way.
 (function () {
   "use strict";
 
@@ -88,7 +96,7 @@
     return s;
   }
 
-  function attach(source, opts) {
+  function attachGL(source, opts) {
     opts = opts || {};
     const isVideoSrc = source.tagName === "VIDEO";
     const canvas = document.createElement("canvas");
@@ -201,8 +209,148 @@
     }
 
     schedule();
-    return { canvas: canvas, update: setOptions, destroy: destroy };
+    return { canvas: canvas, update: setOptions, destroy: destroy, mode: "webgl" };
   }
 
-  window.HexChroma = { attach: attach };
+  // The same key without WebGL: every pixel in JavaScript on a 2D canvas. A video frame is
+  // only worked on when the picture actually moved on.
+  function attach2d(source, opts) {
+    opts = opts || {};
+    const isVideoSrc = source.tagName === "VIDEO";
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    let key = [0, 0], tol = 0.12, soft = 0.036, needsDraw = true, lastTime = -1;
+
+    function setOptions(o) {
+      needsDraw = true;
+      if (o.color !== undefined) { const c = hexToRgb(o.color); key = rgbToUv(c[0], c[1], c[2]); }
+      if (o.tolerance !== undefined) {
+        tol = Math.max(0, Math.min(1, +o.tolerance || 0)) * 0.4;
+        soft = Math.max(0.015, tol * 0.3);
+      }
+    }
+    setOptions({ color: opts.color || "#00ff00",
+                 tolerance: opts.tolerance !== undefined ? opts.tolerance : 0.3 });
+
+    function step(e0, e1, x) {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function draw() {
+      const w = isVideoSrc ? source.videoWidth : source.naturalWidth;
+      const h = isVideoSrc ? source.videoHeight : source.naturalHeight;
+      const ready = isVideoSrc ? (source.readyState >= 2 && w) : (source.complete && w);
+      if (!ready) return false;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      let img;
+      try {
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(source, 0, 0, w, h);
+        img = ctx.getImageData(0, 0, w, h);
+      } catch (_) { return false; }
+      const d = img.data, keyLen = Math.hypot(key[0], key[1]);
+      const kx = keyLen > 0.001 ? key[0] / keyLen : 0, ky = keyLen > 0.001 ? key[1] / keyLen : 0;
+      const spillEnd = tol * 2 + soft * 2 + 0.02;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+        const u = -0.169 * r - 0.331 * g + 0.5 * b, v = 0.5 * r - 0.419 * g - 0.081 * b;
+        const dist = Math.hypot(u - key[0], v - key[1]);
+        if (dist >= spillEnd) continue;                       // far from the key: untouched
+        const alpha = step(tol, tol + soft, dist);
+        if (alpha <= 0) { d[i + 3] = 0; continue; }
+        const spill = 1 - step(tol, spillEnd, dist), proj = u * kx + v * ky;
+        if (keyLen > 0.001 && spill > 0 && proj > 0) {
+          const u2 = u - kx * proj * spill, v2 = v - ky * proj * spill;
+          const y = 0.299 * r + 0.587 * g + 0.114 * b;
+          d[i] = Math.max(0, Math.min(255, (y + 1.402 * v2) * 255));
+          d[i + 1] = Math.max(0, Math.min(255, (y - 0.344 * u2 - 0.714 * v2) * 255));
+          d[i + 2] = Math.max(0, Math.min(255, (y + 1.772 * u2) * 255));
+        }
+        d[i + 3] = Math.round(d[i + 3] * alpha);
+      }
+      ctx.putImageData(img, 0, 0);
+      return true;
+    }
+
+    let destroyed = false, wasConnected = false, rafId = 0;
+    function loop() {
+      if (destroyed) return;
+      if (canvas.isConnected) wasConnected = true;
+      else if (wasConnected) {
+        if (isVideoSrc && !source.isConnected) { try { source.pause(); } catch (_) {} }
+        destroy();
+        return;
+      }
+      const moved = isVideoSrc && source.currentTime !== lastTime;
+      if (moved || needsDraw) {
+        if (draw()) { needsDraw = false; if (isVideoSrc) lastTime = source.currentTime; }
+      }
+      rafId = requestAnimationFrame(loop);
+    }
+    function destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      cancelAnimationFrame(rafId);
+      if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+    }
+    rafId = requestAnimationFrame(loop);
+    return { canvas: canvas, update: setOptions, destroy: destroy, mode: "2d" };
+  }
+
+  function attach(source, opts) {
+    let k = null;
+    try { k = attachGL(source, opts); } catch (_) { k = null; }
+    return k || attach2d(source, opts);
+  }
+
+  // One source pixel (the average of the 3x3 around it), read through the path the keyer
+  // itself uses: WebGL where there is WebGL, the 2D canvas otherwise.
+  function sample(source, px, py) {
+    const isVideoSrc = source.tagName === "VIDEO";
+    const w = isVideoSrc ? source.videoWidth : source.naturalWidth;
+    const h = isVideoSrc ? source.videoHeight : source.naturalHeight;
+    if (!w || !h) return null;
+    px = Math.max(1, Math.min(w - 2, Math.round(px)));
+    py = Math.max(1, Math.min(h - 2, Math.round(py)));
+    function mean(d) {
+      const out = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) { out[0] += d[i]; out[1] += d[i + 1]; out[2] += d[i + 2]; }
+      return out.map(function (v) { return Math.round(v / (d.length / 4)); });
+    }
+    try {
+      const gl = document.createElement("canvas").getContext("webgl");
+      if (gl) {
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);   // row 0 = top
+        const fb = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        let rgb = null;
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+          const d = new Uint8Array(36);
+          gl.readPixels(px - 1, py - 1, 3, 3, gl.RGBA, gl.UNSIGNED_BYTE, d);
+          rgb = mean(d);
+        }
+        const ext = gl.getExtension("WEBGL_lose_context");
+        if (ext) ext.loseContext();
+        if (rgb) return rgb;
+      }
+    } catch (_) { /* fall through to the 2D canvas */ }
+    try {
+      const c = document.createElement("canvas");
+      c.width = 3; c.height = 3;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(source, px - 1, py - 1, 3, 3, 0, 0, 3, 3);
+      return mean(ctx.getImageData(0, 0, 3, 3).data);
+    } catch (_) { return null; }
+  }
+
+  window.HexChroma = { attach: attach, sample: sample };
 })();

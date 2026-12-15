@@ -90,6 +90,11 @@ hears about it. Use the reward's own cooldown on Twitch.
 
 ## Chat commands
 
+From the second command on, a **Command to edit** list sits above the row (and a **Redeem to edit** list in the
+redeems box, from the second redeem on). Pick one there and only that one is shown, so a long list stays easy to work
+in. The list is in alphabetical order and notes a row that is switched off, not saved yet or needs a look. Every row
+keeps working whether it is shown or not, and **Save** saves all of them.
+
 | Setting | |
 | --- | --- |
 | **Command** | `!airhorn`, or a few on one row: `!airhorn !horn` (up to 5). Capitals do not matter. A word typed without `!` gets one |

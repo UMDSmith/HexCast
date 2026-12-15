@@ -482,8 +482,8 @@ def test_a_twitch_alert_keeps_its_clip_quiet_for_a_sound_played_here(real_world,
         _quiet(rd.tc, monkeypatch)
         watch(rd.tc)
         rows(rd, {"kind": "redeem", "reward_id": "r-1", "clips": ["airhorn"]}, {"kind": "bits", "bits": 100, "clips": ["bonk"]})
-        tw.CONFIG["alerts"]["redeem"].update(on=True, clip="ding")
-        tw.CONFIG["alerts"]["cheer"].update(on=True, clip="ding", min_amount=1)
+        tw.CONFIG["alerts"]["redeem"].update(on=True, clips=["ding"])
+        tw.CONFIG["alerts"]["cheer"].update(on=True, clips=["ding"], min_amount=1)
         alerts = []
 
         async def enqueue(alert, msg_id=None):

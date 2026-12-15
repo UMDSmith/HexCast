@@ -72,6 +72,10 @@
   .tr-st{margin-top:10px;font:12.5px/1.7 var(--mono);color:var(--dim)}
   .tr-st .ok{color:var(--good)} .tr-st .bad{color:var(--warn)}
   .empty{color:var(--dim);font-size:14px;margin:0 0 6px}
+  /* with several commands or redeems: a dropdown picks the one to edit */
+  .pick{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px}
+  .pick label.f{flex:0 1 360px;min-width:220px}
+  .pick-n{color:var(--dim);font-size:13px;padding-bottom:9px}
   @media (max-width:820px){
     .tr-line,.tr-line.cmd{grid-template-columns:auto 1fr}
     .tr-line .arrow{display:none}
@@ -149,6 +153,8 @@
       <button class="sec" id="rw-reload" title="Ask Twitch for your rewards again (after adding one there)">&#8635; Reload rewards</button></div>
     <p class="hint" style="margin-top:8px">Pick a reward and the sound it plays, the line it says in chat, or both. A redeem
       always plays: its cost, cooldown and limits are the reward's own settings on Twitch.</p>
+    <p class="hint">With more than one redeem a list appears here: pick the redeem you want to change and only that
+      one is shown. All of them stay on.</p>
     <div id="rw-note" class="warnline" hidden></div>
     <div id="list-redeem"></div>
     <div class="row" style="margin-top:4px"><button class="sec" data-add="redeem">+ Add a redeem</button></div>
@@ -160,6 +166,8 @@
       (<code>!airhorn !horn</code>) - or answers in chat: <code>!discord</code> with your Discord address in
       <i>Say in chat</i> and no sound. Choose who may use it; the cooldown holds it for everyone and the second one for the same
       viewer. You, the broadcaster, are never held up, so you can test.</p>
+    <p class="hint">With more than one command a list appears here: pick the command you want to change and only that
+      one is shown. All of them stay on.</p>
     <div id="cmd-note" class="warnline" hidden></div>
     <div id="list-command"></div>
     <div class="row" style="margin-top:4px"><button class="sec" data-add="command">+ Add a command</button></div>
@@ -204,6 +212,9 @@ var STATUS = null, SKEW = 0; // the server's status, and its clock minus ours
 var CLIPS = null;            // {audio: [...], video: [...]} from the Soundboard, or null
 var REWARDS = {};            // channel login -> {ok, rewards, error} (or {loading: true})
 var TYPED = [];              // rows whose reward is typed by name instead of picked
+var PICKED = {command: {one: 'Command', many: 'commands', blank: '(new command)'},
+              redeem: {one: 'Redeem', many: 'redeems', blank: '(new redeem)'}}; // kinds shown one row at a time, picked from a dropdown, once there are several
+var SEL = {};                // kind -> the row being edited (its place in DRAFT.triggers)
 
 function clone(o){ return JSON.parse(JSON.stringify(o)); }
 function cleanRows(rows){
@@ -326,11 +337,59 @@ function rowHtml(t, i){
     + '<div class="tr-st"></div></div>';
 }
 
+/* ---------------------------------------------------------------- one row at a time */
+function rowsOf(kind){
+  var idx = [];
+  DRAFT.triggers.forEach(function(t, i){ if(t.kind === kind) idx.push(i); });
+  return idx;
+}
+function pickName(t){ return String((t.kind === 'redeem' ? t.reward : t.command) || '').trim(); }
+function pickLabel(t){
+  var name = pickName(t) || PICKED[t.kind].blank;
+  var s = ((STATUS && STATUS.triggers) || []).filter(function(x){ return x.id === t.id; })[0];
+  var note = !t.id ? 'not saved yet' : !t.on ? 'switched off' : s && s.problem ? 'needs a look' : '';
+  return name + (note ? '  -  ' + note : '');
+}
+function pickOrder(idx){                                 // by name, the ones with no name yet last
+  var name = function(i){ return pickName(DRAFT.triggers[i]).toLowerCase(); };
+  return idx.slice().sort(function(a, b){
+    var x = name(a), y = name(b);
+    return (!x - !y) || (x < y ? -1 : x > y ? 1 : a - b);
+  });
+}
+function pickerHtml(kind, idx){
+  var order = pickOrder(idx);
+  return '<div class="pick"><label class="f">' + PICKED[kind].one + ' to edit<select class="pick-sel" data-kind="' + kind + '">'
+    + order.map(function(i){
+        return '<option value="' + i + '"' + (i === SEL[kind] ? ' selected' : '') + '>' + esc(pickLabel(DRAFT.triggers[i])) + '</option>';
+      }).join('')
+    + '</select></label><span class="pick-n">' + idx.length + ' ' + PICKED[kind].many + ' - pick one to change it. The others keep working.</span></div>';
+}
+function paintPicker(){
+  document.querySelectorAll('.pick-sel option').forEach(function(o){
+    var t = DRAFT.triggers[+o.value], l = t ? pickLabel(t) : '';
+    if(t && o.textContent !== l) o.textContent = l;
+  });
+}
+function dropRow(i){
+  var kind = DRAFT.triggers[i].kind, was = SEL[kind] === i;
+  DRAFT.triggers.splice(i, 1);
+  KINDS.forEach(function(k){ if(SEL[k] > i) SEL[k]--; });
+  if(was){                                              // show the next one, or the last
+    var idx = rowsOf(kind), next = idx.filter(function(x){ return x >= i; })[0];
+    SEL[kind] = next == null ? idx[idx.length - 1] : next;
+  }
+}
+
 function render(){
   $('on').checked = !!DRAFT.on;
   KINDS.forEach(function(kind){
-    var html = '';
-    DRAFT.triggers.forEach(function(t, i){ if(t.kind === kind) html += rowHtml(t, i); });
+    var html = '', idx = rowsOf(kind);
+    if(PICKED[kind] && idx.length > 1){
+      if(idx.indexOf(SEL[kind]) < 0) SEL[kind] = pickOrder(idx)[0];
+      html = pickerHtml(kind, idx) + rowHtml(DRAFT.triggers[SEL[kind]], SEL[kind]);
+    }
+    else idx.forEach(function(i){ html += rowHtml(DRAFT.triggers[i], i); });
     $('list-' + kind).innerHTML = html || '<p class="empty">' + {redeem: 'No redeems yet.', command: 'No commands yet.', bits: 'No bits rows yet.'}[kind] + '</p>';
   });
   paintStatus();
@@ -382,6 +441,7 @@ function paintStatus(){
     if(JSON.stringify(cleanRows([d])[0]) !== JSON.stringify(saved)) html += '<div>(changed - save to use it)</div>';
     st.innerHTML = html;
   });
+  paintPicker();
   paintNotes();
   paintRecent();
 }
@@ -473,6 +533,13 @@ document.addEventListener('input', function(e){
 document.addEventListener('change', function(e){
   var card = e.target.closest('.tr');
   if(e.target.id === 'on') DRAFT.on = e.target.checked;
+  if(e.target.classList.contains('pick-sel')){
+    var kind = e.target.dataset.kind;
+    SEL[kind] = +e.target.value; render();
+    var again = document.querySelector('.pick-sel[data-kind="' + kind + '"]');
+    if(again) again.focus();                            // (the arrow keys still step through the list)
+    return;
+  }
   if(card && e.target.classList.contains('r-reward-pick')){
     var t = DRAFT.triggers[+card.dataset.i], v = e.target.value;
     if(v === '__type'){ TYPED.push(t); t.reward_id = ''; render(); var inp = document.querySelector('.tr[data-i="' + card.dataset.i + '"] .r-reward'); if(inp) inp.focus(); return; }
@@ -496,6 +563,7 @@ document.addEventListener('click', function(e){
     if(DRAFT.triggers.length >= MAX_ROWS){ toast('At most ' + MAX_ROWS + ' rows'); return; }
     var t = blank(b.dataset.add);
     DRAFT.triggers.push(t);
+    SEL[t.kind] = DRAFT.triggers.length - 1;
     if(t.kind === 'redeem') loadRewards(primary());
     render();
     var cards = document.querySelectorAll('#list-' + t.kind + ' .tr'), last = cards[cards.length - 1];
@@ -528,7 +596,7 @@ document.addEventListener('click', function(e){
   }
   if(!card) return;
   var t = DRAFT.triggers[+card.dataset.i];
-  if(b.classList.contains('r-del')){ DRAFT.triggers.splice(+card.dataset.i, 1); render(); toast('Removed - press Save to make it stick'); }
+  if(b.classList.contains('r-del')){ dropRow(+card.dataset.i); render(); toast('Removed - press Save to make it stick'); }
   else if(b.classList.contains('r-test')){ readRow(card); test(t, b); }
   else if(b.classList.contains('r-clip-add')){ readRow(card); t.clips.push(''); render(); }
   else if(b.classList.contains('r-clip-x')){ readRow(card); t.clips.splice(+b.dataset.k, 1); render(); }

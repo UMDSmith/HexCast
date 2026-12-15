@@ -65,9 +65,19 @@
   .pl-box .h.ne{right:-7px;top:-7px;cursor:nesw-resize}
   .pl-box .h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}
   .pl-box .h.se{right:-7px;bottom:-7px;cursor:nwse-resize}
+  .pl-box.turned .h{border-radius:50%}
   .presets{display:flex;gap:6px;flex-wrap:wrap}
-  .geo{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
-  @media (max-width:560px){ .geo{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  .geo{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px;margin-top:12px}
+
+  /* which ticker is being edited */
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 2px}
+  .tabs button{background:#1c1c25;color:var(--ink);border:1px solid var(--line);border-radius:99px;
+               padding:7px 15px;font:700 13px var(--mono);cursor:pointer}
+  .tabs button:hover{border-color:var(--accent)}
+  .tabs button.sel{background:var(--accent);border-color:var(--accent);color:#fff}
+  .tabs button.hid{opacity:.6}
+  .tabs button .st{font-weight:400;opacity:.8;margin-left:6px}
+  .editing{color:var(--good);font:700 12px var(--mono);letter-spacing:.04em;text-transform:none;margin-left:8px}
 
   /* feeds */
   .feed{border:1px solid var(--line);border-radius:10px;background:#0c0c11;margin-bottom:14px}
@@ -86,6 +96,9 @@
   table.items td{padding:3px 4px;vertical-align:middle}
   table.items input{padding:6px 8px;font-size:13px}
   table.items td.x{width:34px}
+  table.items td.on{width:38px;text-align:center}
+  table.items td.on input{width:auto;cursor:pointer}
+  table.items tr.hid input:not(.i-show){opacity:.45}
   table.items td.exp{width:92px;color:var(--dim);font:12px var(--mono);white-space:nowrap}
   table.items col.c-text{width:auto}
   .items-wrap{max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:2px 4px}
@@ -102,32 +115,45 @@
 
 <main>
   <div class="card">
-    <h2>OBS browser source</h2>
-    <p class="hint">Add this as a Browser source in OBS (1920×1080). It scales to whatever size you give it.</p>
-    <div class="url"><a id="u-overlay" target="_blank" rel="noopener"></a><button class="sec" id="copy-overlay">Copy</button></div>
+    <h2>Tickers</h2>
+    <p class="hint">Each ticker is its own scrolling bar, with its own spot, angle and look. Pick the one to edit here: Placement, Scrolling, Text and Bar below all belong to it. Each feed further down says which ticker it scrolls on.</p>
+    <div class="tabs" id="tk-tabs"></div>
     <div class="row">
       <span class="pill" id="vis-pill">—</span>
       <span class="pill" id="ov-pill">—</span>
       <span style="flex:1"></span>
       <button class="act" id="btn-show">Show</button>
       <button class="sec" id="btn-hide">Hide</button>
+      <button class="sec danger" id="tk-del">Delete ticker</button>
     </div>
+    <div class="row">
+      <input type="text" id="tk-new" placeholder="new ticker name, e.g. top" style="flex:0 1 280px;width:auto">
+      <button class="sec" id="tk-add">+ New ticker</button>
+    </div>
+    <h3>OBS browser source</h3>
+    <p class="hint">Add this as a Browser source in OBS (1920×1080). It scales to whatever size you give it. One source shows every ticker; use the second link if you'd rather have this ticker as a source of its own.</p>
+    <div class="url"><a id="u-overlay" target="_blank" rel="noopener"></a><button class="sec" id="copy-overlay">Copy</button></div>
+    <div class="url"><a id="u-one" target="_blank" rel="noopener"></a><button class="sec" id="copy-one">Copy</button></div>
   </div>
 
   <div class="card">
-    <h2>Placement &amp; live preview</h2>
-    <p class="hint">This is the real overlay, live. Drag the dashed box to move the ticker, grab a corner to resize it, or type exact numbers below (bar height is in 1080p pixels). Every setting on this page applies as you change it; there's no Save button for the look.</p>
+    <h2>Placement &amp; live preview <span class="editing"></span></h2>
+    <p class="hint">This is the real overlay, live. Drag the dashed box to move the ticker, grab a corner to resize it, or type exact numbers below (bar height is in 1080p pixels). <b>Angle</b> turns the bar about its middle: 90 runs it down the screen, a few degrees gives it a tilt. <b>Glide</b> is how long the bar takes to travel when it's moved or turned, so a bot changing its spot slides it there (0 = jump). Every setting on this page applies as you change it; there's no Save button for the look.</p>
     <div class="presets">
       <button class="sec sm" data-preset="bottom">Bottom strip</button>
       <button class="sec sm" data-preset="top">Top strip</button>
       <button class="sec sm" data-preset="lower">Lower third</button>
       <button class="sec sm" data-preset="corner">Bottom-left box</button>
+      <button class="sec sm" data-preset="left">Left edge, upright</button>
+      <button class="sec sm" data-preset="right">Right edge, upright</button>
     </div>
     <div class="geo">
-      <label class="f">Left (%)<input type="number" id="g-x" min="0" max="100" step="0.1"></label>
-      <label class="f">Top (%)<input type="number" id="g-y" min="0" max="100" step="0.1"></label>
-      <label class="f">Width (%)<input type="number" id="g-w" min="1" max="100" step="0.1"></label>
+      <label class="f">Left (%)<input type="number" id="g-x" min="-200" max="200" step="0.1"></label>
+      <label class="f">Top (%)<input type="number" id="g-y" min="-200" max="200" step="0.1"></label>
+      <label class="f">Width (%)<input type="number" id="g-w" min="1" max="300" step="0.1"></label>
       <label class="f">Bar height (px)<input type="number" id="g-h" min="11" max="1080" step="1"></label>
+      <label class="f">Angle (°)<input type="number" id="g-a" min="-180" max="180" step="1"></label>
+      <label class="f">Glide (sec)<input type="number" id="g-glide" min="0" max="10" step="0.1"></label>
     </div>
     <div id="pl-stage">
       <iframe id="preview" title="Ticker preview"></iframe>
@@ -137,9 +163,10 @@
 
   <div class="card">
     <h2>Announce</h2>
-    <p class="hint">Send a one-off line. It goes to the <b>announce</b> feed, scrolls next, and drops off after the time you pick (0 = stays until you remove it).</p>
+    <p class="hint">Send a one-off line. It goes to the <b>announce</b> feed of the ticker you pick, scrolls next, and drops off after the time you pick (0 = stays until you remove it).</p>
     <div class="row" style="margin-top:0">
       <input type="text" id="say-text" placeholder="e.g. Raffle closes in 5 minutes!" style="flex:1 1 320px;width:auto">
+      <label class="f" style="flex:0 0 140px">On ticker<select id="say-ticker"></select></label>
       <label class="f" style="flex:0 0 120px">Seconds<input type="number" id="say-ttl" min="0" max="86400" step="1" value="60"></label>
       <label class="f" style="flex:0 0 80px">Color<input type="color" id="say-color" value="#ffd23f"></label>
       <label class="f sw" style="flex:0 0 auto;align-self:flex-end;margin-bottom:9px"><input type="checkbox" id="say-usecolor"> use color</label>
@@ -149,7 +176,8 @@
 
   <div class="card">
     <h2>Feeds</h2>
-    <p class="hint">A feed is a named list of lines. Enabled feeds scroll in this order, each one led by its label.
+    <p class="hint">A feed is a named list of lines. Enabled feeds scroll in this order on the ticker they're set to, each one led by its label.
+      Untick a line's box to <b>hide</b> it: it stays saved here but stops scrolling until you tick it again (a bot can do the same).
       Lines with a <b>key</b> are unique within their feed, so the bot can update them in place (for example <code>key=alice&amp;value=1300</code>).
       A line with no text is built from the feed's <b>template</b>, using <code>{key}</code> and <code>{value}</code>.
       A feed can also pull its lines from a JSON URL.
@@ -162,17 +190,17 @@
   </div>
 
   <div class="card">
-    <h2>Scrolling</h2>
+    <h2>Scrolling <span class="editing"></span></h2>
     <div class="grid" id="g-scroll"></div>
   </div>
 
   <div class="card">
-    <h2>Text</h2>
+    <h2>Text <span class="editing"></span></h2>
     <div class="grid" id="g-text"></div>
   </div>
 
   <div class="card">
-    <h2>Bar</h2>
+    <h2>Bar <span class="editing"></span></h2>
     <p class="hint"><b>Bar opacity</b> sets how see-through the background is. <b>Ticker opacity</b> fades the whole ticker, text included.</p>
     <div class="grid" id="g-bar"></div>
   </div>
@@ -188,7 +216,9 @@
 <script src="/static/hexbar.js?v=2"></script>
 <script>
 var $ = function(id){ return document.getElementById(id); };
-var CFG = null;
+var CFG = null;          // the ticker being edited, as last loaded into the fields
+var TKS = [];            // every ticker
+var SEL = null;          // name of the one being edited
 var FEEDS = [];
 var ORIGIN = location.origin;
 
@@ -301,16 +331,24 @@ function getField(key, spec){
 
 // ---- placement box -----------------------------------------------------
 function _clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
-function _setGeo(el, x, y, w, h){ el.style.left=x+'%'; el.style.top=y+'%'; el.style.width=w+'%'; el.style.height=h+'%'; }
+function _setGeo(el, x, y, w, h){
+  el.style.left=x+'%'; el.style.top=y+'%'; el.style.width=w+'%'; el.style.height=h+'%';
+  var a = +PLACE.angle || 0;
+  el.style.transform = a ? 'rotate(' + a + 'deg)' : 'none';
+  el.classList.toggle('turned', !!a);
+}
 var PLACE = {};
+var DRAGGING = false;
+// A level bar stays on the stage; a turned one only has to keep its middle on it
+// (its box is the bar before turning, so the box itself can start off stage).
+function _limX(x, w){ return (+PLACE.angle) ? _clamp(x, -w/2, 100 - w/2) : _clamp(x, 0, Math.max(0, 100 - w)); }
+function _limY(y, h){ return (+PLACE.angle) ? _clamp(y, -h/2, 100 - h/2) : _clamp(y, 0, Math.max(0, 100 - h)); }
 function makeBox(el, cb, done){
   var stage = el.parentElement;
   function geo(){ return { x:parseFloat(el.style.left), y:parseFloat(el.style.top),
                            w:parseFloat(el.style.width), h:parseFloat(el.style.height) }; }
-  function pct(e){ var r=stage.getBoundingClientRect();
-    return { mx:(e.clientX-r.left)/r.width*100, my:(e.clientY-r.top)/r.height*100 }; }
   var mode=null, corner='', start=null, g0=null, MIN=2;
-  function down(e, m, cn){ mode=m; corner=cn||''; start=pct(e); g0=geo();
+  function down(e, m, cn){ mode=m; corner=cn||''; start={cx:e.clientX, cy:e.clientY}; g0=geo(); DRAGGING=true;
     try{ el.setPointerCapture(e.pointerId); }catch(_){} e.preventDefault(); e.stopPropagation(); }
   el.addEventListener('pointerdown', function(e){ if(!e.target.classList.contains('h')) down(e,'move'); });
   el.querySelectorAll('.h').forEach(function(hd){
@@ -318,27 +356,42 @@ function makeBox(el, cb, done){
   });
   el.addEventListener('pointermove', function(e){
     if(!mode) return;
-    var p=pct(e), dx=p.mx-start.mx, dy=p.my-start.my;
-    var x=g0.x, y=g0.y, w=g0.w, h=g0.h;
+    var r = stage.getBoundingClientRect();
+    var px = e.clientX - start.cx, py = e.clientY - start.cy;
+    var dx = px / r.width * 100, dy = py / r.height * 100;
+    var x=g0.x, y=g0.y, w=g0.w, h=g0.h, ang = (+PLACE.angle || 0) * Math.PI / 180;
     if(mode==='move'){
-      x=_clamp(g0.x+dx, 0, 100-g0.w); y=_clamp(g0.y+dy, 0, 100-g0.h);
-    } else {
+      x=_limX(g0.x+dx, g0.w); y=_limY(g0.y+dy, g0.h);
+    } else if(!ang){
       if(corner.indexOf('w')>=0){ var nx=_clamp(g0.x+dx, 0, g0.x+g0.w-MIN); w=g0.w+(g0.x-nx); x=nx; }
       if(corner.indexOf('e')>=0){ w=_clamp(g0.w+dx, MIN, 100-g0.x); }
       if(corner.indexOf('n')>=0){ var ny=_clamp(g0.y+dy, 0, g0.y+g0.h-MIN); h=g0.h+(g0.y-ny); y=ny; }
       if(corner.indexOf('s')>=0){ h=_clamp(g0.h+dy, MIN, 100-g0.y); }
+    } else {
+      // a turned bar: work in the bar's own axes, keeping the opposite corner where it is
+      var cs = Math.cos(ang), sn = Math.sin(ang);
+      var lx = px * cs + py * sn, ly = -px * sn + py * cs;
+      var sx = corner.indexOf('e') >= 0 ? 1 : -1, sy = corner.indexOf('s') >= 0 ? 1 : -1;
+      var W0 = g0.w / 100 * r.width, H0 = g0.h / 100 * r.height;
+      var W = _clamp(W0 + sx * lx, MIN / 100 * r.width, 3 * r.width);
+      var H = _clamp(H0 + sy * ly, MIN / 100 * r.height, r.height);
+      var mx = sx * (W - W0) / 2, my = sy * (H - H0) / 2;
+      var cx = (g0.x + g0.w / 2) / 100 * r.width + mx * cs - my * sn;
+      var cy = (g0.y + g0.h / 2) / 100 * r.height + mx * sn + my * cs;
+      w = W / r.width * 100; h = H / r.height * 100;
+      x = (cx - W / 2) / r.width * 100; y = (cy - H / 2) / r.height * 100;
     }
     _setGeo(el, x, y, w, h); cb(x, y, w, h);
   });
-  function up(e){ if(mode){ mode=null; try{ el.releasePointerCapture(e.pointerId); }catch(_){} done(); } }
+  function up(e){ if(mode){ mode=null; DRAGGING=false; try{ el.releasePointerCapture(e.pointerId); }catch(_){} done(); } }
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
 }
 // exact-number inputs under the presets; height is shown in 1080p px
-var STAGE_H = 1080;
+var STAGE_W = 1920, STAGE_H = 1080;
 function syncGeo(){
   [['g-x', PLACE.box_x], ['g-y', PLACE.box_y], ['g-w', PLACE.box_w],
-   ['g-h', PLACE.box_h * STAGE_H / 100]].forEach(function(p){
+   ['g-h', PLACE.box_h * STAGE_H / 100], ['g-a', PLACE.angle], ['g-glide', PLACE.glide]].forEach(function(p){
     var el = $(p[0]);
     if(el && document.activeElement !== el && p[1] != null && !isNaN(p[1]))
       el.value = p[0] === 'g-h' ? Math.round(p[1]) : +(+p[1]).toFixed(1);
@@ -347,34 +400,51 @@ function syncGeo(){
 function placeBox(){ _setGeo($('pl-box'), PLACE.box_x, PLACE.box_y, PLACE.box_w, PLACE.box_h); syncGeo(); }
 function geoInput(){
   var x = parseFloat($('g-x').value), y = parseFloat($('g-y').value),
-      w = parseFloat($('g-w').value), hp = parseFloat($('g-h').value);
-  if(!isNaN(w)) PLACE.box_w = _clamp(w, 1, 100);
-  if(!isNaN(x)) PLACE.box_x = _clamp(x, 0, 100 - PLACE.box_w);
+      w = parseFloat($('g-w').value), hp = parseFloat($('g-h').value),
+      a = parseFloat($('g-a').value), gl = parseFloat($('g-glide').value);
+  if(!isNaN(a)) PLACE.angle = _clamp(a, -180, 180);
+  if(!isNaN(gl)) PLACE.glide = _clamp(gl, 0, 10);
+  if(!isNaN(w)) PLACE.box_w = _clamp(w, 1, (+PLACE.angle) ? 300 : 100);
+  if(!isNaN(x)) PLACE.box_x = x;
+  PLACE.box_x = _limX(PLACE.box_x, PLACE.box_w);
   if(!isNaN(hp)){
     var h = _clamp(hp / STAGE_H * 100, 1, 100);
-    // a bar sitting on the bottom edge grows upward so it stays on the edge
-    var onBottom = PLACE.box_y + PLACE.box_h >= 99.5 && this && this.id === 'g-h';
+    // a level bar sitting on the bottom edge grows upward so it stays on the edge
+    var onBottom = !(+PLACE.angle) && PLACE.box_y + PLACE.box_h >= 99.5 && this && this.id === 'g-h';
     if(onBottom) PLACE.box_y = 100 - h;
     PLACE.box_h = h;
   }
   if(!isNaN(y) && !(this && this.id === 'g-h')) PLACE.box_y = y;
-  PLACE.box_y = _clamp(PLACE.box_y, 0, 100 - PLACE.box_h);
+  PLACE.box_y = _limY(PLACE.box_y, PLACE.box_h);
   _setGeo($('pl-box'), PLACE.box_x, PLACE.box_y, PLACE.box_w, PLACE.box_h);
   if(this && this.id === 'g-h') $('g-y').value = +PLACE.box_y.toFixed(1);
   applySoon();
+}
+// A bar standing on its end against a side: as long as the screen is tall, `thick` px wide.
+// The box is the bar before it is turned, so it is centred on where the bar ends up.
+function upright(side){
+  var thick = Math.max(11, PLACE.box_h * STAGE_H / 100 || 65);
+  var w = STAGE_H / STAGE_W * 100, h = thick / STAGE_H * 100;
+  var cx = side === 'left' ? thick / 2 : STAGE_W - thick / 2;
+  return {box_x: cx / STAGE_W * 100 - w / 2, box_y: 50 - h / 2, box_w: w, box_h: h,
+          angle: side === 'left' ? -90 : 90, radius: 0};
 }
 var PRESETS = {
   bottom: {box_x:0, box_y:92, box_w:100, box_h:6, radius:0},
   top:    {box_x:0, box_y:0,  box_w:100, box_h:6, radius:0},
   lower:  {box_x:4, box_y:80, box_w:70,  box_h:7},
-  corner: {box_x:2, box_y:88, box_w:40,  box_h:7}
+  corner: {box_x:2, box_y:88, box_w:40,  box_h:7},
+  left:   function(){ return upright('left'); },
+  right:  function(){ return upright('right'); }
 };
 
-// ---- config load / collect / live apply ---------------------------------
+// ---- tickers: pick one, load / collect / live apply -----------------------
+function tk(name){ return TKS.filter(function(t){ return t.name === name; })[0] || null; }
 function loadConfig(cfg){
   CFG = cfg;
   ALL_FIELDS.forEach(function(f){ setField(f[0], f[2], cfg[f[0]]); });
-  PLACE = {box_x:+cfg.box_x, box_y:+cfg.box_y, box_w:+cfg.box_w, box_h:+cfg.box_h};
+  PLACE = {box_x:+cfg.box_x, box_y:+cfg.box_y, box_w:+cfg.box_w, box_h:+cfg.box_h,
+           angle:+cfg.angle || 0, glide:cfg.glide == null ? 0.5 : +cfg.glide};
   placeBox();
   reflectVisible(cfg.visible);
 }
@@ -384,6 +454,7 @@ function collectConfig(){
   out.font_weight = parseInt(out.font_weight, 10) || 700;
   out.box_x = +PLACE.box_x.toFixed(2); out.box_y = +PLACE.box_y.toFixed(2);
   out.box_w = +PLACE.box_w.toFixed(2); out.box_h = +PLACE.box_h.toFixed(2);
+  out.angle = +(+PLACE.angle || 0).toFixed(2); out.glide = +(+PLACE.glide || 0).toFixed(2);
   return out;
 }
 var _applyT = null;
@@ -392,13 +463,63 @@ function applySoon(){
   _applyT = setTimeout(applyNow, 250);
 }
 async function applyNow(){
-  clearTimeout(_applyT);
-  try{ var d = await api('/ticker/api/config', collectConfig()); CFG = d.config; }
+  clearTimeout(_applyT); _applyT = null;
+  if(!SEL) return;
+  try{ var d = await api('/ticker/api/ticker/' + SEL, collectConfig()); CFG = d.ticker; }
   catch(e){ toast('Save failed: ' + e.message); }
 }
 function reflectVisible(on){
   $('vis-pill').textContent = on ? 'visible' : 'hidden';
   $('vis-pill').className = 'pill ' + (on ? 'on' : 'warn');
+}
+// Is the streamer in the middle of changing the look? Then a message from the
+// server (a bot moving the bar, our own save echoing back) must not overwrite it.
+function busy(){
+  if(_applyT || DRAGGING) return true;
+  var el = document.activeElement;
+  return !!(el && el.closest && el.closest('.geo, #g-scroll, #g-text, #g-bar'));
+}
+function renderTabs(){
+  var host = $('tk-tabs'); host.innerHTML = '';
+  TKS.forEach(function(t){
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = (t.name === SEL ? 'sel' : '') + (t.visible ? '' : ' hid');
+    b.textContent = t.name;
+    if(!t.visible){ var st = document.createElement('span'); st.className = 'st'; st.textContent = 'hidden'; b.appendChild(st); }
+    b.onclick = function(){ selectTicker(t.name); };
+    host.appendChild(b);
+  });
+  document.querySelectorAll('.editing').forEach(function(el){ el.textContent = TKS.length > 1 && SEL ? '· ' + SEL : ''; });
+  $('pl-box').querySelector('.tag').textContent = SEL || 'Ticker';
+  $('tk-del').disabled = TKS.length < 2;
+  var one = ORIGIN + '/ticker/overlay?ticker=' + encodeURIComponent(SEL || '');
+  $('u-one').textContent = one; $('u-one').href = one;
+  // every "which ticker" dropdown
+  document.querySelectorAll('select.k-ticker, #say-ticker').forEach(fillTickerSelect);
+}
+function fillTickerSelect(sel){
+  var want = sel.dataset.want || sel.value;
+  sel.dataset.want = '';
+  sel.innerHTML = '';
+  TKS.forEach(function(t){
+    var o = document.createElement('option'); o.value = t.name; o.textContent = t.name; sel.appendChild(o);
+  });
+  if(want && tk(want)) sel.value = want;
+}
+async function selectTicker(name){
+  if(_applyT) await applyNow();       // don't lose an edit that was about to be saved
+  SEL = name;
+  var t = tk(name);
+  if(t) loadConfig(t);
+  renderTabs();
+}
+function onTickers(list){
+  TKS = list || [];
+  if(!SEL || !tk(SEL)){ SEL = TKS.length ? TKS[0].name : null; if(SEL) loadConfig(tk(SEL)); }
+  else if(!busy()) loadConfig(tk(SEL));
+  else reflectVisible(tk(SEL).visible);
+  renderTabs();
 }
 
 // ---- feeds ---------------------------------------------------------------
@@ -414,6 +535,7 @@ function itemRow(it){
   tr.dataset.id = it.id || '';
   tr.dataset.exp = it.expires_at == null ? '' : it.expires_at;
   tr.innerHTML =
+    '<td class="on"><input type="checkbox" class="i-show" title="Ticked: this line scrolls. Unticked: it stays saved here but is hidden."></td>' +
     '<td><input class="i-text" placeholder="text (blank = use the template)"></td>' +
     '<td style="width:150px"><input class="i-key" placeholder="key"></td>' +
     '<td style="width:120px"><input class="i-value" placeholder="value"></td>' +
@@ -424,8 +546,10 @@ function itemRow(it){
   tr.querySelector('.i-key').value = it.key || '';
   tr.querySelector('.i-value').value = it.value == null ? '' : it.value;
   tr.querySelector('.i-color').value = it.color || '';
-  tr.querySelector('.exp').textContent = fmtExp(it);
-  tr.querySelector('.exp').dataset.exp = tr.dataset.exp;
+  tr.querySelector('.i-show').checked = !it.hidden;
+  tr.classList.toggle('hid', !!it.hidden);
+  tr.querySelector('.exp').textContent = it.hidden ? 'hidden' : fmtExp(it);
+  tr.querySelector('.exp').dataset.exp = it.hidden ? '' : tr.dataset.exp;
   return tr;
 }
 function feedCard(f){
@@ -445,6 +569,7 @@ function feedCard(f){
     '</div>' +
     '<div class="feed-b">' +
       '<div class="grid">' +
+        '<label class="f">Scrolls on (ticker)<select class="k-ticker"></select></label>' +
         '<label class="f">Label (badge before its lines)<input class="k-label" placeholder="e.g. 💰 HEXBANK"></label>' +
         '<label class="f">Template (lines with no text)<input class="k-template" placeholder="{key}: {value}"></label>' +
         '<label class="f">Sort<select class="k-sort">' +
@@ -455,7 +580,7 @@ function feedCard(f){
         '<label class="f" title="Every line added to this feed scrolls for this long, then drops off. A bot can still send its own ttl per line.">Each new line lasts (min, 0 = forever)<input type="number" class="k-ttl" min="0" max="10080" step="any"></label>' +
         '<label class="f">Line color (blank = text color)<input class="k-color" placeholder="#ffd23f"></label>' +
       '</div>' +
-      '<div class="items-wrap"><table class="items"><thead><tr><th>Text</th><th>Key</th><th>Value</th><th>Color</th><th></th><th></th></tr></thead><tbody></tbody></table></div>' +
+      '<div class="items-wrap"><table class="items"><thead><tr><th title="Ticked lines scroll; unticked ones are hidden but kept">On</th><th>Text</th><th>Key</th><th>Value</th><th>Color</th><th></th><th></th></tr></thead><tbody></tbody></table></div>' +
       '<div class="row">' +
         '<button type="button" class="sec sm k-additem">+ Line</button>' +
         '<button type="button" class="sec sm k-paste">+ Paste lines</button>' +
@@ -487,8 +612,22 @@ function feedCard(f){
     '</div>';
   var q = function(sel){ return card.querySelector(sel); };
   function dirty(){ card.classList.add('is-dirty'); }
-  card.addEventListener('input', function(e){ if(!e.target.classList.contains('k-pastetext')) dirty(); });
+  card.addEventListener('input', function(e){
+    if(!e.target.classList.contains('k-pastetext') && !e.target.classList.contains('i-show')) dirty();
+  });
   card.addEventListener('change', function(e){
+    if(e.target.classList.contains('i-show')){
+      // hide / show one line. A saved line in a card with no other edits flips right
+      // away; otherwise it goes along with the rest when the feed is saved.
+      var tr = e.target.closest('tr'), on = e.target.checked;
+      tr.classList.toggle('hid', !on);
+      if(tr.dataset.id && !card.classList.contains('is-dirty')){
+        api('/ticker/api/feed/' + f.name + (on ? '/show' : '/hide'), {id: tr.dataset.id})
+          .then(function(){ toast(on ? 'Line scrolling again' : 'Line hidden (still saved)'); })
+          .catch(function(err){ toast(err.message); });
+      } else dirty();
+      return;
+    }
     if(e.target.classList.contains('k-enabled')){
       // On air flips immediately; it isn't an "edit"
       api('/ticker/api/feed/' + f.name + '/enable', {on: e.target.checked})
@@ -550,7 +689,11 @@ function fillCard(card, f){
   q('.nm').textContent = f.name;
   q('.k-enabled').checked = !!f.enabled;
   card.classList.toggle('off', !f.enabled);
-  q('.k-count').textContent = f.items.length + ' line' + (f.items.length === 1 ? '' : 's');
+  var nHid = f.items.filter(function(it){ return it.hidden; }).length;
+  q('.k-count').textContent = f.items.length + ' line' + (f.items.length === 1 ? '' : 's') +
+                              (nHid ? ' · ' + nHid + ' hidden' : '');
+  q('.k-ticker').dataset.want = f.ticker || '';
+  fillTickerSelect(q('.k-ticker'));
   q('.k-label').value = f.label || '';
   q('.k-template').value = f.template || '';
   q('.k-sort').value = f.sort || 'none';
@@ -580,7 +723,8 @@ function collectFeed(card){
       text: tr.querySelector('.i-text').value.trim(),
       key: tr.querySelector('.i-key').value.trim(),
       value: tr.querySelector('.i-value').value.trim(),
-      color: tr.querySelector('.i-color').value.trim()
+      color: tr.querySelector('.i-color').value.trim(),
+      hidden: !tr.querySelector('.i-show').checked
     };
     if(!it.text && !it.key && !it.value) return;
     if(tr.dataset.id) it.id = tr.dataset.id;
@@ -590,6 +734,7 @@ function collectFeed(card){
   var src = {};
   ['url','interval','path','key_field','value_field','text_field'].forEach(function(k){ src[k] = q('.s-' + k).value.trim(); });
   return {
+    ticker: q('.k-ticker').value,
     label: q('.k-label').value.trim(),
     template: q('.k-template').value || '{key}: {value}',
     sort: q('.k-sort').value,
@@ -654,7 +799,6 @@ async function pollStatus(){
     var s = await (await fetch('/ticker/api/status')).json();
     $('ov-pill').textContent = s.overlays + ' overlay' + (s.overlays === 1 ? '' : 's') + ' · ' + s.items + ' scrolling';
     $('ov-pill').className = 'pill ' + (s.overlays > 0 ? 'on' : '');
-    reflectVisible(s.visible);
   }catch(e){}
 }
 setInterval(pollStatus, 3000);
@@ -684,13 +828,23 @@ function renderApi(){
     '# a line can still send its own ttl, and ttl=0 on a line keeps just that one',
     'POST ' + b + '/feed/news   {"ttl":600}',
     '',
+    '# hide a line without losing it (it stays saved, it just stops scrolling) · bring it back',
+    'GET  ' + b + '/feed/balances/hide?key=bob        GET ' + b + '/feed/balances/show?key=bob',
+    'GET  ' + b + '/feed/news/hide?all=1              GET ' + b + '/feed/news/add?text=Later&hidden=1',
+    '',
     '# remove a line (by id, key or exact text) · clear · delete · on/off',
     'GET  ' + b + '/feed/balances/remove?key=bob',
     'GET  ' + b + '/feed/news/clear        GET ' + b + '/feed/news/delete',
     'GET  ' + b + '/feed/news/enable?on=0',
     '',
-    '# show / hide the whole ticker · read what is scrolling right now',
+    '# show / hide every ticker (or one: ?ticker=top) · read what is scrolling right now',
     'GET  ' + b + '/show    GET ' + b + '/hide    GET ' + b + '/items',
+    '',
+    '# several tickers: make one, move or turn it (it glides there), put a feed on it',
+    'GET  ' + b + '/ticker/top/set?box_y=0&box_h=6&copy=main',
+    'GET  ' + b + '/ticker/top/set?box_x=10&box_y=40&angle=-8',
+    'POST ' + b + '/feed/news   {"ticker":"top"}',
+    'GET  ' + b + '/say?text=Hello&ticker=top     GET ' + b + '/ticker/top/hide · show · delete',
     '',
     '# or write config/ticker_feeds.json directly; the overlay picks it up within a second'
   ].join('\n');
@@ -702,10 +856,7 @@ function connect(){
   var ws = new WebSocket(proto + '://' + location.host + '/ticker/ws/panel');
   ws.onmessage = function(e){
     var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
-    if(m.type === 'config'){
-      if(!CFG) loadConfig(m.config);        // load once; don't clobber edits in progress
-      else reflectVisible(m.config.visible);
-    }
+    if(m.type === 'config') onTickers(m.tickers);
     else if(m.type === 'feeds') onFeeds(m.feeds);
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };
@@ -723,25 +874,56 @@ renderGrid($('g-bar'), BAR_FIELDS);
   $(id).addEventListener('change', applySoon);
 });
 makeBox($('pl-box'), function(x,y,w,h){ PLACE.box_x=x; PLACE.box_y=y; PLACE.box_w=w; PLACE.box_h=h; syncGeo(); }, applyNow);
-['g-x','g-y','g-w','g-h'].forEach(function(id){
+['g-x','g-y','g-w','g-h','g-a','g-glide'].forEach(function(id){
   $(id).addEventListener('input', geoInput);
   $(id).addEventListener('blur', function(){ setTimeout(syncGeo, 0); });
 });
 document.querySelectorAll('[data-preset]').forEach(function(b){
   b.onclick = function(){
     var p = PRESETS[b.dataset.preset];
-    PLACE = {box_x:p.box_x, box_y:p.box_y, box_w:p.box_w, box_h:p.box_h};
+    if(typeof p === 'function') p = p();
+    PLACE = {box_x:p.box_x, box_y:p.box_y, box_w:p.box_w, box_h:p.box_h, angle:p.angle || 0, glide:PLACE.glide};
     placeBox();
     if(p.radius != null) setField('radius', {t:'num'}, p.radius);
     applyNow();
   };
 });
-$('btn-show').onclick = function(){ api('/ticker/api/show', {}).then(function(){ reflectVisible(true); }); };
-$('btn-hide').onclick = function(){ api('/ticker/api/hide', {}).then(function(){ reflectVisible(false); }); };
+$('btn-show').onclick = function(){ api('/ticker/api/ticker/' + SEL + '/show', {}).then(function(){ reflectVisible(true); }); };
+$('btn-hide').onclick = function(){ api('/ticker/api/ticker/' + SEL + '/hide', {}).then(function(){ reflectVisible(false); }); };
+$('tk-add').onclick = function(){
+  var name = $('tk-new').value.trim().toLowerCase();
+  if(!/^[a-z0-9_-]{1,40}$/.test(name)){ toast('Use 1–40 of a–z, 0–9, _ or -'); return; }
+  if(tk(name)){ toast(name + ' already exists'); return; }
+  // it starts with the look of the ticker being edited, level, on the other half of the screen
+  var cur = tk(SEL) || {box_y: 91, box_h: 7};
+  var h = Math.min(+cur.box_h || 7, 12);
+  var body = {copy: SEL, angle: 0, box_x: 0, box_w: 100, box_h: h, box_y: (+cur.box_y > 45 ? 0 : 100 - h), visible: true};
+  api('/ticker/api/ticker/' + name, body).then(function(d){
+    $('tk-new').value = ''; toast('Created ' + name);
+    if(!tk(name)) TKS.push(d.ticker);
+    selectTicker(name);
+  }).catch(function(err){ toast(err.message); });
+};
+$('tk-new').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('tk-add').click(); });
+var tkDelArmed = null;
+$('tk-del').onclick = function(){
+  var b = $('tk-del');
+  if(!tkDelArmed){
+    b.textContent = 'Click again to delete ' + SEL;
+    tkDelArmed = setTimeout(function(){ tkDelArmed = null; b.textContent = 'Delete ticker'; }, 3000);
+    return;
+  }
+  clearTimeout(tkDelArmed); tkDelArmed = null; b.textContent = 'Delete ticker';
+  clearTimeout(_applyT); _applyT = null;
+  var gone = SEL;
+  api('/ticker/api/ticker/' + gone + '/delete', {}).then(function(d){
+    toast('Deleted ' + gone + (d.moved_feeds.length ? '; its feeds moved to ' + d.to : ''));
+  }).catch(function(err){ toast(err.message); });
+};
 $('say-send').onclick = function(){
   var text = $('say-text').value.trim();
   if(!text){ toast('Type something first'); return; }
-  var body = {text: text, ttl: parseInt($('say-ttl').value, 10) || 0};
+  var body = {text: text, ttl: parseInt($('say-ttl').value, 10) || 0, ticker: $('say-ticker').value};
   if($('say-usecolor').checked) body.color = $('say-color').value;
   api('/ticker/api/say', body).then(function(){ $('say-text').value = ''; toast('Announced'); })
     .catch(function(err){ toast(err.message); });
@@ -751,17 +933,18 @@ $('new-feed').onclick = function(){
   var name = $('new-name').value.trim().toLowerCase();
   if(!/^[a-z0-9_-]{1,40}$/.test(name)){ toast('Use 1–40 of a–z, 0–9, _ or -'); return; }
   if(CARDS[name]){ toast(name + ' already exists'); return; }
-  api('/ticker/api/feed/' + name, {items: []}).then(function(){ $('new-name').value = ''; toast('Created ' + name); })
+  api('/ticker/api/feed/' + name, {items: [], ticker: SEL}).then(function(){ $('new-name').value = ''; toast('Created ' + name); })
     .catch(function(err){ toast(err.message); });
 };
 $('new-name').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('new-feed').click(); });
 $('copy-overlay').onclick = function(){ copyText(ORIGIN + '/ticker/overlay'); };
+$('copy-one').onclick = function(){ copyText($('u-one').href); };
 $('u-overlay').textContent = ORIGIN + '/ticker/overlay';
 $('u-overlay').href = ORIGIN + '/ticker/overlay';
 $('preview').src = '/ticker/overlay?preview=1';
 renderApi();
 
-fetch('/ticker/api/config').then(function(r){ return r.json(); }).then(function(cfg){ if(!CFG) loadConfig(cfg); });
+fetch('/ticker/api/tickers').then(function(r){ return r.json(); }).then(function(d){ if(!TKS.length) onTickers(d.tickers); });
 connect();
 pollStatus();
 </script></body></html>

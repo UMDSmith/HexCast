@@ -49,6 +49,7 @@ from pathlib import Path
 import uvicorn
 from hexcast_core import Installer, PluginHost, PluginService, build_router
 from hexcast_core import backgrounds as overlay_backgrounds
+from hexcast_core import clipsheet
 from hexcast_core import memory as memory_page
 from hexcast_core import migrate as plugin_migrate
 from hexcast_core import quicktime
@@ -57,7 +58,7 @@ from hexcast_core.api import check_same_origin
 from hexcast_core import sockets
 from hexcast_core.staticfiles import RevalidatingStaticFiles
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
@@ -339,6 +340,21 @@ def get_duration(path: Path) -> float | None:
     return val
 
 
+STATIC_IMAGE_SECS = 4.0          # how long the overlay shows a picture with no end set (STATIC_IMAGE_MS there)
+
+
+def play_length(path: Path, start: float = 0.0, end: float | None = None) -> float | None:
+    """How many seconds one play of this clip lasts on the overlay, with its trim window - what a caller waits
+    to play something right after it. None when it cannot be told (no ffprobe, an unreadable file)."""
+    start = float(start or 0.0)
+    if path.suffix.lower() in IMAGE_EXTS | ANIMATED_IMAGE_EXTS:      # shown as a picture: its window, or the fallback
+        return round(max(0.1, float(end) - start), 3) if end is not None else STATIC_IMAGE_SECS
+    if end is not None:
+        return round(max(0.0, float(end) - start), 3)
+    dur = get_duration(path)
+    return round(max(0.0, dur - start), 3) if dur else None
+
+
 def check_ffmpeg() -> bool:
     try:
         subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5)
@@ -364,6 +380,88 @@ def has_audio_stream(path: Path) -> bool:
         return r.returncode == 0 and r.stdout.strip() == "audio"
     except (subprocess.SubprocessError, OSError):
         return False
+
+
+# ---- a new clip's starting settings ---------------------------------------
+# A clip with no settings file yet is a new one, and gets one written the first time it is listed:
+# a sound starts at half volume (a raw sound file is usually far louder than the stream), and a
+# video, GIF or picture that would come out bigger than the screen at the usual 3x starts at the
+# size that just fills the screen instead. From there the editor (or the settings sheet) takes over.
+NEW_AUDIO_VOLUME = 0.5
+# Clips that were already here before Hexcast did this keep playing exactly as they did: the first
+# start writes their old defaults (3x, full volume) into a settings file, and leaves this mark.
+MEDIA_MARK = MEDIA_DIR / ".hexcast-media.json"
+
+
+def media_size(path: Path) -> tuple[int, int] | None:
+    """Width and height of a video / GIF / picture in pixels (ffprobe), or None when it cannot be
+    read - no ffmpeg, or a file that is still being copied in."""
+    if not HAS_FFMPEG:
+        return None
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(path)],
+            timeout=5, capture_output=True, text=True,
+        )
+        m = re.match(r"(\d+)x(\d+)", r.stdout.strip()) if r.returncode == 0 else None
+        if m and int(m.group(1)) > 0 and int(m.group(2)) > 0:
+            return int(m.group(1)), int(m.group(2))
+    except (subprocess.SubprocessError, OSError):
+        pass
+    return None
+
+
+def fit_scale(width: int, height: int) -> float:
+    """The scale a new clip starts at: the usual one, or - when that is bigger than the screen - the
+    one at which it fills the screen (touching two edges, nothing cut off)."""
+    fill = min(CANVAS_W / width, CANVAS_H / height)
+    return max(0.05, min(DEFAULT_SCALE, int(fill * 100) / 100))
+
+
+def give_starting_settings(path: Path, kind: str) -> bool:
+    """Write a new clip's first settings file. False when it has to wait: a video that cannot be
+    measured yet (still being copied in) is tried again on the next scan."""
+    if kind == "audio":
+        data = {"volume": NEW_AUDIO_VOLUME}
+    else:
+        size = media_size(path)
+        if size is None:
+            return False
+        data = {"x": DEFAULT_X, "y": DEFAULT_Y, "scale": fit_scale(*size)}
+    try:
+        write_sidecar(path, data)
+    except OSError as e:
+        log.warning("could not write the starting settings of %s: %s", path.name, e)
+        return False
+    return True
+
+
+def _clip_files(dir_: Path, exts: set[str]) -> list[Path]:
+    if not dir_.exists():
+        return []
+    return [p for p in dir_.iterdir()
+            if p.is_file() and p.suffix.lower() in exts and not p.name.endswith(".poster.jpg")]
+
+
+def keep_old_clips_as_they_are():
+    """Once per media folder: the clips that are already there and have no settings file get one with
+    the defaults they have been playing with, so only clips added from now on get the new start."""
+    if MEDIA_MARK.exists():
+        return
+    try:
+        for p in _clip_files(AUDIO_DIR, AUDIO_EXTS):
+            if not p.with_suffix(".json").exists():
+                write_sidecar(p, {"volume": 1.0})
+        for p in _clip_files(VIDEO_DIR, VIDEO_EXTS):
+            if not p.with_suffix(".json").exists():
+                write_sidecar(p, {"x": DEFAULT_X, "y": DEFAULT_Y, "scale": DEFAULT_SCALE})
+        MEDIA_MARK.write_text(json.dumps({"new_clip_settings": 1}))
+    except OSError as e:
+        log.warning("could not prepare the media folder for new-clip settings: %s", e)
+
+
+keep_old_clips_as_they_are()
 
 
 def ensure_poster(media_path: Path) -> Path | None:
@@ -517,6 +615,8 @@ def scan() -> dict:
             if p.suffix.lower() in quicktime.ALL_EXTS:
                 qt_converter.offer(p)             # listed as it is until its conversion is done
             entry = {"name": p.stem, "file": p.name, "url": f"{url_prefix}/{p.name}"}
+            if not p.with_suffix(".json").exists():      # a new clip: see give_starting_settings
+                give_starting_settings(p, "video" if visual else "audio")
             sc = read_sidecar(p)
             if visual:
                 entry["pos"] = {"x": sc["x"], "y": sc["y"], "scale": sc["scale"]}
@@ -777,6 +877,7 @@ async def _broadcast_trigger(payload: dict) -> dict:
     correctly mute silent clips, and enforces per-clip cooldown if cooldown_ms > 0."""
     t = payload.get("type")
     url = payload.get("url", "")
+    length = None
     query = payload.pop("attach_query", None)        # a play call's own say about the lock (see ATTACH_QUERY)
     if "attach" in payload:
         payload["attach"] = parse_attach(payload["attach"])
@@ -834,6 +935,11 @@ async def _broadcast_trigger(payload: dict) -> dict:
                 payload.setdefault("start", sc["start"])
                 if sc["end"] is not None:
                     payload.setdefault("end", sc["end"])
+                if not payload.get("loop"):
+                    try:
+                        length = play_length(path, payload.get("start") or 0.0, payload.get("end"))
+                    except (TypeError, ValueError):
+                        length = None
 
     targets, attached = _overlay_targets(payload)
     dead = set()
@@ -848,6 +954,8 @@ async def _broadcast_trigger(payload: dict) -> dict:
     out = {"ok": True, "delivered": len(targets) - len(dead)}
     if attached is not None:
         out["attached"] = attached              # a clip locked to an avatar: was that avatar on an open overlay?
+    if length is not None:
+        out["length"] = length                  # seconds this play lasts (not a looping one): for "then play the next"
     return out
 
 
@@ -878,8 +986,12 @@ async def api_root():
         "list":          "GET /api/list",
         "play_by_name":  "GET|POST /api/play/{name}",
         "play_by_kind":  "GET|POST /api/play/{kind}/{name}    (kind = audio|video)",
+        "play_answer":   "{ok, delivered: overlays that got it, length: seconds this play lasts (when known; not for a loop), "
+                         "suppressed + next_in_ms: still in its cooldown}",
         "stop_all":      "GET|POST /api/stop",
         "stop_one":      "GET|POST /api/stop/{name}    (every playing copy of that clip, on the Soundboard overlay)",
+        "settings_sheet": "GET /api/clips/sheet (every clip's settings as a CSV sheet) | POST /api/clips/sheet (the CSV as the "
+                          "body or the form field 'file': saves the settings of the clips it lists)",
         "memory":        "GET /api/memory    (read-only: memory in use, its history, and each module's share, tasks and "
                          "websockets - what the /memory page shows)",
         "position_override (video)":   "?x=50&y=50&scale=2",
@@ -1061,6 +1173,10 @@ async def set_position(payload: dict):
     # manually here. Without this, re-opening the editor can show stale values when
     # something else causes a watcher event between save and re-open.
     reindex()
+    if payload.get("reset"):
+        # (the reindex gave it a new clip's starting settings: the editor shows those)
+        sc = read_sidecar(path)
+        return {"ok": True, "settings": {k: sc[k] for k in ("x", "y", "scale", "volume", "start", "end", "cooldown_ms")}}
     return {"ok": True}
 
 
@@ -1092,12 +1208,145 @@ async def set_attach(payload: dict):
         data["attach"] = lock
     else:
         data.pop("attach", None)
-    if data:
-        write_sidecar(path, data)
-    elif sidecar.exists():
-        sidecar.unlink()
+    if data or sidecar.exists():
+        write_sidecar(path, data)                  # (an empty one stays: a clip with no file at all is a new clip)
     reindex()
     return {"ok": True, "attach": lock}
+
+
+# ---- the settings sheet ----------------------------------------------------
+# Every clip's settings as one CSV file, and reading one back: see hexcast_core/clipsheet.py.
+SHEET_DEFAULTS = {"x": DEFAULT_X, "y": DEFAULT_Y, "scale": DEFAULT_SCALE, "volume": 1.0, "start": 0.0, "end": None,
+                  "cooldown_ms": 0, "chroma": None, "attach": None}
+SHEET_MAX_BYTES = 8 * 1024 * 1024
+
+
+def sidecar_data(kind: str, has_audio: bool, v: dict) -> dict:
+    """A clip's settings (all of read_sidecar's keys) -> what goes into its settings file: only the
+    keys that mean something for this kind of clip, and no key that is at its default."""
+    if kind == "audio":
+        data: dict = {"volume": float(v["volume"])}
+    else:
+        data = {"x": float(v["x"]), "y": float(v["y"]), "scale": float(v["scale"])}
+        if has_audio:
+            data["volume"] = float(v["volume"])
+        if v.get("chroma"):
+            data["chroma"] = v["chroma"]
+        if v.get("attach"):
+            data["attach"] = v["attach"]
+    start = float(v.get("start") or 0.0)
+    if start > 0:
+        data["start"] = start
+    end = v.get("end")
+    if end is not None and float(end) > start:
+        data["end"] = float(end)
+    cooldown = int(v.get("cooldown_ms") or 0)
+    if cooldown > 0:
+        data["cooldown_ms"] = cooldown
+    return data
+
+
+def apply_sheet(rows: list[dict]) -> dict:
+    """Write the rows of a settings sheet (clipsheet.parse) into the clips' settings files. A row for a
+    clip that is not here is skipped and reported; a clip with no row is left alone."""
+    by_file: dict[tuple[str, str], dict] = {}
+    by_name: dict[tuple[str, str], dict] = {}
+    for kind in ("audio", "video"):
+        for e in index.get(kind, []):
+            by_file[(kind, e["file"].lower())] = e
+            by_name.setdefault((kind, e["name"].lower()), e)
+    updated = unchanged = 0
+    skipped: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        name = row["file"].lower()
+        kinds = [row["kind"]] if row["kind"] else ["audio", "video"]
+        found = [(k, by_file[(k, name)]) for k in kinds if (k, name) in by_file] \
+            or [(k, by_name[(k, Path(name).stem)]) for k in kinds if (k, Path(name).stem) in by_name] \
+            or [(k, by_name[(k, name)]) for k in kinds if (k, name) in by_name]
+        if not found:
+            skipped.append({"line": row["line"], "file": row["file"], "why": "no clip with this name on the Soundboard"})
+            continue
+        if len(found) > 1:
+            skipped.append({"line": row["line"], "file": row["file"], "why": "a sound and a video both have this name: fill in the kind column"})
+            continue
+        kind, entry = found[0]
+        path = dir_for_kind(kind) / entry["file"]
+        vals = read_sidecar(path)
+        why = ""
+        for key, value in row["set"].items():
+            if kind == "audio" and key in ("x", "y", "scale", "chroma", "attach"):
+                continue
+            if key == "attach" and value is not None:
+                value = parse_attach(value)
+                if value is None:
+                    why = "lock_avatar is not the name of an avatar (lowercase letters, digits, _ and -)"
+                    break
+            vals[key] = SHEET_DEFAULTS[key] if value is None else value
+        if why:
+            skipped.append({"line": row["line"], "file": row["file"], "why": why})
+            continue
+        data = sidecar_data(kind, kind == "audio" or bool(entry.get("has_audio")), vals)
+        sidecar = path.with_suffix(".json")
+        try:
+            old = json.loads(sidecar.read_text()) if sidecar.exists() else None
+        except (OSError, ValueError):
+            old = None
+        seen.add((kind, entry["file"]))
+        if old == data:
+            unchanged += 1
+            continue
+        try:
+            write_sidecar(path, data)
+        except OSError as e:
+            skipped.append({"line": row["line"], "file": row["file"], "why": f"could not save: {e}"})
+            continue
+        updated += 1
+    total = len(index.get("audio", [])) + len(index.get("video", []))
+    if updated:
+        reindex()
+    return {"ok": True, "updated": updated, "unchanged": unchanged, "skipped": skipped,
+            "not_in_sheet": max(0, total - len(seen))}
+
+
+@app.get("/api/clips/sheet")
+async def clips_sheet_export():
+    """Every clip's settings as a CSV sheet (one row per clip) - for a spreadsheet program, or as a backup."""
+    clips = []
+    for kind in ("audio", "video"):
+        for e in index.get(kind, []):
+            sc = read_sidecar(dir_for_kind(kind) / e["file"])
+            clips.append({**sc, "kind": kind, "file": e["file"], "duration": e.get("duration"),
+                          "has_audio": kind == "audio" or bool(e.get("has_audio"))})
+    body = "\ufeff" + clipsheet.to_csv(clips)        # (the mark makes Excel read the names as UTF-8)
+    return Response(content=body.encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="hexcast-clip-settings.csv"',
+                             "Cache-Control": "no-store"})
+
+
+@app.post("/api/clips/sheet")
+async def clips_sheet_import(request: Request):
+    """Read a settings sheet back: the file as a form upload (field `file`) or as the request body.
+    Every settings column the sheet has is saved for every clip it lists (an empty cell = that
+    setting's default); a column it does not have, and a clip it does not list, stay as they are.
+    Answers {updated, unchanged, skipped: [{line, file, why}], not_in_sheet}."""
+    if "multipart/form-data" in request.headers.get("content-type", ""):
+        upload_ = (await request.form()).get("file")
+        raw = await upload_.read() if hasattr(upload_, "read") else b""
+    else:
+        raw = await request.body()
+    if not raw:
+        raise HTTPException(400, "no sheet sent (a CSV file, as the form field 'file' or as the body)")
+    if len(raw) > SHEET_MAX_BYTES:
+        raise HTTPException(413, "the sheet is too big")
+    try:
+        rows, problems = clipsheet.parse(clipsheet.decode(raw))
+    except clipsheet.SheetError as e:
+        raise HTTPException(400, str(e))
+    out = await asyncio.to_thread(apply_sheet, rows)
+    out["skipped"] = sorted(problems + out["skipped"], key=lambda x: x["line"])
+    log.info("settings sheet: %d updated, %d unchanged, %d skipped", out["updated"], out["unchanged"], len(out["skipped"]))
+    return out
 
 
 @app.post("/rename")

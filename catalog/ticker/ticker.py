@@ -6,8 +6,10 @@ A Hexcast plugin (see plugin.py): install it from the + tab and it adds:
     http://localhost:4747/ticker          -> control panel (content + style + placement)
     http://localhost:4747/ticker/overlay  -> OBS browser source
 
-A news-style scrolling ticker you place anywhere on a scaled 1920x1080 stage.
-What scrolls is a list of named **feeds**, each a list of items:
+A news-style scrolling ticker you place anywhere on a scaled 1920x1080 stage - or
+several of them: each **ticker** is a bar with its own spot, angle and look, and
+each feed scrolls on the ticker it names. What scrolls is a list of named
+**feeds**, each a list of items:
 
   * The panel edits them by hand.
   * A bot writes them over HTTP - replace a whole feed, or add / upsert / remove
@@ -20,6 +22,9 @@ What scrolls is a list of named **feeds**, each a list of items:
 Items can expire (`ttl` seconds), and a feed can give every new line a default
 lifetime (its own `ttl`, e.g. 600 = each new line scrolls for 10 minutes). The overlay pulls the next item from the live
 list as each one scrolls off, so updates land mid-scroll without a jump.
+
+A line can also be **hidden**: it stays saved in its feed but does not scroll, until
+something shows it again (`/feed/{name}/hide`, `/feed/{name}/show`).
 """
 
 from __future__ import annotations
@@ -70,6 +75,22 @@ def _read_static(name: str) -> str:
 # style config
 # --------------------------------------------------------------------------
 
+NAME_RE = re.compile(r"^[a-z0-9_-]{1,40}$")     # ticker and feed names
+
+
+def _norm_name(name: Any) -> str | None:
+    n = str(name or "").strip().lower()
+    return n if NAME_RE.match(n) else None
+
+
+def _truthy(v: Any, default: bool = True) -> bool:
+    if v is None or v == "":
+        return default
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
 DEFAULT_CONFIG: dict[str, Any] = {
     # --- behaviour ---
     "visible": True,               # master show/hide (also /ticker/api/show|hide)
@@ -116,8 +137,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     # --- placement (percentages on the 1920x1080 stage) ---
     # floats, so small drags aren't truncated to whole percents on save
+    # The box is the bar before it is turned; `angle` then turns it about its centre
+    # (90 = reading top to bottom), so a turned bar can have a box that starts off stage.
     "box_x": 0.0, "box_y": 91.0, "box_w": 100.0, "box_h": 7.0,
+    "angle": 0.0,                  # degrees clockwise, -180..180
+    "glide": 0.5,                  # seconds a move / turn / resize takes on the overlay (0 = snap)
 }
+
+MAIN = "main"                      # the name an old single-ticker config gets
+MAX_TICKERS = 12
 
 _CHOICES = {
     "direction": ("left", "right"),
@@ -158,44 +186,80 @@ def _clean_config(cfg: dict) -> dict:
     out["opacity"] = max(0.0, min(1.0, out["opacity"]))
     out["bg_opacity"] = max(0.0, min(1.0, out["bg_opacity"]))
     for k in ("box_x", "box_y"):
-        out[k] = round(max(0.0, min(100.0, out[k])), 2)
-    for k in ("box_w", "box_h"):
-        out[k] = round(max(1.0, min(100.0, out[k])), 2)
+        out[k] = round(max(-200.0, min(200.0, out[k])), 2)
+    out["box_w"] = round(max(1.0, min(300.0, out["box_w"])), 2)
+    out["box_h"] = round(max(1.0, min(100.0, out["box_h"])), 2)
+    a = out["angle"] if out["angle"] == out["angle"] else 0.0      # NaN -> 0
+    a = (a + 180.0) % 360.0 - 180.0
+    out["angle"] = round(180.0 if a == -180.0 and out["angle"] > 0 else a, 2)
+    out["glide"] = round(max(0.0, min(10.0, out["glide"])), 2)
     return out
 
 
-def load_config() -> dict:
-    raw = {}
+def _clean_ticker(raw: dict, name: str) -> dict:
+    """One ticker: its name first, then every style key."""
+    return {"name": name, **_clean_config(raw)}
+
+
+def _clean_tickers(raw: Any) -> list[dict]:
+    """The saved file -> the list of tickers. A file from before 1.1 is one flat
+    set of style keys: that becomes the single ticker `main`."""
+    lst = raw.get("tickers") if isinstance(raw, dict) else None
+    if not isinstance(lst, list):
+        lst = [{**raw, "name": MAIN}] if isinstance(raw, dict) else []
+    out, seen = [], set()
+    for t in lst[:MAX_TICKERS]:
+        if not isinstance(t, dict):
+            continue
+        name = _norm_name(t.get("name"))
+        if name and name not in seen:
+            seen.add(name)
+            out.append(_clean_ticker(_deep_merge(DEFAULT_CONFIG, t), name))
+    return out or [_clean_ticker(DEFAULT_CONFIG, MAIN)]
+
+
+def load_config() -> list[dict]:
+    raw: Any = {}
     if CONFIG_PATH.exists():
         try:
             raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         except Exception:
             raw = {}
-    return _clean_config(_deep_merge(DEFAULT_CONFIG, raw))
+    return _clean_tickers(raw)
 
 
-def save_config(cfg: dict) -> dict:
-    clean = _clean_config(cfg)
-    CONFIG_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
-    return clean
+def save_config() -> None:
+    CONFIG_PATH.write_text(json.dumps({"tickers": TICKERS}, indent=2), encoding="utf-8")
 
 
-CONFIG = load_config()
+def _ticker(name: Any) -> dict | None:
+    """A ticker by name; no name (None / "") means the first one."""
+    if name is None or str(name).strip() == "":
+        return TICKERS[0]
+    n = _norm_name(name)
+    for t in TICKERS:
+        if t["name"] == n:
+            return t
+    return None
+
+
+TICKERS: list[dict] = load_config()
 
 
 # --------------------------------------------------------------------------
 # feeds
 # --------------------------------------------------------------------------
-# A feed: {"name", "label", "enabled", "color", "template", "sort", "limit",
+# A feed: {"name", "ticker" (the ticker it scrolls on, "" = the first one),
+#          "label", "enabled", "color", "template", "sort", "limit",
 #          "ttl" (seconds each new line lasts, 0 = forever),
 #          "source": {...}, "items": [item, ...]}
-# An item: {"id", "text", "key", "value", "color", "expires_at"}
+# An item: {"id", "text", "key", "value", "color", "hidden", "expires_at"}
+#   - a `hidden` item stays saved but does not scroll, and does not expire while hidden.
 #   - explicit `text` is shown as-is; otherwise the feed's `template` is filled
 #     from {key} / {value} / {text} (default "{key}: {value}").
 #   - items with a `key` are unique within their feed: writing the same key again
 #     updates that item in place.
 
-NAME_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 MAX_ITEMS = 500
 MAX_TEXT = 300
 SORTS = ("none", "value_desc", "value_asc", "key", "newest")
@@ -219,11 +283,6 @@ _LOCK = asyncio.Lock()
 
 def _now() -> float:
     return time.time()
-
-
-def _norm_name(name: Any) -> str | None:
-    n = str(name or "").strip().lower()
-    return n if NAME_RE.match(n) else None
 
 
 def _new_id() -> str:
@@ -269,12 +328,15 @@ def _norm_item(raw: Any) -> dict | None:
         exp = float(exp) if exp is not None else None
     except (TypeError, ValueError):
         exp = None
+    hidden = raw.get("hidden")
     out = {
         "id": str(raw.get("id") or _new_id())[:16],
         "text": text,
         "key": key,
         "value": value,
         "color": str(raw.get("color") or "").strip()[:32],
+        # None = "not said": a bulk write then keeps what the line had (see _stamp_lifetimes)
+        "hidden": None if hidden is None or hidden == "" else _truthy(hidden),
         "expires_at": exp,
         "added_at": float(raw.get("added_at") or _now()),
     }
@@ -326,6 +388,7 @@ def _norm_feed(raw: dict, name: str | None = None) -> dict | None:
         items.append(n)
     return {
         "name": name,
+        "ticker": _norm_name(raw.get("ticker")) or "",
         "label": str(raw.get("label") or "").strip()[:60],
         "enabled": bool(raw.get("enabled", True)),
         "color": str(raw.get("color") or "").strip()[:32],
@@ -341,7 +404,9 @@ def _norm_feed(raw: dict, name: str | None = None) -> dict | None:
 def _stamp_lifetimes(new: dict, old: dict | None, stamp: bool = True) -> None:
     """After a bulk write (panel save, items/values post, URL poll, file edit): lines
     that were already in the feed keep their id and expiry; lines that are new get
-    the feed's default lifetime (`ttl` seconds, 0 = forever) unless they carry their own."""
+    the feed's default lifetime (`ttl` seconds, 0 = forever) unless they carry their own.
+    A line that does not say whether it is hidden stays as it was; a hidden line has no
+    expiry, and one that has just been shown again starts its lifetime afresh."""
     prev_ids: dict[str, dict] = {}
     prev_keys: dict[str, dict] = {}
     for it in (old or {}).get("items") or []:
@@ -353,8 +418,15 @@ def _stamp_lifetimes(new: dict, old: dict | None, stamp: bool = True) -> None:
     for it in new["items"]:
         forever = it.pop("_forever", False)
         prev = prev_ids.get(it["id"]) or (prev_keys.get(it["key"]) if it["key"] else None)
-        if prev is not None and prev["id"] not in used:
+        known = prev is not None and prev["id"] not in used
+        if it.get("hidden") is None:
+            it["hidden"] = bool(prev.get("hidden")) if known else False
+        shown_again = known and bool(prev.get("hidden")) and not it["hidden"]
+        if known:
             it["id"] = prev["id"]            # same line, so the overlay doesn't treat it as brand new
+        if it["hidden"]:
+            it["expires_at"] = None
+        elif known and not shown_again:
             if it["expires_at"] is None and not forever:
                 it["expires_at"] = prev["expires_at"]
         elif stamp and it["expires_at"] is None and not forever and new.get("ttl"):
@@ -390,7 +462,8 @@ def _display(feed: dict, item: dict) -> str:
 
 
 def _sorted_items(feed: dict) -> list[dict]:
-    items = list(feed["items"])
+    """The feed's lines that can scroll (hidden ones left out), sorted, then cut to its limit."""
+    items = [it for it in feed["items"] if not it.get("hidden")]
     s = feed["sort"]
 
     def num(it):
@@ -410,12 +483,21 @@ def _sorted_items(feed: dict) -> list[dict]:
     return items
 
 
-def render_feeds() -> list[dict]:
-    """What the overlay scrolls: enabled feeds with their display lines, in order."""
+def _ticker_of(feed: dict) -> str:
+    """The ticker a feed scrolls on: the one it names, or the first if that one is gone."""
+    return (_ticker(feed.get("ticker")) or TICKERS[0])["name"]
+
+
+def render_feeds(ticker: str | None = None) -> list[dict]:
+    """What the overlay scrolls: enabled feeds with their display lines, in order
+    (every ticker's, each feed saying which ticker it is on - or just one ticker's)."""
     out = []
     now = _now()
     for f in FEEDS:
         if not f["enabled"]:
+            continue
+        on = _ticker_of(f)
+        if ticker is not None and on != ticker:
             continue
         lines = []
         for it in _sorted_items(f):
@@ -425,13 +507,14 @@ def render_feeds() -> list[dict]:
             if text:
                 lines.append({"id": it["id"], "text": text, "color": it["color"] or f["color"]})
         if lines:
-            out.append({"name": f["name"], "label": f["label"], "color": f["color"], "items": lines})
+            out.append({"name": f["name"], "ticker": on, "label": f["label"], "color": f["color"],
+                        "items": lines})
     return out
 
 
 def _public_feed(f: dict) -> dict:
     st = _SOURCE_STATE.get(f["name"]) or {}
-    return {**f, "source_status": {k: st.get(k) for k in ("last_ok", "last_error", "count")}
+    return {**f, "ticker": _ticker_of(f), "source_status": {k: st.get(k) for k in ("last_ok", "last_error", "count")}
             if f["source"]["url"] else None,
             "rendered": [_display(f, it) for it in _sorted_items(f)]}
 
@@ -513,7 +596,7 @@ class Hub:
             group.discard(ws)
 
     async def broadcast_config(self) -> None:
-        msg = {"type": "config", "config": CONFIG}
+        msg = {"type": "config", "tickers": TICKERS}
         await self._send(self.overlay, msg)
         await self._send(self.panel, msg)
 
@@ -710,14 +793,6 @@ async def _params(request: Request) -> dict:
     return out
 
 
-def _truthy(v: Any, default: bool = True) -> bool:
-    if v is None or v == "":
-        return default
-    if isinstance(v, bool):
-        return v
-    return str(v).strip().lower() in ("1", "true", "yes", "on")
-
-
 def _err(msg: str, code: int = 400, **extra) -> JSONResponse:
     return JSONResponse({"ok": False, "error": msg, **extra}, status_code=code)
 
@@ -727,7 +802,37 @@ def _bad_name(name: str) -> JSONResponse:
                 detail="feed names are 1-40 chars of a-z, 0-9, _ or -", name=name)
 
 
-FEED_FIELDS = ("label", "enabled", "color", "template", "sort", "limit", "ttl", "source")
+def _no_ticker(name: Any) -> JSONResponse:
+    return _err("no_such_ticker", 404, name=str(name), tickers=[t["name"] for t in TICKERS])
+
+
+def _names(p: dict, one: str, many: str) -> set[str]:
+    """`key=alice`, `keys=alice,bob` or "keys": ["alice", "bob"] -> the set of them."""
+    out: set[str] = set()
+    if p.get(one) not in (None, ""):
+        out.add(str(p[one]).strip())
+    v = p.get(many)
+    if isinstance(v, str):
+        v = v.split(",")
+    for x in v if isinstance(v, (list, tuple)) else []:
+        if str(x).strip():
+            out.add(str(x).strip())
+    return out
+
+
+def _matcher(p: dict, allow_all: bool = False):
+    """Which lines a call means: by id(s), key(s) or exact text (any that match) - or
+    every line with all=1 where that is allowed. None when the call names nothing."""
+    ids, keys = _names(p, "id", "ids"), _names(p, "key", "keys")
+    text = str(p.get("text") or "").strip()
+    if allow_all and _truthy(p.get("all"), False):
+        return lambda it: True
+    if not (ids or keys or text):
+        return None
+    return lambda it: it["id"] in ids or (it["key"] and it["key"] in keys) or (text and it["text"] == text)
+
+
+FEED_FIELDS = ("ticker", "label", "enabled", "color", "template", "sort", "limit", "ttl", "source")
 
 
 # --------------------------------------------------------------------------
@@ -755,58 +860,177 @@ async def overlay():
 async def api_status():
     ensure_started()
     rendered = render_feeds()
+    per = {t["name"]: 0 for t in TICKERS}
+    for f in rendered:
+        per[f["ticker"]] += len(f["items"])
     return {
         "connected": True,
         "overlays": HUB.overlay_count(),
-        "visible": CONFIG["visible"],
+        "visible": any(t["visible"] for t in TICKERS),
         "feeds": len(FEEDS),
         "items": sum(len(f["items"]) for f in rendered),
+        "hidden": sum(1 for f in FEEDS for it in f["items"] if it.get("hidden")),
         "scrolling": [f["name"] for f in rendered],
+        "tickers": [{"name": t["name"], "visible": t["visible"], "items": per[t["name"]]} for t in TICKERS],
     }
 
 
+async def _config_changed() -> None:
+    save_config()
+    await HUB.broadcast_config()
+
+
+def _set_ticker(t: dict, incoming: dict) -> dict:
+    """Merge style keys into a ticker in place (unknown keys are dropped, the name stays)."""
+    clean = _clean_ticker({**t, **incoming}, t["name"])
+    TICKERS[TICKERS.index(t)] = clean
+    return clean
+
+
 @router.get("/api/config")
-async def api_get_config():
+async def api_get_config(ticker: str = ""):
+    """One ticker's settings - the first ticker's unless `?ticker=` names another."""
     ensure_started()
-    return CONFIG
+    t = _ticker(ticker)
+    return t if t else _no_ticker(ticker)
 
 
 @router.post("/api/config")
 async def api_set_config(request: Request):
-    global CONFIG
     ensure_started()
     incoming = await request.json()
     if not isinstance(incoming, dict):
         return _err("expected a JSON object")
-    CONFIG = save_config({**CONFIG, **incoming})
-    await HUB.broadcast_config()
-    return {"ok": True, "config": CONFIG}
+    name = request.query_params.get("ticker") or incoming.get("ticker")
+    t = _ticker(name)
+    if not t:
+        return _no_ticker(name)
+    t = _set_ticker(t, incoming)
+    await _config_changed()
+    return {"ok": True, "config": t}
 
 
-async def _set_visible(on: bool) -> dict:
-    global CONFIG
-    CONFIG = save_config({**CONFIG, "visible": on})
-    await HUB.broadcast_config()
-    return {"ok": True, "visible": on}
+@router.get("/api/tickers")
+async def api_tickers():
+    ensure_started()
+    return {"ok": True, "tickers": TICKERS}
+
+
+@router.get("/api/ticker/{name}")
+async def api_get_ticker(name: str):
+    ensure_started()
+    t = _ticker(name)
+    return {"ok": True, "ticker": t} if t else _no_ticker(name)
+
+
+async def _put_ticker(name: str, p: dict) -> JSONResponse | dict:
+    n = _norm_name(name)
+    if not n:
+        return _err("bad_ticker_name", 400,
+                    detail="ticker names are 1-40 chars of a-z, 0-9, _ or -", name=name)
+    t = _ticker(n)
+    created = t is None
+    if created:
+        if len(TICKERS) >= MAX_TICKERS:
+            return _err("too_many_tickers", detail=f"at most {MAX_TICKERS} tickers")
+        look = _ticker(p["copy"]) if p.get("copy") else None      # start from another ticker's look
+        if p.get("copy") and not look:
+            return _no_ticker(p["copy"])
+        t = _clean_ticker(look or DEFAULT_CONFIG, n)
+        TICKERS.append(t)
+    t = _set_ticker(t, p)
+    await _config_changed()
+    if created:
+        await HUB.broadcast_feeds()
+    return {"ok": True, "created": created, "ticker": t}
+
+
+@router.api_route("/api/ticker/{name}", methods=["POST", "PUT"])
+async def api_put_ticker(name: str, request: Request):
+    """Create a ticker, or change one: any style keys (box_x, box_y, box_w, box_h, angle,
+    speed, colours ...). Keys you leave out are kept. `copy` = another ticker's name starts
+    a NEW ticker with that one's look."""
+    ensure_started()
+    return await _put_ticker(name, await _params(request))
+
+
+@router.api_route("/api/ticker/{name}/set", methods=["GET", "POST"])
+async def api_set_ticker(name: str, request: Request):
+    """The same, for bots that can only fetch URLs: /ticker/set?box_y=10&angle=-4."""
+    ensure_started()
+    return await _put_ticker(name, await _params(request))
+
+
+@router.api_route("/api/ticker/{name}/delete", methods=["GET", "POST", "DELETE"])
+async def api_delete_ticker(name: str):
+    """Remove a ticker. Its feeds are kept and move to the first ticker."""
+    ensure_started()
+    t = _ticker(name) if _norm_name(name) else None
+    if not t:
+        return _no_ticker(name)
+    if len(TICKERS) == 1:
+        return _err("last_ticker", detail="there is always one ticker - hide it instead")
+    async with _LOCK:
+        TICKERS.remove(t)
+        moved = [f["name"] for f in FEEDS if f["ticker"] == t["name"]]
+        for f in FEEDS:
+            if f["ticker"] == t["name"]:
+                f["ticker"] = ""
+        await _config_changed()
+        await _changed()
+    return {"ok": True, "deleted": t["name"], "moved_feeds": moved, "to": TICKERS[0]["name"]}
+
+
+async def _set_visible(on: bool, name: Any = None) -> JSONResponse | dict:
+    """Show or hide one ticker - or, with no name, every ticker."""
+    if name in (None, ""):
+        which = list(TICKERS)
+    else:
+        t = _ticker(name)
+        if not t:
+            return _no_ticker(name)
+        which = [t]
+    for t in which:
+        _set_ticker(t, {"visible": on})
+    await _config_changed()
+    return {"ok": True, "visible": on, "tickers": [t["name"] for t in which]}
 
 
 @router.api_route("/api/show", methods=["GET", "POST"])
-async def api_show():
+async def api_show(request: Request):
     ensure_started()
-    return await _set_visible(True)
+    return await _set_visible(True, (await _params(request)).get("ticker"))
 
 
 @router.api_route("/api/hide", methods=["GET", "POST"])
-async def api_hide():
+async def api_hide(request: Request):
     ensure_started()
-    return await _set_visible(False)
+    return await _set_visible(False, (await _params(request)).get("ticker"))
+
+
+@router.api_route("/api/ticker/{name}/show", methods=["GET", "POST"])
+async def api_show_ticker(name: str):
+    ensure_started()
+    return await _set_visible(True, name)
+
+
+@router.api_route("/api/ticker/{name}/hide", methods=["GET", "POST"])
+async def api_hide_ticker(name: str):
+    ensure_started()
+    return await _set_visible(False, name)
 
 
 @router.get("/api/items")
-async def api_items():
-    """Exactly what is scrolling right now (enabled feeds, sorted, limited, unexpired)."""
+async def api_items(ticker: str = ""):
+    """Exactly what is scrolling right now (enabled feeds, sorted, limited, unexpired,
+    hidden lines left out) - on every ticker, or on the one `?ticker=` names."""
     ensure_started()
-    return {"ok": True, "visible": CONFIG["visible"], "feeds": render_feeds()}
+    if ticker:
+        t = _ticker(ticker)
+        if not t:
+            return _no_ticker(ticker)
+        return {"ok": True, "visible": t["visible"], "ticker": t["name"], "feeds": render_feeds(t["name"])}
+    return {"ok": True, "visible": any(t["visible"] for t in TICKERS), "feeds": render_feeds()}
 
 
 @router.get("/api/feeds")
@@ -882,6 +1106,8 @@ async def api_put_feed(name: str, request: Request):
     if not n:
         return _bad_name(name)
     p = await _params(request)
+    if p.get("ticker") and not _ticker(p["ticker"]):
+        return _no_ticker(p["ticker"])
     async with _LOCK:
         f = _feed(n)
         base = dict(f) if f else {"name": n}
@@ -926,12 +1152,17 @@ async def _add(name: str, p: dict, default_ttl: float | None = None,
     if not item:
         return _err("empty_item", detail="send text, or key and/or value")
     forever = item.pop("_forever", False)
+    on = None
+    if p.get("ticker"):
+        on = _ticker(p["ticker"])
+        if not on:
+            return _no_ticker(p["ticker"])
     async with _LOCK:
         f = _feed(n)
         created = f is None
-        if created:
-            f = _norm_feed({"name": n, "label": label or ""}, n)
-            if n == ANNOUNCE:
+        if created:                        # a new feed scrolls on the ticker the call names
+            f = _norm_feed({"name": n, "label": label or "", "ticker": on["name"] if on else ""}, n)
+            if n.startswith(ANNOUNCE):
                 FEEDS.insert(0, f)
             else:
                 FEEDS.append(f)
@@ -945,6 +1176,8 @@ async def _add(name: str, p: dict, default_ttl: float | None = None,
                 if old["key"] == item["key"]:
                     item["id"] = old["id"]
                     item["added_at"] = old["added_at"]
+                    if item["hidden"] is None:           # not said: a hidden line stays hidden
+                        item["hidden"] = bool(old.get("hidden"))
                     if not item["text"] and "text" not in p:
                         item["text"] = old["text"]
                     if not item["color"] and "color" not in p:
@@ -954,6 +1187,9 @@ async def _add(name: str, p: dict, default_ttl: float | None = None,
                     f["items"][i] = item
                     updated = True
                     break
+        item["hidden"] = bool(item["hidden"])
+        if item["hidden"]:
+            item["expires_at"] = None                    # nothing runs out while it is hidden
         if not updated:
             if len(f["items"]) >= MAX_ITEMS:
                 f["items"].pop(0)                       # drop the oldest
@@ -970,7 +1206,8 @@ async def _add(name: str, p: dict, default_ttl: float | None = None,
 async def api_add(name: str, request: Request):
     """Add one item - or, with `key`, upsert it (same key updates in place).
     Params: text, key, value, color, ttl (seconds; default = the feed's line
-    lifetime, 0 = keep forever), first (1 = put at the front)."""
+    lifetime, 0 = keep forever), first (1 = put at the front), hidden (1 = save it
+    without scrolling it), ticker (which ticker a NEW feed scrolls on)."""
     ensure_started()
     return await _add(name, await _params(request))
 
@@ -984,27 +1221,68 @@ async def api_set(name: str, request: Request):
 
 @router.api_route("/api/feed/{name}/remove", methods=["GET", "POST"])
 async def api_remove(name: str, request: Request):
-    """Remove items by `id`, `key` or exact `text` (any that match)."""
+    """Remove items by `id`, `key` or exact `text` (any that match); `ids` / `keys` take several."""
     ensure_started()
     n = _norm_name(name)
     f = _feed(n) if n else None
     if not f:
         return _err("no_such_feed", 404, name=name)
-    p = await _params(request)
-    ids = {str(p["id"])} if p.get("id") else set()
-    key = str(p.get("key") or "").strip()
-    text = str(p.get("text") or "").strip()
-    if not (ids or key or text):
+    match = _matcher(await _params(request))
+    if not match:
         return _err("nothing_to_match", detail="pass id, key or text")
     async with _LOCK:
         before = len(f["items"])
-        f["items"] = [it for it in f["items"]
-                      if not (it["id"] in ids or (key and it["key"] == key)
-                              or (text and it["text"] == text))]
+        f["items"] = [it for it in f["items"] if not match(it)]
         removed = before - len(f["items"])
         if removed:
             await _changed()
     return {"ok": True, "removed": removed}
+
+
+async def _hide_lines(name: str, request: Request, hidden: bool) -> JSONResponse | dict:
+    n = _norm_name(name)
+    f = _feed(n) if n else None
+    if not f:
+        return _err("no_such_feed", 404, name=name)
+    p = await _params(request)
+    match = _matcher(p, allow_all=True)
+    if not match:
+        return _err("nothing_to_match", detail="pass id, key or text (ids / keys for several), or all=1")
+    ttl = p.get("ttl")
+    async with _LOCK:
+        hit = [it for it in f["items"] if match(it)]
+        changed = [it for it in hit if bool(it.get("hidden")) != hidden]
+        for it in changed:
+            it["hidden"] = hidden
+            it["expires_at"] = None
+            if not hidden:
+                # back on air: its lifetime starts again (the call's ttl, else the feed's)
+                try:
+                    life = f["ttl"] if ttl in (None, "") else max(0.0, float(ttl))
+                except (TypeError, ValueError):
+                    life = f["ttl"]
+                if life:
+                    it["expires_at"] = _now() + life
+        if changed:
+            await _changed()
+    return {"ok": True, "feed": n, "hidden": hidden, "matched": len(hit), "changed": len(changed),
+            "items": [{"id": it["id"], "key": it["key"], "display": _display(f, it)} for it in hit]}
+
+
+@router.api_route("/api/feed/{name}/hide", methods=["GET", "POST"])
+async def api_hide_lines(name: str, request: Request):
+    """Stop lines scrolling WITHOUT removing them: they stay saved in the feed, hidden.
+    Pick them by `id`, `key` or exact `text` (`ids` / `keys` for several), or `all=1`."""
+    ensure_started()
+    return await _hide_lines(name, request, True)
+
+
+@router.api_route("/api/feed/{name}/show", methods=["GET", "POST"])
+async def api_show_lines(name: str, request: Request):
+    """Bring hidden lines back; they scroll next. Same ways to pick them as /hide.
+    `ttl` = seconds they then last (default: the feed's line lifetime, 0 = forever)."""
+    ensure_started()
+    return await _hide_lines(name, request, False)
 
 
 @router.api_route("/api/feed/{name}/clear", methods=["GET", "POST"])
@@ -1071,13 +1349,22 @@ async def api_delete(name: str):
 async def api_say(request: Request):
     """One-off announcement: adds to the `announce` feed (first in line) and expires
     after `ttl` seconds (default: the announce feed's line lifetime, else 60;
-    ttl=0 keeps it until removed)."""
+    ttl=0 keeps it until removed). `ticker` sends it to another ticker: that one's
+    announcements live in the feed `announce-<ticker>`."""
     ensure_started()
     p = await _params(request)
     if not str(p.get("text") or "").strip():
         return _err("empty_item", detail="pass text")
     p.pop("key", None)
-    return await _add(ANNOUNCE, p, default_ttl=60, label="")
+    p.pop("hidden", None)
+    feed = ANNOUNCE
+    if p.get("ticker"):
+        t = _ticker(p["ticker"])
+        if not t:
+            return _no_ticker(p["ticker"])
+        if t is not TICKERS[0]:
+            feed = f"{ANNOUNCE}-{t['name']}"[:40]
+    return await _add(feed, p, default_ttl=60, label="")
 
 
 @router.websocket("/ws/overlay")
@@ -1088,7 +1375,7 @@ async def ws_overlay(ws: WebSocket):
     if ws.query_params.get("preview") == "1":
         HUB.preview.add(ws)
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": CONFIG}))
+        await ws.send_text(json.dumps({"type": "config", "tickers": TICKERS}))
         await ws.send_text(json.dumps({"type": "feeds", "feeds": render_feeds()}))
         while True:
             await ws.receive_text()
@@ -1105,7 +1392,7 @@ async def ws_panel(ws: WebSocket):
     ensure_started()
     HUB.panel.add(ws)
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": CONFIG}))
+        await ws.send_text(json.dumps({"type": "config", "tickers": TICKERS}))
         await ws.send_text(json.dumps({"type": "feeds", "feeds": [_public_feed(f) for f in FEEDS]}))
         while True:
             await ws.receive_text()
@@ -1126,4 +1413,5 @@ def attach_ticker(app, port: int = 4747) -> None:
     _APP = app
     app.include_router(router)
     print(f"  Ticker panel:        http://localhost:{port}/ticker", flush=True)
-    print(f"  Ticker source:       http://localhost:{port}/ticker/overlay", flush=True)
+    print(f"  Ticker source:       http://localhost:{port}/ticker/overlay"
+          f"   (?ticker=name shows just one)", flush=True)

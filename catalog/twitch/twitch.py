@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import random
 import re
 import secrets
 import time
@@ -117,8 +118,14 @@ def _list_fonts() -> list[dict]:
 def _alert(on: bool, duration: int, title: str, body: str, **extra: Any) -> dict:
     """One alert's default rule. Besides what fires and what it says, each alert can look its own way: a colour
     for its label and edge (empty = the overlay's accent), its own entrance (empty = the overlay's), a picture
-    shown with it (image_pos top | bottom | left | right, image_size px tall) and a different background picture."""
-    return {"on": on, "duration": duration, "title": title, "body": body, "clip": "",
+    shown with it (image_pos top | bottom | left | right, image_size px tall) and a different background picture.
+    `clips` are the soundboard clips fired with it (sounds, videos or both; `video/name` or `audio/name` picks
+    between two of one name) and `clip_delays` the seconds each of them waits. clip_mode `all`: every one starts
+    its delay after the alert pops up; `sequence`: one after another, each its delay after the one before it
+    ended; `random`: one of them. `clip` is the first of them, kept for whoever still reads or writes the old
+    single setting."""
+    return {"on": on, "duration": duration, "title": title, "body": body, "clip": "", "clips": [], "clip_delays": [],
+            "clip_mode": "all",
             "accent_color": "", "animation": "", "image": "", "image_pos": "top", "image_size": 120,
             "bg_image_url": "", **extra}
 
@@ -362,6 +369,67 @@ def _upgrade_text(raw: dict) -> dict:
     return raw
 
 
+MAX_ALERT_CLIPS = 8
+MAX_CLIP_DELAY = 120.0                      # seconds
+CLIP_MODES = ("all", "sequence", "random")
+
+
+def _clip_plan(clips: Any, delays: Any = None) -> list[tuple[str, float]]:
+    """Clip names with the seconds each one waits, as they are kept: trimmed names, no blanks (a blank takes
+    its delay with it), delays 0 to MAX_CLIP_DELAY (0 where none is given), at most MAX_ALERT_CLIPS. The same
+    clip may be there twice - a ding, then a second later another."""
+    delays = delays if isinstance(delays, list) else []
+    out: list[tuple[str, float]] = []
+    for i, name in enumerate(clips if isinstance(clips, list) else []):
+        name = str(name).strip() if isinstance(name, (str, int, float)) else ""
+        if not name:
+            continue
+        delay = _number(delays[i], 0.0) if i < len(delays) else 0.0
+        delay = round(min(max(delay, 0.0), MAX_CLIP_DELAY), 2) if delay == delay else 0.0      # (nan)
+        out.append((name[:200], delay))
+    return out[:MAX_ALERT_CLIPS]
+
+
+def _upgrade_clips(raw: dict) -> dict:
+    """Alert rules that only carry the old single `clip` (a config saved before an alert could fire several, or a
+    bot that still sets it): that clip becomes the list. A new list that comes without delays starts without any,
+    so the old list's delays never land on other clips."""
+    alerts = raw.get("alerts")
+    for rule in (alerts.values() if isinstance(alerts, dict) else []):
+        if not isinstance(rule, dict):
+            continue
+        if "clip" in rule and "clips" not in rule:
+            rule["clips"] = [rule["clip"]] if isinstance(rule["clip"], str) and rule["clip"].strip() else []
+        if "clips" in rule and "clip_delays" not in rule:
+            rule["clip_delays"] = []
+    return raw
+
+
+def _clean_alerts(cfg: dict) -> dict:
+    """Every alert's clips and their delays tidied, with `clip` following the first clip."""
+    for rule in cfg["alerts"].values():
+        if not isinstance(rule, dict):
+            continue
+        plan = _clip_plan(rule.get("clips"), rule.get("clip_delays"))
+        rule["clips"] = [name for name, _ in plan]
+        rule["clip_delays"] = [delay for _, delay in plan]
+        rule["clip"] = rule["clips"][0] if rule["clips"] else ""
+        if rule.get("clip_mode") not in CLIP_MODES:
+            rule["clip_mode"] = "all"
+    return cfg
+
+
+def _clips_problem(incoming: dict) -> str:
+    """Why an alert update cannot be taken (clips or their delays that are not a list), or ''."""
+    alerts = incoming.get("alerts")
+    for kind, rule in (alerts.items() if isinstance(alerts, dict) else []):
+        if isinstance(rule, dict) and "clips" in rule and not isinstance(rule["clips"], list):
+            return f"alerts.{kind}.clips is a list of soundboard clip names"
+        if isinstance(rule, dict) and "clip_delays" in rule and not isinstance(rule["clip_delays"], list):
+            return f"alerts.{kind}.clip_delays is a list of seconds, one for each of its clips"
+    return ""
+
+
 def _number(value: Any, default: float) -> float:
     try:
         return float(value)
@@ -380,11 +448,11 @@ def load_config() -> dict:
         raw = {}
     for key in ("channel", "channels"):             # the channels live in the shared connection now (twitch_core)
         raw.pop(key, None)
-    return _overlay_setting(_deep_merge(DEFAULT_CONFIG, _upgrade_text(raw)))
+    return _clean_alerts(_overlay_setting(_deep_merge(DEFAULT_CONFIG, _upgrade_clips(_upgrade_text(raw)))))
 
 
 def save_config(cfg: dict) -> dict:
-    merged = _overlay_setting(_deep_merge(DEFAULT_CONFIG, cfg))
+    merged = _clean_alerts(_overlay_setting(_deep_merge(DEFAULT_CONFIG, cfg)))
     for key in ("channel", "channels"):
         merged.pop(key, None)
     CONFIG_PATH.write_text(json.dumps(merged, indent=2), encoding="utf-8")
@@ -439,6 +507,8 @@ class AlertQueue:
         self.playing: dict | None = None
         self.seen_msg_ids: dict[str, None] = {}
         self.ack_event = asyncio.Event()
+        self.skip_event = asyncio.Event()
+        self.skipped = False
         self.lock = asyncio.Lock()
         self.load()
 
@@ -491,6 +561,8 @@ class AlertQueue:
             self.save()
 
     def skip(self) -> None:
+        self.skipped = True                         # (the overlay's ack sets ack_event too; only Skip is a skip)
+        self.skip_event.set()
         self.ack_event.set()
 
     def snapshot(self) -> dict:
@@ -782,6 +854,61 @@ def normalise_irc_chat(line: str, ch: tc.ChannelRT) -> dict | None:
 # alerts
 # --------------------------------------------------------------------------
 
+LAST_CLIP: dict[str, str] = {}              # alert kind -> the clip a "one at random" alert played last
+
+
+def alert_plan(alert: dict) -> list[tuple[str, float]]:
+    """The clips an alert fires and the seconds each waits (an alert queued before it could have several only
+    has `clip`)."""
+    clips = alert.get("clips")
+    return _clip_plan(clips if isinstance(clips, list) else [alert.get("clip") or ""], alert.get("clip_delays"))
+
+
+def alert_clips(alert: dict) -> list[str]:
+    return [name for name, _ in alert_plan(alert)]
+
+
+async def play_clip(clip: str) -> float:
+    """Fire one soundboard clip, the way a bot would -> the seconds it plays for (0 when the soundboard cannot
+    say: an older Hexcast, a looping clip, one that did not play). A failure is logged and the alert still shows."""
+    base = CONFIG.get("hexcast_url", "http://localhost:4747").rstrip("/")
+    try:
+        async with _http() as c:
+            r = await c.get(f"{base}/api/play/{urllib.parse.quote(clip)}", timeout=6)
+        if r.status_code == 404:
+            tc.note(f"alert clip '{clip}' is not on the Soundboard")
+            return 0.0
+        body = r.json()
+        if not isinstance(body, dict) or body.get("suppressed"):
+            return 0.0
+        return max(0.0, _number(body.get("length"), 0.0))
+    except Exception as exc:
+        tc.note(f"clip trigger failed for '{clip}': {exc}")
+        return 0.0
+
+
+async def _clip_later(clip: str, delay: float) -> None:
+    if delay > 0:
+        await asyncio.sleep(delay)
+    await play_clip(clip)
+
+
+async def play_clips(alert: dict) -> None:
+    """Fire an alert's clips. Together (`all`): each starts its own delay after the alert pops up, so with no
+    delays a sound and a video start in the same beat. One after another (`sequence`): each waits for the one
+    before it to end, then its own delay. Returns once the last one has been started."""
+    plan = alert_plan(alert)
+    if alert.get("clip_mode") != "sequence":
+        await asyncio.gather(*(_clip_later(clip, delay) for clip, delay in plan))
+        return
+    for i, (clip, delay) in enumerate(plan):
+        if delay > 0:
+            await asyncio.sleep(delay)
+        length = await play_clip(clip)
+        if length > 0 and i < len(plan) - 1:
+            await asyncio.sleep(length)
+
+
 def build_alert(kind: str, *, user="", amount="", tier="", months="", reward="", message="",
                 ch: tc.ChannelRT | None = None) -> dict | None:
     rule = CONFIG["alerts"].get(kind)
@@ -809,6 +936,15 @@ def build_alert(kind: str, *, user="", amount="", tier="", months="", reward="",
         except Exception:
             return tpl
 
+    plan = _clip_plan(rule.get("clips"), rule.get("clip_delays"))
+    mode = rule.get("clip_mode") if rule.get("clip_mode") in CLIP_MODES else "all"
+    if mode == "random":
+        if len(plan) > 1:
+            plan = [random.choice([p for p in plan if p[0] != LAST_CLIP.get(kind)] or plan)]   # not the same twice running
+            LAST_CLIP[kind] = plan[0][0]
+        mode = "all"
+    clips = [name for name, _ in plan]
+
     return {
         "type": "event",
         "kind": kind,
@@ -820,7 +956,10 @@ def build_alert(kind: str, *, user="", amount="", tier="", months="", reward="",
         "body": fill(rule.get("body", "")),
         "message": message if CONFIG["events"].get("show_user_message") else "",
         "duration": float(rule.get("duration") or CONFIG["events"]["default_duration"]),
-        "clip": rule.get("clip", ""),
+        "clips": clips,                             # the soundboard clips fired with it,
+        "clip_delays": [delay for _, delay in plan],    # the seconds each one waits,
+        "clip_mode": mode,                          # and how: `all` together or in `sequence` (see play_clips)
+        "clip": clips[0] if clips else "",          # the first of them (what forward_url listeners always got)
         "user": user,
         "amount": amount,
     }
@@ -847,8 +986,8 @@ def sound_elsewhere(stype: str, ev: dict, ch: tc.ChannelRT) -> bool:
 
 
 def quiet_if_elsewhere(alert: dict | None, stype: str, ev: dict, ch: tc.ChannelRT) -> dict | None:
-    if alert and alert.get("clip") and sound_elsewhere(stype, ev, ch):
-        alert["clip"] = ""
+    if alert and alert_clips(alert) and sound_elsewhere(stype, ev, ch):
+        alert["clip"], alert["clips"], alert["clip_delays"] = "", [], []
     return alert
 
 
@@ -1168,34 +1307,40 @@ async def queue_loop(stop: asyncio.Event) -> None:
 
         # Clear the ack event *before* dispatching to avoid race conditions with short clips
         ALERT_QUEUE.ack_event.clear()
+        ALERT_QUEUE.skipped = False
+        ALERT_QUEUE.skip_event.clear()
 
         clients, shown = await HUB.to_events(alert)
         await HUB.to_panel({"type": "event", "event": alert})
 
-        clip = (alert.get("clip") or "").strip()
-        if clip:
-            base = CONFIG.get("hexcast_url", "http://localhost:4747").rstrip("/")
-            try:
-                async with _http() as c:
-                    await c.get(f"{base}/api/play/{urllib.parse.quote(clip)}", timeout=6)
-            except Exception as exc:
-                tc.note(f"clip trigger failed for '{clip}': {exc}")
+        # the clips run beside the alert: some wait their delay, or for the clip before them to end
+        clips = asyncio.create_task(play_clips(alert)) if alert_clips(alert) else None
+        try:
+            fwd = (CONFIG.get("forward_url") or "").strip()
+            if fwd:
+                try:
+                    async with _http() as c:
+                        await c.post(fwd, json=alert, timeout=6)
+                except Exception:
+                    pass
 
-        fwd = (CONFIG.get("forward_url") or "").strip()
-        if fwd:
-            try:
-                async with _http() as c:
-                    await c.post(fwd, json=alert, timeout=6)
-            except Exception:
-                pass
+            # Wait for ack from overlay with timeout - unless overlays are connected and none of them shows
+            # this alert's channel (sources filtered to other channels): nothing will ever ack it
+            if not clients or shown:
+                try:
+                    await asyncio.wait_for(ALERT_QUEUE.ack_event.wait(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    pass
 
-        # Wait for ack from overlay with timeout - unless overlays are connected and none of them shows
-        # this alert's channel (sources filtered to other channels): nothing will ever ack it
-        if not clients or shown:
-            try:
-                await asyncio.wait_for(ALERT_QUEUE.ack_event.wait(), timeout=15.0)
-            except asyncio.TimeoutError:
-                pass
+            # Clips still waiting their turn belong to this alert: the next alert waits until the last of them
+            # has started. Skip drops the ones that have not started yet.
+            if clips and not clips.done() and not ALERT_QUEUE.skipped:
+                skip = asyncio.create_task(ALERT_QUEUE.skip_event.wait())
+                await asyncio.wait({clips, skip}, return_when=asyncio.FIRST_COMPLETED)
+                skip.cancel()
+        finally:
+            if clips and not clips.done():
+                clips.cancel()
 
         async with ALERT_QUEUE.lock:
             ALERT_QUEUE.playing = None
@@ -1370,10 +1515,10 @@ async def api_set_config(request: Request):
         incoming = {**incoming, "channels": _with_primary(tc.CONFIG["channels"], incoming["channel"])}
     rows = incoming.pop("channels", None)
     incoming.pop("channel", None)
-    problem = (tc.channel_problem(rows) if rows is not None else "") or _style_problem(incoming)
+    problem = (tc.channel_problem(rows) if rows is not None else "") or _style_problem(incoming) or _clips_problem(incoming)
     if problem:
         return JSONResponse({"error": problem}, status_code=400)
-    CONFIG = save_config(_deep_merge(CONFIG, incoming))
+    CONFIG = save_config(_deep_merge(CONFIG, _upgrade_clips(incoming)))
     await HUB.broadcast_config()
     if rows is not None:
         await tc.set_channels(rows)                  # only the channels that changed reconnect

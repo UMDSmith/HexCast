@@ -2,10 +2,13 @@
 <div class="card">
   <h2>Twitch <span class="tag">/twitch</span></h2>
   <p class="hint">Chat overlay, alert overlay with a FIFO queue, and chat-command handling.
-    Alerts can fire any soundboard clip by name — set it in the Clip column of the Alerts
-    table on the Twitch panel. The sign-in, the channels and the connection itself are the shared
+    Each alert can fire soundboard clips as it pops up — a sound, a video, or several of each: open the alert on
+    the Alerts tab and pick them under <b>What plays with it</b>. Each clip can wait some seconds, and several can
+    play together, one after another, or one at random (from Twitch 1.5; over the API,
+    <code>POST /twitch/api/config {"alerts": {"subscribe": {"clips": ["airhorn", "video/confetti"], "clip_delays": [0, 2], "clip_mode": "all|sequence|random"}}}</code>;
+    the old single <code>clip</code> still works). The sign-in, the channels and the connection itself are the shared
     <a href="/help/twitch_connection">Twitch connection</a> (Bot-Free Redeems, Chat Timers and Giveaways use it too). A different sound per reward, bits amount or chat
-    command: the Bot-Free Redeems plugin - a redeem or cheer with a sound there keeps the alert's own clip quiet.</p>
+    command: the Bot-Free Redeems plugin - a redeem or cheer with a sound there keeps the alert's own clips quiet.</p>
   <table class="api">
     <tr><td>GET /twitch/api/status</td><td>connection state (the primary channel's at the top level, every channel under <code>channels</code>), the accounts signed in, granted scopes, log</td></tr>
     <tr><td>POST /twitch/api/config</td><td><code>{"channels": [{"login": "name", "label": "beta", "enabled": true}], "overlay_channels": "primary|all"}</code> — the channels to watch (first = primary, up to 5); <code>{"channel": "name"}</code> still sets the primary</td></tr>

@@ -207,6 +207,15 @@
   .al-body{display:none;padding:4px 16px 16px;border-top:1px solid var(--line)}
   .al.open .al-body{display:block}
   .al-body h4{margin:16px 0 10px;font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+  .f.wide{grid-column:1/-1}
+  .f.wide > select{max-width:300px}
+  .clips{display:flex;flex-direction:column;gap:6px;max-width:640px;align-items:flex-start}
+  .clip-wait{display:flex;flex:none;align-items:center;gap:6px;font-size:12px;color:var(--dim)}
+  .clip-wait input{width:74px}
+  .clip-row{display:flex;gap:6px;width:100%}
+  .clip-row select{flex:1;min-width:0}
+  .clip-row button{flex:none;padding:9px 12px}
+  .clip-add{padding:6px 12px;font-size:12px}
   details.help{margin-top:14px;color:var(--dim);font-size:13px}
   details.help summary{cursor:pointer;color:var(--ink);font-weight:600}
   details.help code{color:var(--good);font:12.5px var(--mono)}
@@ -1017,6 +1026,99 @@ function cssCtl(ctx, key){
 }
 
 // One field. `ctx` says where its value lives (a scope's draft, or one alert's rule).
+/* ----------------------------------------------------------------------
+   Soundboard clips of an alert: one row per clip (a sound, a video, or several of each), picked from what is
+   on the Soundboard. A video that shares its name with a sound is kept as "video/name", so the right one plays.
+   ---------------------------------------------------------------------- */
+var SB = {audio:[], video:[], known:false};
+var CLIPCTLS = [];
+var MAX_CLIPS = 8, MAX_CLIP_DELAY = 120;
+function loadSoundboard(){
+  fetch('/api/list').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+    if(!d) return;
+    SB = {audio:d.audio || [], video:d.video || [], known:true};
+    CLIPCTLS = CLIPCTLS.filter(function(c){ return document.body.contains(c.el); });
+    CLIPCTLS.forEach(function(c){ c.paint(); });
+  }).catch(function(){});
+}
+function clipChoices(){
+  var sounds = {};
+  SB.audio.forEach(function(n){ sounds[n.toLowerCase()] = 1; });
+  return {
+    audio: SB.audio.map(function(n){ return [n, n]; }),
+    video: SB.video.map(function(n){ return sounds[n.toLowerCase()] ? ['video/' + n, n + '  (video)'] : [n, n]; })
+  };
+}
+function clipPath(name){ return name.split('/').map(encodeURIComponent).join('/'); }
+function playClipNow(name){
+  if(!name){ toast('Pick a clip first'); return; }
+  fetch('/api/play/' + clipPath(name)).then(function(r){
+    if(r.status === 404){ toast('"' + name + '" is not on the Soundboard'); return null; }
+    return r.json();
+  }).then(function(d){
+    if(d && !d.delivered && !d.suppressed) toast('Nobody heard it: the Soundboard overlay (/overlay) is not open in OBS');
+    else if(d && d.suppressed) toast('That clip is still in its Soundboard cooldown');
+  }).catch(function(){ toast('The Soundboard did not answer'); });
+}
+function clipsCtl(ctx, key){
+  var box = document.createElement('div'); box.className = 'clips';
+  var delays = ctx.get('clip_delays') || [];
+  var rows = (ctx.get(key) || []).map(function(n, i){ return {name:n, delay:+delays[i] || 0}; });
+  if(!rows.length) rows.push({name:'', delay:0});
+  function commit(){
+    var kept = rows.filter(function(r){ return r.name; });
+    ctx.set('clip_delays', kept.map(function(r){ return r.delay; }));
+    ctx.set(key, kept.map(function(r){ return r.name; }));
+  }
+  function paint(){
+    box.innerHTML = '';
+    var ch = clipChoices();
+    rows.forEach(function(row, i){
+      var name = row.name;
+      var line = document.createElement('div'); line.className = 'clip-row';
+      var sel = document.createElement('select');
+      function add(parent, value, text){
+        var o = document.createElement('option'); o.value = value; o.textContent = text;
+        if(value === name) o.selected = true;
+        parent.appendChild(o);
+      }
+      add(sel, '', '- no clip -');
+      [['audio', 'Sounds'], ['video', 'Videos and GIFs']].forEach(function(g){
+        if(!ch[g[0]].length) return;
+        var grp = document.createElement('optgroup'); grp.label = g[1];
+        ch[g[0]].forEach(function(c){ add(grp, c[0], c[1]); });
+        sel.appendChild(grp);
+      });
+      if(name && sel.value !== name) add(sel, name, name + (SB.known ? '  (not on the Soundboard)' : ''));
+      sel.onchange = function(){ row.name = sel.value; commit(); };
+      var wait = document.createElement('label'); wait.className = 'clip-wait';
+      wait.title = 'Seconds this clip waits before it starts: after the alert pops up, or - playing one after another - after the clip before it has ended';
+      var num = document.createElement('input'); num.type = 'number'; num.min = 0; num.max = MAX_CLIP_DELAY; num.step = 0.5;
+      num.value = row.delay || 0;
+      num.oninput = function(){ row.delay = Math.min(MAX_CLIP_DELAY, Math.max(0, parseFloat(num.value) || 0)); commit(); };
+      wait.appendChild(document.createTextNode('wait')); wait.appendChild(num); wait.appendChild(document.createTextNode('s'));
+      var play = document.createElement('button'); play.type = 'button'; play.className = 'sec'; play.textContent = '▶';
+      play.title = 'Play this clip on the Soundboard overlay now';
+      play.onclick = function(){ playClipNow(row.name); };
+      var del = document.createElement('button'); del.type = 'button'; del.className = 'sec'; del.textContent = '✕';
+      del.title = 'Take this clip off the alert';
+      del.onclick = function(){ rows.splice(i, 1); if(!rows.length) rows.push({name:'', delay:0}); commit(); paint(); };
+      [sel, wait, play, del].forEach(function(x){ line.appendChild(x); });
+      box.appendChild(line);
+    });
+    if(rows.length < MAX_CLIPS){
+      var more = document.createElement('button'); more.type = 'button'; more.className = 'sec clip-add';
+      more.textContent = '+ another clip';
+      more.title = 'A sound and a video, two sounds, the same sound again a second later... they all fire with the alert';
+      more.onclick = function(){ rows.push({name:'', delay:0}); paint(); };
+      box.appendChild(more);
+    }
+  }
+  CLIPCTLS.push({el:box, paint:paint});
+  paint();
+  return box;
+}
+
 function fieldEl(ctx, key, label, spec){
   var reg = REG[ctx.scope];
   var w = document.createElement(spec.t === 'bool' ? 'label' : 'div');
@@ -1038,6 +1140,7 @@ function fieldEl(ctx, key, label, spec){
     else if(spec.t === 'sel') input = selCtl(ctx, key, spec);
     else if(spec.t === 'font') input = fontCtl(ctx, key, spec);
     else if(spec.t === 'bgimage') input = bgPicker(ctx, key);
+    else if(spec.t === 'clips'){ input = clipsCtl(ctx, key); w.classList.add('wide'); }
     else {
       input = document.createElement('input'); input.type = 'text'; input.value = ctx.get(key) || '';
       if(spec.ph) input.placeholder = spec.ph;
@@ -1046,6 +1149,7 @@ function fieldEl(ctx, key, label, spec){
     w.appendChild(input);
     if(spec.tip){ var tip = document.createElement('span'); tip.className = 'tip'; tip.textContent = spec.tip; w.appendChild(tip); }
   }
+  if(spec.wide) w.classList.add('wide');
   if(spec.when) reg.fields.push({el:w, ctx:ctx, when:spec.when});
   return w;
 }
@@ -1228,18 +1332,24 @@ var ALERT_LABEL = {
 };
 var MIN_LABEL = {cheer:'Smallest number of bits', subgift:'Smallest number of gifted subs', raid:'Smallest raid (viewers)'};
 var CLIP_TIP = {
-  redeem:'A HexCast clip name: plays with every redeem. A sound per reward: the Bot-Free Redeems plugin (+ tab) - a reward with a sound there plays only that one.',
-  cheer:'A HexCast clip name: plays with every cheer. A sound per bits amount: the Bot-Free Redeems plugin (+ tab) - a cheer with a sound there plays only that one.'
+  redeem:'They play with every redeem. A sound per reward: the Bot-Free Redeems plugin (+ tab) - a reward with a sound there plays only that one.',
+  cheer:'They play with every cheer. A sound per bits amount: the Bot-Free Redeems plugin (+ tab) - a cheer with a sound there plays only that one.'
 };
 function alertFields(kind){
   var f = [
     ['title','Title',{t:'text'}],
     ['body','Text',{t:'text'}],
-    ['duration','Seconds on screen',{t:'num',min:1,max:60,unit:'s'}],
-    ['clip','Soundboard clip',{t:'text',ph:'airhorn',tip:CLIP_TIP[kind] || 'A HexCast clip name: plays its sound or gif with the alert.'}]
+    ['duration','Seconds on screen',{t:'num',min:1,max:60,unit:'s'}]
   ];
   if(MIN_LABEL[kind]) f.push(['min_amount',MIN_LABEL[kind],{t:'num',min:1,max:1000000,tip:'Smaller ones show nothing.'}]);
   return f;
+}
+function alertClipFields(kind){
+  return [
+    ['clips','Soundboard clips',{t:'clips',tip:(CLIP_TIP[kind] ? CLIP_TIP[kind] + ' ' : 'A sound, a video, or both: add as many as you like. Each plays the way it is set up on the Soundboard (volume, position, size). ') + '"Wait" holds a clip back that many seconds.'}],
+    ['clip_mode','With several clips',{t:'sel',wide:true,when:function(d){ return (d.clips || []).length > 1; },opts:[['all','Play them all together'],['sequence','Play them one after another'],['random','Play one at random']],
+      tip:'Together: each clip starts as the alert pops up, or after its own wait. One after another: each starts when the clip before it has ended, plus its wait. The next alert in the queue holds until the last clip has started.'}]
+  ];
 }
 var ALERT_LOOK_FIELDS = [
   ['accent_color','Accent colour',{t:'color',opt:'Same as the others'}],
@@ -1288,7 +1398,11 @@ function buildAlerts(){
     var g1 = document.createElement('div'); g1.className = 'grid';
     alertFields(kind).forEach(function(f){ g1.appendChild(fieldEl(ctx, f[0], f[1], f[2])); });
     body.appendChild(g1);
-    var h2 = document.createElement('h4'); h2.textContent = 'How it looks'; body.appendChild(h2);
+    var hs = document.createElement('h4'); hs.textContent = 'What plays with it'; body.appendChild(hs);
+    var gs = document.createElement('div'); gs.className = 'grid';
+    alertClipFields(kind).forEach(function(f){ gs.appendChild(fieldEl(ctx, f[0], f[1], f[2])); });
+    body.appendChild(gs);
+    var h2 =document.createElement('h4'); h2.textContent = 'How it looks'; body.appendChild(h2);
     var g2 = document.createElement('div'); g2.className = 'grid';
     ALERT_LOOK_FIELDS.forEach(function(f){ g2.appendChild(fieldEl(ctx, f[0], f[1], f[2])); });
     body.appendChild(g2);
@@ -1646,6 +1760,7 @@ async function loadAll(){
   ['chat', 'events'].forEach(function(s){ PVS[s].zoom = lsGet('twitch.zoom.' + s) === 'full' ? 'full' : 'focus'; });
   pvTools('chat'); pvTools('events'); setBackdrop(lsGet('twitch.bd') || 'dark'); setPvSize(pvSize());
   buildEditor('chat'); buildEditor('events');
+  loadSoundboard();
 }
 
 function paintStatus(s){
@@ -1760,6 +1875,7 @@ $('test-chat').onclick = function(){
   fetch('/twitch/api/test/chat', {method:'POST', headers:{'Content-Type':'application/json'},
                                   body: JSON.stringify({channel: testChannel()})});
 };
+window.addEventListener('focus', loadSoundboard);      // back from the Soundboard tab with new clips
 window.addEventListener('beforeunload', function(e){
   if(DIRTY.chat || DIRTY.events){ e.preventDefault(); e.returnValue = ''; }
 });
