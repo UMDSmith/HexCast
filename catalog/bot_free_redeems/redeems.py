@@ -77,14 +77,17 @@ TRIGGER_DEFAULTS: dict[str, Any] = {
     "throw": 0,                 # things thrown at the streamer (the Throw plugin); 0 = none
     "throw_per_bits": 0,        # bits: one thing for every so many bits, up to `throw` (0 = always `throw`)
     "throw_items": [],          # which of the Throw tab's objects (their ids); empty = the ticked ones
+    "throw_how": "throw",       # throw (each flies at the streamer) | rain (from above; the ones that land hit) |
+                                # stream (a jet from one side) | giant (one big one) | bullseye (starts a round)
     "who": "everyone",          # command: who may use it (everyone | subs | vips | mods | broadcaster)
     "cooldown": 30,             # command: seconds before anyone can use it again
     "user_cooldown": 0,         # command: seconds before the same viewer can use it again
     "channel": "primary",       # primary | all | a channel's login
 }
 LIMITS = {"bits": (1, 1_000_000), "cooldown": (0, 86400), "user_cooldown": (0, 86400),
-          "throw": (0, 60), "throw_per_bits": (0, 1_000_000)}
+          "throw": (0, 150), "throw_per_bits": (0, 1_000_000)}
 MAX_THROW_ITEMS = 40
+THROW_HOW = ("throw", "rain", "stream", "giant", "bullseye")
 TRIGGER_ID = re.compile(r"^[a-z0-9]{4,16}$")
 REWARD_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 REWARD_TITLE_MAX = 45           # what Twitch allows for a reward's title
@@ -162,6 +165,12 @@ def clean_trigger(raw: Any, base: dict | None = None) -> dict:
     for key in ("bits", "cooldown", "user_cooldown", "throw", "throw_per_bits"):
         if key in raw:
             t[key] = _int(raw[key], key)
+    if "throw_how" in raw:
+        t["throw_how"] = str(raw["throw_how"] or "throw").strip().lower()
+    elif raw.get("throw_rain"):                     # (1.4.0's switch)
+        t["throw_how"] = "rain"
+    if t["throw_how"] not in THROW_HOW:
+        raise Problem(f"'{t['throw_how']}' is not one of {', '.join(THROW_HOW)}")
     if "throw_items" in raw:
         items = raw["throw_items"]
         if isinstance(items, str):
@@ -410,10 +419,16 @@ async def throw_objects() -> list[dict] | None:
     return [o for o in body["objects"] if isinstance(o, dict)]
 
 
-async def throw_now(count: int, items: list[str]) -> str:
-    """Throw `count` things (the Throw plugin). '' when they flew, else why nobody saw them."""
+async def throw_now(count: int, items: list[str], how: str = "throw", user: str = "") -> str:
+    """Throw `count` things - or rain them, stream them, throw one giant, or start a bullseye round (the Throw
+    plugin). `user`: who set it off, for a bullseye round's score. '' when they flew, else why nobody saw them."""
     try:
-        code, body = await soundboard("/throw/api/throw", {"count": count, **({"items": items} if items else {})})
+        if how == "bullseye":
+            code, body = await soundboard("/throw/api/bullseye", {})
+        else:
+            code, body = await soundboard("/throw/api/throw", {
+                "count": count, **({"items": items} if items else {}), **({"mode": how} if how != "throw" else {}),
+                **({"user": user} if user else {})})
     except Exception as exc:
         return f"the Throw plugin did not answer ({exc})"
     if code == 404 and "error" not in body:
@@ -519,7 +534,7 @@ async def fire(t: dict, kind: str, what: str, user: str, login: str, **values: A
     clip, played, said, heard, errs = "", False, False, False, []
     n = throw_count(t, int(values.get("bits") or 0))
     if n:
-        err = await throw_now(n, t["throw_items"])
+        err = await throw_now(n, t["throw_items"], t["throw_how"], user)
         played = not err                            # (a throw counts as the row having played)
         if err:
             errs.append(err)
@@ -848,7 +863,7 @@ async def api_test(request: Request):
     the clips now on the Soundboard overlay, throw the things and post the message in the channel's chat, the way
     a redeem would."""
     try:
-        t = clean_trigger({k: v for k, v in (await _body(request)).items() if k in ("clips", "message", "channel", "throw", "throw_items")})
+        t = clean_trigger({k: v for k, v in (await _body(request)).items() if k in ("clips", "message", "channel", "throw", "throw_items", "throw_how")})
     except Problem as exc:
         return _bad(exc)
     if not does(t):
@@ -857,7 +872,7 @@ async def api_test(request: Request):
     login = logins[0] if logins else tc.primary_login()
     clip, said, thrown, errs = "", False, 0, []
     if t["throw"]:
-        err = await throw_now(t["throw"], t["throw_items"])
+        err = await throw_now(t["throw"], t["throw_items"], t["throw_how"])
         if err:
             errs.append(err)
         else:

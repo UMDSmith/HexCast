@@ -1,0 +1,322 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/hexcast.png">
+<link rel="stylesheet" href="/static/hexbar.css?v=2">
+<title>HexCast - Captions</title>
+<style>
+  :root{
+    --bg:var(--hb-bg); --panel:var(--hb-panel); --line:var(--hb-line); --ink:var(--hb-ink);
+    --dim:var(--hb-dim); --accent:var(--hb-accent); --good:var(--hb-good); --warn:var(--hb-warn);
+    --mono:var(--hb-mono);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 'Segoe UI',system-ui,-apple-system,sans-serif}
+  main{padding:18px 22px 60px;max-width:1180px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h2{margin:0 0 4px;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+  .card p.hint{margin:0 0 14px;color:var(--dim);font-size:13px}
+  .card ol.hint{margin:0 0 14px;padding-left:20px;color:var(--dim);font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+  label.f[hidden]{display:none}
+  label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
+          letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  input,select{background:#08080c;border:1px solid var(--line);color:var(--ink);
+        border-radius:8px;padding:9px 10px;font:14px/1.3 inherit;width:100%}
+  input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  input[type=range]{padding:0}
+  input[type=checkbox]{width:auto}
+  label.sw{flex-direction:row;align-items:center;gap:9px;text-transform:none;font-size:14px;color:var(--ink);letter-spacing:0;font-weight:400}
+  button.act{background:var(--accent);color:#fff;border:0;border-radius:9px;padding:10px 16px;font:700 14px inherit;cursor:pointer}
+  button.act:hover{filter:brightness(1.12)}
+  button.sec{background:#1c1c25;color:var(--ink);border:1px solid var(--line);border-radius:9px;
+             padding:9px 14px;font:600 13px inherit;cursor:pointer}
+  button.sec:hover{border-color:var(--accent)}
+  button.danger:hover{border-color:#ff5a5a;color:#ff8a8a}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  .url{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .url a{flex:1;background:#08080c;border:1px solid var(--line);border-radius:8px;padding:9px 11px;
+         font:13px var(--mono);color:var(--good);overflow:auto;white-space:nowrap;text-decoration:none}
+  .url a:hover{border-color:var(--accent);text-decoration:underline}
+  .pill{font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;
+        border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .pill.on{color:var(--good);border-color:var(--good)}
+  .pill.warn{color:var(--warn);border-color:var(--warn)}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:var(--accent);
+         color:#fff;padding:11px 20px;border-radius:99px;font-weight:700;font-size:14px;
+         transition:transform .25s ease;z-index:20;max-width:80vw}
+  #toast.up{transform:translate(-50%,0)}
+
+  textarea{background:#08080c;border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:9px 10px;
+           font:13px/1.45 var(--mono);width:100%;min-height:110px;resize:vertical}
+  input[type=color]{padding:2px;height:38px}
+  .val{font:12px var(--mono);color:var(--ink);float:right;text-transform:none;letter-spacing:0}
+  pre.api{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:12px;
+          font:12.5px/1.55 var(--mono);color:#cfd3ff;overflow:auto;white-space:pre}
+  #pl-stage{position:relative;width:100%;aspect-ratio:16/9;background:
+      repeating-linear-gradient(0deg,#0c0c11 0 39px,#141420 39px 40px),
+      repeating-linear-gradient(90deg,#0c0c11 0 39px,#141420 39px 40px),#0a0a0e;
+    border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none}
+  #pl-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+  .tabs button{background:#0d0d13;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:9px 16px;font:700 13px inherit;cursor:pointer}
+  .tabs button.on{color:var(--ink);border-color:var(--accent);background:#14141f}
+  .pane[hidden]{display:none}
+  .try{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .try > div{border:1px solid var(--line);border-radius:10px;padding:12px;background:#0d0d13}
+  .try h3{margin:0 0 8px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+  .try .row{margin-top:8px}
+  #q-num{font:800 26px var(--mono);min-width:54px;text-align:center}
+  #av-line{font-size:13px;color:var(--dim);margin:6px 0 0 26px}
+  #av-line.good{color:var(--good)}
+</style></head>
+<body>
+<div id="hexbar" data-section="Captions" data-key="captions"></div>
+
+<main>
+  <div class="card">
+    <h2>Captions</h2>
+    <p class="hint">Three things on one OBS source: <b>captions</b> of what the AI is saying, <b>the prompt</b> that is being answered right now (it stays up until the bot says it is done), and <b>the queue</b>: how many messages are waiting. The bot sends all three (the addresses are at the bottom of this page). Try them here.</p>
+    <div class="row" style="margin:0 0 12px;justify-content:flex-end">
+      <span class="pill" id="p-now"></span><span class="pill" id="p-ov"></span>
+    </div>
+    <div class="try">
+      <div>
+        <h3>A caption</h3>
+        <input id="t-cap" value="Hello chat! This is a caption. A long answer is shown a few lines at a time, in step with the speech, so nobody has to read a wall of text while I am talking.">
+        <div class="row"><button class="act" id="b-cap">Show it</button><button class="sec" id="b-clear">Take it off</button></div>
+      </div>
+      <div>
+        <h3>The prompt that is playing</h3>
+        <input id="t-now" value="Tell me a bedtime story about a dragon who is afraid of marshmallows">
+        <div class="row"><button class="act" id="b-now">Put it up</button><button class="sec" id="b-done">It is done</button></div>
+      </div>
+      <div>
+        <h3>The queue</h3>
+        <div class="row" style="margin-top:0"><button class="sec" id="b-sub">&minus;</button><span id="q-num">0</span><button class="sec" id="b-add">+</button><button class="sec" id="b-zero">Empty</button></div>
+        <div class="row"><button class="sec danger" id="b-reset" title="No caption, no prompt, a queue of 0">Clear everything</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>OBS browser source</h2>
+    <p class="hint">Add this as a Browser source in OBS (1920&times;1080), stretch it over the whole canvas and put it above your avatar. Uncheck <b>Shutdown source when not visible</b>.</p>
+    <div class="url"><a id="u-overlay" target="_blank" rel="noopener"></a><button class="sec" id="copy-overlay">Copy</button></div>
+  </div>
+
+  <div class="card">
+    <h2>Where they sit and how they look</h2>
+    <p class="hint">Pick a part, then click or drag in the picture to move it (it is marked in yellow). A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
+    <div class="tabs" id="tabs">
+      <button data-part="cap" class="on">Captions</button><button data-part="now">The prompt</button><button data-part="queue">The queue</button>
+    </div>
+    <div id="pl-stage"><iframe id="pl-frame" title="Captions preview"></iframe></div>
+    <div class="pane" id="pane-cap" style="margin-top:16px"></div>
+    <div class="pane" id="pane-now" style="margin-top:16px" hidden></div>
+    <div class="pane" id="pane-queue" style="margin-top:16px" hidden></div>
+  </div>
+
+  <div class="card">
+    <h2>Avatars</h2>
+    <p class="hint">With the Avatars plugin, a bot that sends the words along with the audio (<code>text</code> on the avatar's <code>speak</code>) gets captions by itself, in step with the audio. The bot then does not call the caption address at all.</p>
+    <label class="f sw"><input type="checkbox" id="follow_avatars"> Caption what an avatar says</label>
+    <p id="av-line"></p>
+  </div>
+
+  <div class="card">
+    <h2>Custom CSS</h2>
+    <p class="hint">For anything the settings do not cover. The parts are <code>#cap</code>, <code>#now</code> (<code>.lbl</code>, <code>.usr</code>, <code>.txt</code>) and <code>#queue</code>.</p>
+    <textarea id="css" spellcheck="false" placeholder="#cap { letter-spacing: .02em }"></textarea>
+    <div class="row"><button class="sec danger" id="b-defaults">Back to the settings it came with</button></div>
+  </div>
+
+  <div class="card">
+    <h2>For a bot</h2>
+    <p class="hint">Plain addresses: a GET with the values in the address, or a POST with JSON. Everything after the <b>?</b> is optional except the text.</p>
+    <pre class="api" id="api"></pre>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script src="/static/hexbar.js?v=2"></script>
+<script>
+var $ = function(id){ return document.getElementById(id); };
+var CFG = null, STATUS = null, ORIGIN = location.origin, PART = 'cap', _pending = {}, _saveT = 0;
+var _toastT = 0;
+function toast(msg){
+  var t = $('toast'); t.textContent = msg; t.classList.add('up');
+  clearTimeout(_toastT); _toastT = setTimeout(function(){ t.classList.remove('up'); }, 2600);
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function copyText(str){
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(str).then(function(){ toast('Copied'); }, function(){ toast(str); });
+  else toast(str);
+}
+function api(method, path, body){
+  var opt = {method: method};
+  if(body !== undefined){ opt.headers = {'Content-Type': 'application/json'}; opt.body = JSON.stringify(body); }
+  return fetch('/captions/api/' + path, opt).then(function(r){ return r.json().catch(function(){ return {ok: false, error: 'Hexcast answered ' + r.status}; }); })
+    .catch(function(){ return {ok: false, error: 'Hexcast is not answering'}; });
+}
+function said(r){ if(!r.ok) toast(r.error || 'That did not work'); else if(r.note) toast(r.note); else if(r.overlays === 0) toast('Sent - but no OBS source is connected yet'); }
+
+/* ---- try it */
+$('b-cap').onclick = function(){ api('POST', 'say', {text: $('t-cap').value, speaker: 'AI'}).then(said); };
+$('b-clear').onclick = function(){ api('POST', 'clear', {cut: 1}); };
+$('b-now').onclick = function(){ api('POST', 'now', {text: $('t-now').value, user: 'SomeViewer'}).then(said); };
+$('b-done').onclick = function(){ api('POST', 'done', {}); };
+$('b-add').onclick = function(){ api('POST', 'queue', {add: 1}).then(said); };
+$('b-sub').onclick = function(){ api('POST', 'queue', {sub: 1}).then(said); };
+$('b-zero').onclick = function(){ api('POST', 'queue', {count: 0}); };
+$('b-reset').onclick = function(){ api('POST', 'reset'); };
+
+/* ---- the settings of each part: [key, label, kind, min, max, step, unit / choices, title] */
+var FONTS = ['', 'Segoe UI', 'Arial', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Georgia', 'Times New Roman', 'Courier New', 'Consolas', 'Impact', 'Comic Sans MS'];
+function look(p, max){
+  return [[p + '_size', 'Text size', 'range', 14, max || 110, 1, 'px'],
+          [p + '_font', 'Font', 'font', 0, 0, 0, '', 'Any font installed on this PC: pick one or type its name. Empty: the usual one.'],
+          [p + '_color', 'Text color', 'color'], [p + '_bg', 'Box color', 'color'],
+          [p + '_bg_opacity', 'Box: how solid', 'range', 0, 1, 0.02, '%', '0 = no box at all']];
+}
+var SCHEMA = {
+  cap: [['cap_on', 'Show captions', 'check'],
+        ['cap_width', 'Widest', 'range', 300, 1900, 10, 'px'], ['cap_lines', 'Lines at a time', 'range', 1, 5, 1, ''],
+        ['cap_align', 'Lines are', 'select', 0, 0, 0, [['center', 'centered'], ['left', 'left-aligned']]]]
+       .concat(look('cap')).concat([
+        ['cap_outline', 'A dark edge around the letters (for captions without a box)', 'check'],
+        ['cap_speaker', 'Show who is talking, when the bot says', 'check'],
+        ['cap_speed', 'Reading speed', 'range', 6, 40, 1, ' letters/s', 'Used when the bot does not say how long the speech is. With the length (or from an avatar) the lines keep step with the audio.'],
+        ['cap_linger', 'The last lines stay for', 'range', 0, 8, 0.1, ' s']]),
+  now: [['now_on', 'Show the prompt that is playing', 'check'],
+        ['now_width', 'Widest', 'range', 300, 1900, 10, 'px'], ['now_lines', 'At most this many lines', 'range', 1, 10, 1, '', 'A longer prompt is cut off with ...'],
+        ['now_label', 'The line above it', 'text', 0, 0, 0, '', 'Empty: no line above. The bot can send its own with label=...'],
+        ['now_accent', 'Color of that line and the edge', 'color']]
+       .concat(look('now')).concat([
+        ['now_user', 'Show who asked, when the bot says', 'check'],
+        ['now_timeout', 'Take it off by itself after', 'range', 0, 900, 5, ' s', 'In case the bot never says it is done. 0 = it stays until the bot says so.']]),
+  queue: [['q_on', 'Show the queue', 'check'],
+          ['q_text', 'What it says', 'text', 0, 0, 0, '', '{count} becomes the number'],
+          ['q_one', 'With exactly 1', 'text', 0, 0, 0, '', 'Empty: the same as above'],
+          ['q_empty', 'With none', 'text', 0, 0, 0, '', 'Empty: nothing is shown while the queue is empty']]
+         .concat(look('q'))
+};
+function fmt(row, v){
+  var u = row[6];
+  if(u === '%') return Math.round(v * 100) + '%';
+  if(row[0] === 'now_timeout' && +v === 0) return 'never';
+  return (row[5] < 1 ? (+v).toFixed(1) : Math.round(v)) + (u || '');
+}
+function build(){
+  Object.keys(SCHEMA).forEach(function(part){
+    var checks = '', grid = '';
+    SCHEMA[part].forEach(function(r){
+      var k = r[0], t = r[7] ? ' title="' + esc(r[7]) + '"' : '';
+      if(r[2] === 'check') checks += '<label class="f sw" style="margin-bottom:8px"' + t + '><input type="checkbox" id="' + k + '"> ' + esc(r[1]) + '</label>';
+      else if(r[2] === 'range') grid += '<label class="f"' + t + '>' + esc(r[1]) + '<span class="val" id="v-' + k + '"></span><input type="range" id="' + k + '" min="' + r[3] + '" max="' + r[4] + '" step="' + r[5] + '"></label>';
+      else if(r[2] === 'color') grid += '<label class="f">' + esc(r[1]) + '<input type="color" id="' + k + '"></label>';
+      else if(r[2] === 'select') grid += '<label class="f">' + esc(r[1]) + '<select id="' + k + '">' + r[6].map(function(o){ return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
+      else if(r[2] === 'font') grid += '<label class="f"' + t + '>' + esc(r[1]) + '<input id="' + k + '" list="fonts" placeholder="the usual one"></label>';
+      else grid += '<label class="f"' + t + '>' + esc(r[1]) + '<input id="' + k + '" maxlength="110"></label>';
+    });
+    $('pane-' + part).innerHTML = checks + '<div class="grid" style="margin-top:8px">' + grid + '</div>';
+    SCHEMA[part].forEach(function(r){
+      var el = $(r[0]);
+      if(r[2] === 'check') el.onchange = function(){ save(r[0], el.checked); };
+      else if(r[2] === 'range'){ el.oninput = function(){ $('v-' + r[0]).textContent = fmt(r, el.value); save(r[0], +el.value); }; }
+      else if(r[2] === 'color') el.oninput = function(){ save(r[0], el.value); };
+      else el.onchange = el.oninput = function(){ save(r[0], el.value); };
+    });
+  });
+  var dl = document.createElement('datalist'); dl.id = 'fonts';
+  dl.innerHTML = FONTS.filter(Boolean).map(function(f){ return '<option value="' + f + '">'; }).join('');
+  document.body.appendChild(dl);
+}
+function save(k, v){
+  if(!CFG) return;
+  CFG[k] = v; _pending[k] = v;
+  clearTimeout(_saveT);
+  _saveT = setTimeout(function(){
+    var send = _pending; _pending = {};
+    api('POST', 'config', send).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
+  }, 140);
+}
+function showConfig(){
+  Object.keys(SCHEMA).forEach(function(part){
+    SCHEMA[part].forEach(function(r){
+      var el = $(r[0]); if(!el || document.activeElement === el) return;
+      if(r[2] === 'check') el.checked = !!CFG[r[0]];
+      else { el.value = CFG[r[0]]; if(r[2] === 'range') $('v-' + r[0]).textContent = fmt(r, CFG[r[0]]); }
+    });
+  });
+  $('follow_avatars').checked = !!CFG.follow_avatars;
+  if(document.activeElement !== $('css')) $('css').value = CFG.css || '';
+}
+function showStatus(){
+  var s = STATUS; if(!s) return;
+  var n = s.overlays || 0, ov = $('p-ov');
+  ov.textContent = n ? n + ' overlay' + (n === 1 ? '' : 's') + ' in OBS' : 'no overlay in OBS';
+  ov.className = 'pill ' + (n ? 'on' : 'warn');
+  $('p-now').textContent = s.now ? 'a prompt is up' : 'no prompt up'; $('p-now').className = 'pill' + (s.now ? ' on' : '');
+  $('q-num').textContent = s.queue;
+  var a = s.avatars || {}, line = $('av-line');
+  line.className = a.state === 'connected' ? 'good' : '';
+  line.textContent = !CFG.follow_avatars ? '' : a.state === 'connected' ? 'Listening to the Avatars plugin.'
+    : 'The Avatars plugin is not answering (is it installed?). Hexcast looks again every few seconds.';
+}
+$('follow_avatars').onchange = function(){ save('follow_avatars', this.checked); };
+$('css').oninput = function(){ save('css', this.value); };
+$('b-defaults').onclick = function(){
+  if(!confirm('Put every setting of this page back to how it came? (Where the parts sit, too.)')) return;
+  api('POST', 'config', {reset: true}).then(function(r){ toast(r.ok ? 'Back to the start' : r.error); });
+};
+
+/* ---- parts: the tab picks which one a click in the picture moves */
+var frame = $('pl-frame');
+frame.src = '/captions/overlay?preview=1';
+function pick(part){
+  PART = part;
+  Array.prototype.forEach.call($('tabs').children, function(b){ b.classList.toggle('on', b.dataset.part === part); });
+  ['cap', 'now', 'queue'].forEach(function(p){ $('pane-' + p).hidden = p !== part; });
+  try{ frame.contentWindow.postMessage({type: 'pick', part: part}, '*'); }catch(e){}
+}
+$('tabs').onclick = function(e){ if(e.target.dataset.part) pick(e.target.dataset.part); };
+frame.onload = function(){ setTimeout(function(){ pick(PART); }, 300); };
+var stage = $('pl-stage');
+function place(e){
+  if(!CFG) return;
+  var r = stage.getBoundingClientRect(), p = PART === 'queue' ? 'q' : PART;
+  var x = Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)), y = Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100));
+  save(p + '_x', +x.toFixed(1)); save(p + '_y', +y.toFixed(1));
+}
+stage.addEventListener('pointerdown', function(e){ stage.setPointerCapture(e.pointerId); place(e); });
+stage.addEventListener('pointermove', function(e){ if(e.buttons & 1) place(e); });
+
+$('u-overlay').textContent = $('u-overlay').href = ORIGIN + '/captions/overlay';
+$('copy-overlay').onclick = function(){ copyText(ORIGIN + '/captions/overlay'); };
+$('api').textContent =
+  ORIGIN + '/captions/api/say?text=Hello chat&duration=2.4        a caption (duration: seconds of the audio, if you know it)\n' +
+  ORIGIN + '/captions/api/clear                                    take the caption off\n' +
+  ORIGIN + '/captions/api/now?text=the prompt&user=SomeViewer&queue=4   this prompt is playing now, 4 are waiting\n' +
+  ORIGIN + '/captions/api/done                                     it is over\n' +
+  ORIGIN + '/captions/api/queue?count=4                            4 waiting   (or add=1 / sub=1)\n' +
+  ORIGIN + '/captions/api/reset                                    everything off\n\n' +
+  'POST ' + ORIGIN + '/captions/api/say   {"text": "...", "duration": 6.2, "speaker": "Hex"}';
+
+build();
+function connect(){
+  var proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  var ws = new WebSocket(proto + '://' + location.host + '/captions/ws/panel');
+  ws.onmessage = function(e){
+    var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
+    if(m.type !== 'state') return;
+    var mine = _pending;                              // (what was changed here a moment ago is not overwritten)
+    CFG = m.config; for(var k in mine) CFG[k] = mine[k];
+    STATUS = m.status;
+    showConfig(); showStatus();
+  };
+  ws.onclose = function(){ setTimeout(connect, 1500); };
+}
+connect();
+</script>
+</body></html>

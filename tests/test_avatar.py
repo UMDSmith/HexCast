@@ -2360,6 +2360,18 @@ def test_a_throw_takes_pictures_that_are_not_in_the_item_library(av):
         assert r["things"] == {"~0": {"id": "~0", "kind": "image", "url": "/throw/objects/pie.png?v=3", "ok": True},
                                "~1": {"id": "~1", "kind": "gif", "url": "/x/dance.GIF", "ok": True}}
         assert ws.receive_json()["things"] == r["things"]
+        assert "stay" not in r                                        # nothing of it splats
+        r = av.post("/avatar/api/avatars/main/throw", json={"things": [
+            {"url": "/a/tomato.png", "splat": True}, {"url": "/a/pie.png", "splat": True, "mark": "/throw/splats/pie.png?v=1"},
+            {"url": "/a/brick.png", "mark": "/ignored.png"}], "stay": 40, "splat_sound": "squish"}).json()
+        assert r["things"]["~0"] == {"id": "~0", "kind": "image", "url": "/a/tomato.png", "ok": True, "splat": True}
+        assert r["things"]["~1"]["mark"] == "/throw/splats/pie.png?v=1" and "mark" not in r["things"]["~2"]
+        assert r["stay"] == 40 and r["splat_sound"] == "squish"
+        ws.receive_json()
+        assert av.post("/avatar/api/avatars/main/throw", json={"clear": "marks"}).json()["clear"] == "marks"
+        assert ws.receive_json()["clear"] == "marks"
+        assert av.post("/avatar/api/avatars/main/throw", json={"clear": True}).json()["clear"] == "all"
+    assert av.post("/avatar/api/avatars/main/throw", json={"things": [{"url": "/a.png", "splat": True, "mark": "https://x/a.png"}]}).status_code == 400
     for bad in ([{"url": "https://example.com/a.png"}], [{"url": "//example.com/a.png"}], "pie.png", [{}]):
         assert av.post("/avatar/api/avatars/main/throw", json={"things": bad}).status_code == 400
     assert av.post("/avatar/api/avatars/main/throw", json={"things": []}).status_code == 404   # nothing: the Throw tab's own, and it has none
@@ -2431,6 +2443,13 @@ def test_a_throw_flies_in_hits_once_each_and_is_gone(thrown):
     assert t["knocks"] == 3 and all(x > 0.5 and down for x, down in t["dirs"])          # from the left: knocked to the right
     assert all(abs(x - 1000) < 40 and abs(y - 332) < 40 for x, y in t["hitAt"])         # at the head
     assert t["byUrl"] == 2 and t["urls"] == ["/throw/objects/pie.png"] * 2              # `things`: pictures by URL are thrown too
+    s = t["splat"]
+    assert s["hits"] == [[True, "squish"]] * 3 and s["knocks"] == 3 and s["shots"] == 0     # they hit, knock, and are gone (no bounce)
+    assert s["marks"] == 3 and s["drawn"] == [True, True, True] and s["own"] == 1         # one drew its own mark picture
+    assert all(abs(x - 1000) < 60 and abs(y - 332) < 80 for x, y in s["at"])              # on the head
+    assert all(abs(x - 1300) < 60 and abs(y - 332) < 80 for x, y in s["moved"])           # and they go where the head goes
+    assert s["after"] == 0 and s["gone"] is True                                          # `stay` seconds later they are off
+    assert s["wiped"] == [2, 0] and s["cleared"] == [1, 0, 0]
 
 
 # ---- macOS: no loopback taps, a microphone that was not allowed, VTube Studio inside its app ----

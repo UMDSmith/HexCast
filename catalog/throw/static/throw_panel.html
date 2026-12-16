@@ -17,6 +17,7 @@
   .card p.hint{margin:0 0 14px;color:var(--dim);font-size:13px}
   .card ol.hint{margin:0 0 14px;padding-left:20px;color:var(--dim);font-size:13px}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+  label.f[hidden]{display:none}
   label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
           letter-spacing:.06em;text-transform:uppercase;font-weight:600}
   input,select{background:#08080c;border:1px solid var(--line);color:var(--ink);
@@ -73,9 +74,13 @@
   .obj .pic{height:84px;display:flex;align-items:center;justify-content:center;cursor:pointer}
   .obj img{max-width:100%;max-height:84px;object-fit:contain}
   .obj .nm{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:4px 0 6px}
-  .obj .ln{display:flex;gap:6px;align-items:center;justify-content:space-between}
+  .obj .ln{display:flex;flex-direction:column;gap:3px;align-items:flex-start}
   .obj .ln label{font-size:12px;display:flex;gap:5px;align-items:center;cursor:pointer}
   .obj button{padding:3px 8px;font-size:12px}
+  .obj button.link{background:none;border:0;padding:0;color:var(--dim);font:12px inherit;text-decoration:underline;cursor:pointer;text-align:left}
+  .obj button.link:hover{color:var(--ink)}
+  .obj .mk{display:flex;gap:6px;align-items:center}
+  .obj .mk img{width:22px;height:22px;max-height:22px;object-fit:contain}
   .obj .x{position:absolute;top:-7px;right:-7px;width:22px;height:22px;padding:0;border-radius:50%;
           font:700 11px/1 inherit;background:#1c1c25;color:var(--ink);border:1px solid var(--line);cursor:pointer}
   .obj .x:hover{border-color:#ff5a5a;color:#ff8a8a}
@@ -96,6 +101,11 @@
       <button class="act" data-n="1">Throw one</button>
       <button class="sec" data-n="10">Throw 10</button>
       <button class="sec" data-n="40">Throw 40</button>
+      <button class="sec" id="btn-rain" title="Things fall from above all over the screen; the ones that land on you hit">Make it rain</button>
+      <button class="sec" id="btn-stream" title="A jet of things from one side for a few seconds">Stream</button>
+      <button class="sec" id="btn-giant" title="One big, slow thing with a hard knock">Giant</button>
+      <button class="sec" id="btn-bull" title="A round in which thrown things are aimed loosely: only the ones that land on you count, and the score is kept on screen">Start bullseye</button>
+      <button class="sec" id="btn-wipe" title="Wipe the splat marks off; things in flight keep flying">Wipe the marks</button>
       <button class="sec" id="btn-stop">Clear the screen</button>
       <span style="flex:1"></span>
       <span class="pill" id="who-pill">—</span>
@@ -151,10 +161,11 @@
 
   <div class="card">
     <h2>Objects</h2>
-    <p class="hint">What gets thrown. A ticked object is <b>in the mix</b>: a throw picks from the ticked ones at random. A redeem or a bot can also name the objects it throws, ticked or not. Click a picture to throw that one.</p>
+    <p class="hint">What gets thrown. A ticked object is <b>in the mix</b>: a throw picks from the ticked ones at random. A redeem or a bot can also name the objects it throws, ticked or not. An object that <b>splats</b> bursts where it hits and leaves a mark in its own color that runs down and fades (or a picture of your own: <b>its own mark picture</b>); the others bounce off. Click a picture to throw that one.</p>
     <div id="objs"></div>
     <div id="drop">Drop pictures or GIFs here, or click to pick them (.png with a see-through background looks best)</div>
     <input type="file" id="file" accept=".png,.jpg,.jpeg,.webp,.gif" multiple hidden>
+    <input type="file" id="mark" accept=".png,.jpg,.jpeg,.webp,.gif" hidden>
   </div>
 
   <div class="card">
@@ -171,6 +182,32 @@
         <option value="top">above</option><option value="random">anywhere</option>
       </select></label>
       <label class="f">Sound at each hit<select id="sound"></select></label>
+    </div>
+    <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Make it rain</h2>
+    <p class="hint">Things fall from above all over the screen. The ones that land on you hit (and knock, splat and sound like any other); the rest fall past. Size, speed and the knock are the ones above.</p>
+    <div class="grid">
+      <label class="f">How many fall<span class="val" id="v-rain_count"></span><input type="range" id="rain_count" min="1" max="150" step="1"></label>
+      <label class="f">For how long<span class="val" id="v-rain_seconds"></span><input type="range" id="rain_seconds" min="0.5" max="30" step="0.5"></label>
+      <label class="f" id="f-radius">How big you are<span class="val" id="v-spot_radius"></span><input type="range" id="spot_radius" min="30" max="450" step="5"></label>
+    </div>
+    <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Splats</h2>
+    <p class="hint">Raise how long a mark stays and a barrage piles up on you; <b>Wipe the marks</b> at the top cleans you off.</p>
+    <div class="grid">
+      <label class="f">A mark stays for<span class="val" id="v-splat_stay"></span><input type="range" id="splat_stay" min="1" max="120" step="1"></label>
+      <label class="f">Sound of a splat<select id="splat_sound"></select></label>
+    </div>
+    <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Stream and giant</h2>
+    <p class="hint">A stream is a jet of things from one side. A giant is one big, slow thing that knocks hard (and shakes the screen).</p>
+    <div class="grid">
+      <label class="f">Stream: how many<span class="val" id="v-stream_count"></span><input type="range" id="stream_count" min="5" max="150" step="1"></label>
+      <label class="f">Stream: for how long<span class="val" id="v-stream_seconds"></span><input type="range" id="stream_seconds" min="0.5" max="20" step="0.5"></label>
+      <label class="f">Giant: size<span class="val" id="v-giant_size"></span><input type="range" id="giant_size" min="0.8" max="4" step="0.1"></label>
+    </div>
+    <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Bullseye</h2>
+    <p class="hint">A round with rings on you and a score on screen. While it runs, things thrown at you are aimed loosely and only the ones that land on you count (rain is not part of it). Throws from chat are scored by name. How big the rings are is how big you are: your model, or <b>How big you are</b> for a spot.</p>
+    <div class="grid">
+      <label class="f">A round lasts<span class="val" id="v-bullseye_seconds"></span><input type="range" id="bullseye_seconds" min="10" max="300" step="5"></label>
+      <label class="f">How wild the aim is<span class="val" id="v-bullseye_spread"></span><input type="range" id="bullseye_spread" min="0" max="900" step="10"></label>
     </div>
     <div class="row">
       <label class="f sw" title="VTube Studio models and Hexcast avatars"><input type="checkbox" id="flinch"> The eyes shut at a hit</label>
@@ -190,7 +227,8 @@
 <script>
 var $ = function(id){ return document.getElementById(id); };
 var CFG = null, OBJECTS = [], STATUS = null, ORIGIN = location.origin;
-var NUMS = ['count', 'size', 'speed', 'force', 'interval'];
+var NUMS = ['count', 'size', 'speed', 'force', 'interval', 'rain_count', 'rain_seconds', 'spot_radius', 'splat_stay',
+            'stream_count', 'stream_seconds', 'giant_size', 'bullseye_seconds', 'bullseye_spread'];
 var _toastT = 0;
 function toast(msg){
   var t = $('toast'); t.textContent = msg; t.classList.add('up');
@@ -218,6 +256,12 @@ function throwNow(q){
 Array.prototype.forEach.call(document.querySelectorAll('button[data-n]'), function(b){
   b.onclick = function(){ throwNow({count: +b.dataset.n}); };
 });
+$('btn-rain').onclick = function(){ api('POST', 'rain', {}).then(function(r){ if(!r.ok) toast(r.error || 'That did not work'); else if(r.note) toast(r.note); }); };
+function said(r){ if(!r.ok) toast(r.error || 'That did not work'); else if(r.note) toast(r.note); }
+$('btn-stream').onclick = function(){ api('POST', 'stream', {}).then(said); };
+$('btn-giant').onclick = function(){ api('POST', 'giant', {}).then(said); };
+$('btn-bull').onclick = function(){ api('POST', STATUS && STATUS.bullseye && STATUS.bullseye.on ? 'bullseye/stop' : 'bullseye', {}).then(said); };
+$('btn-wipe').onclick = function(){ api('POST', 'wipe'); };
 $('btn-stop').onclick = function(){ api('POST', 'stop'); };
 
 /* ---- settings */
@@ -231,7 +275,10 @@ function save(part, now){
   }, now ? 0 : 250);
 }
 function fmt(k, v){
-  if(k === 'count') return String(v);
+  if(k === 'count' || k === 'rain_count' || k === 'stream_count') return String(v);
+  if(k === 'rain_seconds' || k === 'stream_seconds') return (+v).toFixed(1) + ' s';
+  if(k === 'splat_stay' || k === 'bullseye_seconds') return Math.round(v) + ' s';
+  if(k === 'spot_radius' || k === 'bullseye_spread') return Math.round(v) + ' px';
   if(k === 'interval') return (+v).toFixed(2) + ' s';
   if(k === 'force' && +v === 0) return 'not at all';
   return '×' + (+v).toFixed(k === 'size' ? 2 : 1);
@@ -246,11 +293,12 @@ function showConfig(){
   $('pl-wrap').hidden = CFG.target === 'avatar';
   $('pl-hint').textContent = CFG.target === 'vts'
     ? 'The crosshair is where things land; the dashed box is your model as VTube Studio reports it. Hexcast aims at the head by itself - if it is off, click or drag in the picture to put the crosshair on your head. It then stays there when the model moves or is resized.'
-    : 'The crosshair is where things land. Click or drag in the picture to move it onto yourself.';
+    : 'The crosshair is where things land, and the dashed circle is what rain can hit (How big you are, further down). Click or drag in the picture to move it onto yourself.';
   NUMS.forEach(function(k){
     if(document.activeElement !== $(k)) $(k).value = CFG[k];
     $('v-' + k).textContent = fmt(k, CFG[k]);
   });
+  $('f-radius').hidden = CFG.target !== 'spot';       // (a VTube Studio model's size is read from VTube Studio)
   $('from').value = CFG.from;
   $('flinch').checked = !!CFG.flinch;
   $('vts_knock').value = CFG.vts_knock;
@@ -266,6 +314,7 @@ NUMS.forEach(function(k){
 });
 $('from').onchange = function(){ save({from: this.value}); };
 $('sound').onchange = function(){ save({sound: this.value}); };
+$('splat_sound').onchange = function(){ save({splat_sound: this.value}); };
 $('flinch').onchange = function(){ save({flinch: this.checked}); };
 $('vts_knock').onchange = function(){ save({vts_knock: this.value}); };
 $('vts_host').onchange = function(){ save({vts_host: this.value.trim() || 'localhost'}); };
@@ -277,10 +326,12 @@ $('aim').onchange = function(){ api('POST', 'aim', {on: this.checked}); };
 /* the Soundboard's clips, for the hit sound */
 var CLIPS = null;
 function fillSound(){
-  var names = (CLIPS || []).slice(), cur = CFG ? CFG.sound : '';
-  if(cur && names.indexOf(cur) < 0) names.unshift(cur);
-  $('sound').innerHTML = '<option value="">no sound</option>' + names.map(function(n){ return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
-  $('sound').value = cur;
+  [['sound', 'no sound'], ['splat_sound', 'the same as a hit']].forEach(function(f){
+    var names = (CLIPS || []).slice(), cur = CFG ? CFG[f[0]] : '';
+    if(cur && names.indexOf(cur) < 0) names.unshift(cur);
+    $(f[0]).innerHTML = '<option value="">' + f[1] + '</option>' + names.map(function(n){ return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
+    $(f[0]).value = cur;
+  });
 }
 function loadClips(){
   fetch('/api/list').then(function(r){ return r.json(); }).then(function(d){
@@ -326,6 +377,9 @@ function showStatus(){
     line.className = 'bad';
   }
   $('aim').checked = !!s.aim;
+  var b = s.bullseye;
+  $('btn-bull').textContent = b && b.on ? 'Stop bullseye (' + b.hits + ' of ' + b.thrown + ' hit)' : 'Start bullseye';
+  $('btn-bull').classList.toggle('act', !!(b && b.on)); $('btn-bull').classList.toggle('sec', !(b && b.on));
 }
 
 /* ---- objects */
@@ -335,7 +389,11 @@ function showObjects(){
       + (o.starter ? '' : '<button class="x" title="Delete this object">✕</button>')
       + '<div class="pic" title="Throw this one"><img src="' + esc(o.url) + '" alt=""></div>'
       + '<div class="nm" title="' + esc(o.id) + '">' + esc(o.name) + '</div>'
-      + '<div class="ln"><label><input type="checkbox" class="mix"' + (o.on ? ' checked' : '') + '> in the mix</label></div></div>';
+      + '<div class="ln"><label><input type="checkbox" class="mix"' + (o.on ? ' checked' : '') + '> in the mix</label>'
+      + '<label title="It bursts when it hits and leaves a mark that runs down, instead of bouncing off"><input type="checkbox" class="spl"' + (o.splat ? ' checked' : '') + '> splats</label>'
+      + (o.splat_url ? '<span class="mk"><img src="' + esc(o.splat_url) + '" alt=""><button class="link mk-x" title="Go back to the drawn mark">remove its mark picture</button></span>'
+                     : '<button class="link mk-add" title="A picture of your own for the mark it leaves (a cream face, an egg yolk...) instead of the drawn blob">its own mark picture...</button>')
+      + '</div></div>';
   }).join('') || '<p class="hint">No objects yet - add a picture below.</p>';
 }
 $('objs').addEventListener('click', function(e){
@@ -344,11 +402,14 @@ $('objs').addEventListener('click', function(e){
   if(e.target.classList.contains('x')){
     if(e.target.dataset.sure !== '1'){ e.target.dataset.sure = '1'; e.target.textContent = '?'; e.target.title = 'Click again to delete'; return; }
     fetch('/throw/api/objects/' + encodeURIComponent(id), {method: 'DELETE'}).then(function(r){ return r.json(); }).then(function(r){ if(!r.ok) toast(r.error); });
-  } else if(e.target.closest('.pic')) throwNow({item: id, count: 1});
+  } else if(e.target.classList.contains('mk-add')){ MARK_FOR = id; $('mark').click(); }
+  else if(e.target.classList.contains('mk-x')) fetch('/throw/api/objects/' + encodeURIComponent(id) + '/splat', {method: 'DELETE'});
+  else if(e.target.closest('.pic')) throwNow({item: id, count: 1});
 });
 $('objs').addEventListener('change', function(e){
-  if(!e.target.classList.contains('mix')) return;
-  api('POST', 'objects/' + encodeURIComponent(e.target.closest('.obj').dataset.id), {on: e.target.checked});
+  var path = 'objects/' + encodeURIComponent(e.target.closest('.obj').dataset.id);
+  if(e.target.classList.contains('mix')) api('POST', path, {on: e.target.checked});
+  else if(e.target.classList.contains('spl')) api('POST', path, {splat: e.target.checked});
 });
 function upload(files){
   Array.prototype.reduce.call(files, function(chain, f){
@@ -359,6 +420,13 @@ function upload(files){
     });
   }, Promise.resolve());
 }
+var MARK_FOR = '';
+$('mark').onchange = function(){
+  var f = this.files[0]; this.value = '';
+  if(!f || !MARK_FOR) return;
+  fetch('/throw/api/objects/' + encodeURIComponent(MARK_FOR) + '/splat?name=' + encodeURIComponent(f.name), {method: 'POST', body: f})
+    .then(function(r){ return r.json(); }).then(function(r){ toast(r.ok ? 'That is its mark now' : r.error); }).catch(function(){ toast('Could not be sent'); });
+};
 var drop = $('drop');
 drop.onclick = function(){ $('file').click(); };
 $('file').onchange = function(){ upload(this.files); this.value = ''; };
@@ -387,6 +455,11 @@ $('pl-frame').src = '/throw/overlay?preview=1';
 $('api').textContent =
   ORIGIN + '/throw/api/throw?count=10\n' +
   ORIGIN + '/throw/api/throw?count=3&items=tomato,pie&from=top\n' +
+  ORIGIN + '/throw/api/rain?count=60&seconds=8\n' +
+  ORIGIN + '/throw/api/stream?count=80&seconds=5&from=left\n' +
+  ORIGIN + '/throw/api/giant?item=brick\n' +
+  ORIGIN + '/throw/api/bullseye?seconds=30        then: /throw/api/throw?count=3&user=SomeViewer\n' +
+  ORIGIN + '/throw/api/wipe\n' +
   ORIGIN + '/throw/api/stop\n\n' +
   'count 1-60 · items: object names (under each picture) · size, speed, force · from: sides, left, right, top, random\n' +
   'sound: a Soundboard clip · the whole list: ' + ORIGIN + '/throw/api';

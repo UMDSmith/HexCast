@@ -22,6 +22,7 @@ def world(real_world):
     for name in ("throw.json", "throw_vts.json"):
         (real_world.config / name).unlink(missing_ok=True)
     shutil.rmtree(real_world.config / "throw_objects", ignore_errors=True)
+    shutil.rmtree(real_world.config / "throw_splats", ignore_errors=True)
 
 
 @pytest.fixture
@@ -30,6 +31,7 @@ def mod(world):
     m.CONFIG = m.clean_config({})
     m.RECENT.clear()
     m._HEARD.clear()
+    m.BULL = None
     return m
 
 
@@ -84,6 +86,108 @@ def test_a_throw_reaches_the_overlay_with_the_tabs_settings(c):
     assert c.get("/throw/api/throw?items=nope").status_code == 404
     assert c.get("/throw/api/throw?from=below").status_code == 400
     assert "note" in c.get("/throw/api/throw").json()                  # no overlay open: said, not an error
+
+
+def test_rain_falls_for_a_while_and_some_objects_splat(c):
+    assert {o["id"] for o in c.get("/throw/api/objects").json()["objects"] if o["splat"]} == {"tomato", "snowball", "pie"}
+    assert c.post("/throw/api/objects/brick", json={"splat": True}).json()["object"]["splat"] is True
+    o = c.post("/throw/api/objects/tomato", json={"splat": False}).json()["object"]
+    assert o["splat"] is False and o["on"] is True                    # one switch does not touch the other
+    c.post("/throw/api/config", json={"rain_count": 30, "rain_seconds": 4, "spot_radius": 200})
+    with c.websocket_connect("/throw/ws/overlay") as ws:
+        assert ws.receive_json()["r"] == 200.0                        # what rain can hit, around the spot
+        r = c.get("/throw/api/rain").json()
+        assert r["ok"] and r["mode"] == "rain" and r["count"] == 30
+        t = ws.receive_json()["throw"]
+        assert t["mode"] == "rain" and t["count"] == 30 and t["seconds"] == 4
+        assert {x["id"]: x["splat"] for x in t["things"]}["brick"] is True and not {x["id"]: x["splat"] for x in t["things"]}["tomato"]
+        assert c.get("/throw/api/throw?mode=rain&count=999&seconds=9&items=pie").json()["count"] == 150
+        assert ws.receive_json()["throw"]["seconds"] == 9
+        assert c.get("/throw/api/throw").json()["mode"] == "throw"     # a plain throw is still a throw
+        assert ws.receive_json()["throw"]["count"] == 5
+    assert c.get("/throw/api/throw?mode=hail").status_code == 400
+
+
+def test_a_stream_and_a_giant(c):
+    c.post("/throw/api/config", json={"stream_count": 40, "stream_seconds": 4, "giant_size": 2.0, "speed": 1.0, "force": 1.0})
+    with c.websocket_connect("/throw/ws/overlay") as ws:
+        ws.receive_json()
+        r = c.get("/throw/api/stream").json()
+        assert r["mode"] == "stream" and r["count"] == 40
+        t = ws.receive_json()["throw"]
+        assert t["from"] in ("left", "right") and t["interval"] == 0.1 and t["count"] == 40     # one side, for 4 s
+        assert c.get("/throw/api/stream?from=right&count=500&seconds=5").json()["count"] == 150
+        assert ws.receive_json()["throw"]["from"] == "right"
+        r = c.get("/throw/api/giant?item=brick&count=9").json()
+        assert r["mode"] == "giant" and r["count"] == 1 and r["objects"] == ["brick"]
+        t = ws.receive_json()["throw"]
+        assert t["size"] == 2.0 and t["speed"] == 0.45 and t["force"] == 2.5                    # big, slow, hard
+        assert c.get("/throw/api/throw?mode=giant&size=3&force=1").json()["ok"]
+        t = ws.receive_json()["throw"]
+        assert t["size"] == 3 and t["force"] == 1
+
+
+def test_a_mark_of_its_own_a_splat_sound_and_how_long_it_stays(c, mod, monkeypatch):
+    played = []
+
+    async def fake_play(name):
+        played.append(name)
+
+    monkeypatch.setattr(mod, "_play", fake_play)
+    monkeypatch.setattr(mod, "HIT_SOUND_GAP", 0)
+    r = c.post("/throw/api/objects/heart/splat?name=Cream Face.png", content=PNG).json()
+    assert r["ok"] and r["object"]["splat"] is True and r["object"]["splat_url"].startswith("/throw/splats/heart.png")
+    assert c.get(r["object"]["splat_url"]).content == PNG
+    assert c.post("/throw/api/objects/nope/splat?name=a.png", content=PNG).status_code == 404
+    assert c.post("/throw/api/objects/heart/splat?name=a.txt", content=b"x").status_code == 400
+    c.post("/throw/api/config", json={"sound": "bonk", "splat_sound": "squish", "splat_stay": 45})
+    with c.websocket_connect("/throw/ws/overlay") as ws:
+        ws.receive_json()
+        tid = c.get("/throw/api/throw?count=3&items=heart").json()["id"]
+        t = ws.receive_json()["throw"]
+        assert t["stay"] == 45 and t["things"][0]["splat_url"] == r["object"]["splat_url"] and t["splat_sound"] == "squish"
+        ws.send_json({"type": "hit", "id": tid, "n": 0, "dx": 1, "dy": 0, "splat": True})
+        ws.send_json({"type": "hit", "id": tid, "n": 1, "dx": 1, "dy": 0})
+        c.get("/throw/api/wipe")
+        assert ws.receive_json() == {"type": "wipe"}
+    assert played == ["squish", "bonk"]                               # a splat has its own sound, a bounce the hit's
+    assert c.delete("/throw/api/objects/heart/splat").json()["ok"]
+    heart = next(o for o in c.get("/throw/api/objects").json()["objects"] if o["id"] == "heart")
+    assert heart["splat_url"] == "" and heart["splat"] is True        # back to the drawn mark; it still splats
+
+
+def test_a_bullseye_round_counts_only_what_lands(c, mod, monkeypatch):
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(mod.time, "time", lambda: clock["now"])
+    c.post("/throw/api/config", json={"bullseye_seconds": 30, "bullseye_spread": 300, "spot_radius": 100})
+    with c.websocket_connect("/throw/ws/overlay") as ws:
+        ws.receive_json()
+        r = c.get("/throw/api/bullseye").json()
+        assert r["ok"] and r["on"] and r["ends_at"] == clock["now"] + 30 and r["hits"] == 0
+        b = ws.receive_json()
+        assert b["type"] == "bullseye" and b["on"] and b["now"] == clock["now"]
+        r = c.get("/throw/api/throw?count=20&user=Ana").json()
+        assert r["bullseye"] is True
+        t = ws.receive_json()["throw"]
+        assert len(t["aim"]) == 20 and all((x * x + y * y) ** 0.5 <= 300.1 for x, y in t["aim"])
+        assert any((x * x + y * y) ** 0.5 > 100 for x, y in t["aim"])     # some of them are off the streamer
+        assert ws.receive_json()["thrown"] == 20
+        tid = t["id"]
+        ws.send_json({"type": "hit", "id": tid, "n": 0})
+        ws.send_json({"type": "hit", "id": tid, "n": 0})                  # the same thing twice: once
+        ws.send_json({"type": "hit", "id": tid, "n": 3})
+        tid2 = c.get("/throw/api/throw?count=1&user=Bo").json()["id"]
+        ws.send_json({"type": "hit", "id": tid2, "n": 0})
+        s = c.get("/throw/api/status").json()["bullseye"]
+        assert (s["hits"], s["thrown"], s["best"], s["scores"]) == (3, 21, {"user": "Ana", "hits": 2}, {"Ana": 2, "Bo": 1})
+        assert "aim" not in mod.build_throw({"mode": "rain"}) and c.get("/throw/api/rain").json().get("bullseye") is None
+        clock["now"] += 31                                                # the round is over: a throw is a throw again
+        assert c.get("/throw/api/status").json()["bullseye"]["on"] is False
+        assert "bullseye" not in c.get("/throw/api/throw").json()
+        assert c.get("/throw/api/bullseye/stop").json()["hits"] == 3      # the last score is kept
+    c.post("/throw/api/config", json={"target": "avatar"})
+    assert c.get("/throw/api/bullseye").status_code == 409
+    mod.BULL = None
 
 
 def test_only_ticked_objects_are_in_the_mix(c):
@@ -162,8 +266,26 @@ def test_a_hexcast_avatar_gets_the_objects_on_its_own_overlay(world, mod):
             msg = ws.receive_json()
             assert msg["cmd"] == "throw" and msg["avatar"] == "main" and msg["count"] == 4 and msg["size"] == 0.7
             assert [t["url"] for t in msg["things"].values()] == ["/plugins/throw/static/starter/pie.png"]
+            assert msg["things"]["~0"]["splat"] is True and msg["stay"] == 3 and msg["splat_sound"] == ""   # a pie splats there too
+            c.post("/throw/api/objects/pie/splat?name=cream.png", content=PNG)
+            c.post("/throw/api/config", json={"splat_stay": 30, "splat_sound": "squish"})
+            c.get("/throw/api/throw?items=pie,brick")
+            msg = ws.receive_json()
+            pie, brick = msg["things"]["~0"], msg["things"]["~1"]
+            assert pie["mark"].startswith("/throw/splats/pie.png") and "splat" not in brick
+            assert msg["stay"] == 30 and msg["splat_sound"] == "squish"
+            c.get("/throw/api/wipe")                                   # the marks come off the avatar's own overlay
+            msg = ws.receive_json()
+            assert msg["cmd"] == "throw" and msg["clear"] == "marks" and msg["avatar"] == "main"
+            c.get("/throw/api/stop")
+            assert ws.receive_json()["clear"] == "all"
+            c.delete("/throw/api/objects/pie/splat")
             assert c.get("/throw/api/throw?avatar=pet").json()["avatar"] == "pet"
             assert ws.receive_json()["avatar"] == "pet"
+            r = c.get("/throw/api/rain?count=100&seconds=6").json()   # an avatar's overlay only knows a throw: from above
+            assert r["count"] == 60 and "from above" in r["note"]
+            msg = ws.receive_json()
+            assert msg["from"] == "top" and msg["count"] == 60 and msg["interval"] == 0.1
         assert c.get("/throw/api/throw?avatar=nobody").status_code == 404
     finally:
         for name in ("main", "pet"):
@@ -309,6 +431,7 @@ def test_on_a_vts_model_the_target_follows_the_outline(c, mod, vts, monkeypatch)
         c.get("/throw/api/target?x=50&y=62.5")                         # dragged to the middle of the model
         cfg = c.get("/throw/api/config").json()
         assert (cfg["vts_u"], cfg["vts_v"]) == (0.5, 0.5)
+        assert mod.hit_radius() == 192.0                               # a fifth of the model's width (50 % of 1920 px)
         mod.VTS.box = (0.0, 0.0, 50.0, 100.0)                          # the model moved: so does the target
         assert c.get("/throw/api/status").json()["at"] == {"x": 25.0, "y": 50.0}
     finally:

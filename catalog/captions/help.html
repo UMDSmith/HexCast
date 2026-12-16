@@ -1,0 +1,29 @@
+<section id="captions">
+<div class="card">
+  <h2>Captions <span class="tag">/captions</span></h2>
+  <p class="hint">Three things for an AI's stream, on one OBS source (<code>/captions/overlay</code>, 1920&times;1080,
+    above your avatar): <b>captions</b> of what the AI is saying, <b>the prompt</b> that is being answered right now,
+    and <b>the queue</b>: how many messages are waiting. Whatever runs the AI sends them; Hexcast only shows them.
+    Each part can be switched off, placed anywhere (pick it in the tab, then drag in the picture) and given its own
+    size, font and colors.</p>
+  <p class="hint">A long caption is shown a few lines at a time. If the bot says how long the audio is
+    (<code>duration</code>), the lines keep step with it; if not, they go by at the tab's reading speed.
+    With the <b>Avatars</b> plugin, a bot that sends <code>text</code> with an avatar's <code>speak</code> gets
+    captions by itself, in step with the audio. The prompt stays up until the bot calls <code>/done</code>, or for
+    the tab's <b>Take it off by itself after</b> seconds so it cannot get stuck. Details: <code>docs/captions.md</code>.</p>
+  <h3>API</h3>
+  <table class="api">
+    <tr><td>GET|POST /captions/api/say</td><td>a caption: <code>text</code>, <code>duration</code> (seconds of the audio, if known), <code>speaker</code> (shown in front), <code>add=1</code> (after the one that is up, not in its place)</td></tr>
+    <tr><td>GET|POST /captions/api/clear</td><td>take the caption off (<code>cut=1</code>: at once)</td></tr>
+    <tr><td>GET|POST /captions/api/now</td><td>the prompt that is playing goes up: <code>text</code>, <code>user</code>, <code>label</code>, <code>for</code> (seconds; 0 = until done), <code>queue</code> (set the counter in the same call)</td></tr>
+    <tr><td>GET|POST /captions/api/done</td><td>the prompt comes off; <code>queue</code>, <code>add</code> or <code>sub</code> move the counter in the same call</td></tr>
+    <tr><td>GET|POST /captions/api/queue</td><td><code>count=4</code> sets how many are waiting, <code>add=1</code> / <code>sub=1</code> move it</td></tr>
+    <tr><td>GET|POST /captions/api/reset</td><td>everything off: no caption, no prompt, a queue of 0</td></tr>
+    <tr><td>GET|POST /captions/api/config</td><td>the settings: merge-and-save any subset of keys</td></tr>
+    <tr><td>GET /captions/api/status</td><td>overlays connected, the prompt that is up, the queue, the caption</td></tr>
+  </table>
+  <pre>curl "http://localhost:4747/captions/api/now?text=Tell%20me%20a%20joke&amp;user=SomeViewer&amp;queue=4"
+curl -X POST http://localhost:4747/captions/api/say -H "Content-Type: application/json" -d '{"text": "Why did the chicken...", "duration": 6.2}'
+curl "http://localhost:4747/captions/api/done?sub=1"</pre>
+</div>
+</section>

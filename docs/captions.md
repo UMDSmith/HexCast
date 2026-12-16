@@ -1,0 +1,119 @@
+# Captions
+
+Three things viewers of an AI's stream ask for, on one OBS source:
+
+- **Captions**: what the AI is saying, as text, in step with the speech.
+- **The prompt**: the message that is being answered right now. It stays on screen for as long as the answer runs.
+- **The queue**: how many messages are waiting.
+
+Hexcast does not know your bot, your chat or your text-to-speech. Whatever runs the AI tells Hexcast what to show, with the plain addresses below. Install **Captions** from the **+** tab.
+
+Contents: [Set it up](#set-it-up) · [Captions](#captions-1) · [The prompt that is playing](#the-prompt-that-is-playing) · [The queue](#the-queue) · [A bot's whole turn](#a-bots-whole-turn) · [Avatars](#avatars) · [How it looks](#how-it-looks) · [API](#api) · [Troubleshooting](#troubleshooting)
+
+## Set it up
+
+1. Open the **Captions** tab and copy the address under **OBS browser source** (`http://localhost:4747/captions/overlay`).
+2. In OBS add a **Browser** source with that address, 1920×1080, stretched over the whole canvas, above your avatar. Uncheck **Shutdown source when not visible**.
+3. Press the buttons at the top of the tab (**Show it**, **Put it up**, **+**) to see each part in OBS.
+4. Under **Where they sit and how they look**, pick a part and drag in the picture to move it.
+
+Only the settings are kept. After a restart of Hexcast the screen is empty and the queue is 0 until the bot sends them again.
+
+## Captions
+
+```
+/captions/api/say?text=Hello chat, how is everybody doing?
+```
+
+- A long text is shown a few lines at a time (**Lines at a time**, 2 out of the box), never as a wall of text.
+- Send `duration` (the length of the audio in seconds) and the lines keep step with the speech. Without it they go by at the tab's **Reading speed**.
+- A new caption takes the place of the one that is up. Send `add=1` to show it after the current one instead (a bot that sends an answer sentence by sentence, ahead of the audio).
+- `speaker=Hex` puts a name in front (`Hex: Hello chat`).
+- The last lines stay a moment after the speech (**The last lines stay for**). `/captions/api/clear` takes the caption off early; `cut=1` does it at once.
+
+## The prompt that is playing
+
+```
+/captions/api/now?text=Tell me a bedtime story about a dragon&user=SomeViewer
+/captions/api/done
+```
+
+The prompt goes up with the line **NOW ANSWERING** and the name above it, and stays until the bot calls `/done`. A new `/now` takes the place of the old one, so a bot that answers one message after the other can leave out `/done` between them.
+
+- If the bot never says it is done (it crashed, the call got lost), the prompt comes off by itself after **Take it off by itself after** (3 minutes out of the box; 0 = never). A call can send its own: `for=60`.
+- `label=UP NOW` changes the line above it for that prompt; the tab's **The line above it** is used otherwise.
+- A long prompt is cut off after **At most this many lines**.
+
+## The queue
+
+```
+/captions/api/queue?count=4      4 are waiting
+/captions/api/queue?add=1        one more
+/captions/api/queue?sub=1        one fewer
+```
+
+What it says is yours: **What it says** (`{count} in queue`), **With exactly 1** and **With none**. Leave **With none** empty and the counter is not shown at all while nothing waits.
+
+The number is whatever the bot last sent: Hexcast does not count anything itself.
+
+## A bot's whole turn
+
+Both the prompt calls take the queue in the same call, so a turn is two calls plus the caption:
+
+```
+/captions/api/now?text=<the prompt>&user=<who>&queue=<how many are still waiting>
+/captions/api/say?text=<the answer>&duration=<seconds of the audio>
+/captions/api/done
+```
+
+## Avatars
+
+With the **Avatars** plugin, a bot that already sends the words along with the audio (`text` on the avatar's `speak`) does not call `/say` at all: the caption goes up when the audio starts in OBS, keeps step with it, and goes when it ends or is stopped. The **Avatars** box in the tab says whether Hexcast is listening; untick **Caption what an avatar says** if your bot sends its captions itself (otherwise each line would be captioned twice).
+
+Only the avatar's OBS source counts, so nothing is captioned while no avatar source is open.
+
+## How it looks
+
+Each part has its own tab under **Where they sit and how they look**: on or off, text size, font (any font installed on the PC), text color, box color and how solid the box is (0 = no box). Captions also have **A dark edge around the letters** for text with no box. A part with nothing to show is drawn with a sample in the tab only.
+
+**Custom CSS** at the bottom covers the rest. The parts are `#cap`, `#now` (with `.lbl`, `.usr`, `.txt`) and `#queue`.
+
+## API
+
+Every call works as a GET with the values in the address or as a POST with JSON.
+
+```
+GET|POST /captions/api/say       a caption (alias: /caption)
+GET|POST /captions/api/clear     take the caption off (cut=1: at once)
+GET|POST /captions/api/now       the prompt that is playing goes up
+GET|POST /captions/api/done      it comes off (alias: /now/done)
+GET|POST /captions/api/queue     how many are waiting
+GET|POST /captions/api/reset     everything off, a queue of 0
+GET      /captions/api/status    overlays connected, the prompt, the queue, the caption, the Avatars link
+GET|POST /captions/api/config    the settings (POST any of them; {"reset": true} puts all back)
+```
+
+| Call | Values |
+| --- | --- |
+| `say` | `text` (up to 4000 characters), `duration` (seconds), `speaker`, `add` |
+| `now` | `text` (or `prompt`), `user`, `label`, `for` (seconds, 0 = until done), `queue` |
+| `done` | `queue`, `add`, `sub` (move the counter in the same call) |
+| `queue` | `count`, `add`, `sub`; with none of them it answers the number |
+
+```bash
+curl "http://localhost:4747/captions/api/now?text=Tell%20me%20a%20joke&user=SomeViewer&queue=4"
+curl -X POST http://localhost:4747/captions/api/say -H "Content-Type: application/json" \
+  -d '{"text": "Why did the chicken cross the road?", "duration": 3.1, "speaker": "Hex"}'
+curl "http://localhost:4747/captions/api/done?sub=1"
+```
+
+The settings are kept in `config/captions.json`: `cap_*` (captions), `now_*` (the prompt), `q_*` (the queue), `follow_avatars`, `css`. `GET /captions/api/config` lists them with what they came as.
+
+## Troubleshooting
+
+- **Nothing shows in OBS.** The top of the tab says how many overlays are connected. With 0, check the source's address and that the source is visible.
+- **A call answers with a note that a part is switched off.** Tick **Show ...** on that part's tab.
+- **Every line is captioned twice.** The bot calls `/say` and also sends `text` with the avatar's `speak`. Untick **Caption what an avatar says**, or stop calling `/say`.
+- **The caption runs ahead of or behind the voice.** Send `duration` with `/say`, or let the avatar do it (see [Avatars](#avatars)).
+- **The prompt disappears in the middle of a long answer.** Raise **Take it off by itself after**, or set it to 0.
+- **The counter is never shown.** It is hidden at 0 unless **With none** has text.

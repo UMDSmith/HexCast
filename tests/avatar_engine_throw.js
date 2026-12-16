@@ -67,6 +67,42 @@ function owned() {
   return { before, far, low, after, peak, rest: frame(false) };
 }
 
+/* things that splat: no bounce - a mark on the head that follows it, stays `stay` seconds, and can be wiped */
+async function splatted(av, env, added, events, loaded) {
+  const things = { '~0': { id: '~0', ok: true, kind: 'image', url: '/t/tomato.png', splat: true },
+                   '~1': { id: '~1', ok: true, kind: 'image', url: '/t/pie.png', splat: true, mark: '/throw/splats/pie.png' } };
+  const run = (n) => { for (let i = 0; i < n; i++) { env.clock += 1 / 60; av._shotsTick(1 / 60, env.clock); av._marksTick(env.clock); } };
+  const e0 = events.length, k0 = av.knocks.length, n0 = added.length;
+  loaded.length = 0;
+  av.knocks.length = 0;
+  av.command({ cmd: 'throw', id: 's1', items: ['~0', '~1'], things, count: 3, interval: 0.05, seed: 11, from: 'left', sound: 'bonk', splat_sound: 'squish', stay: 4, force: 1 });
+  await new Promise((r) => setTimeout(r, 5));
+  run(120);
+  const marks = av.marks.slice(), at = marks.map((m) => [Math.round(m.node.position.x), Math.round(m.node.position.y)]);
+  av.model.getBounds = () => ({ x: 1200, y: 200, width: 200, height: 600 });     // the avatar moves: the head is at (1300, 332)
+  run(2);
+  const out = { hits: events.slice(e0).map((e) => [e.splat, e.sound]), knocks: av.knocks.length, shots: av.shots.length, marks: marks.length,
+                drawn: marks.map((m) => m.node.children.length > 0), own: loaded.filter((u) => u === '/throw/splats/pie.png').length ? marks.filter((m) => !m.dg).length : -1,
+                at, moved: marks.map((m) => [Math.round(m.node.position.x), Math.round(m.node.position.y)]) };
+  run(240);                                                   // `stay` is over
+  out.after = av.marks.length; out.gone = marks.every((m) => m.node.gone);
+  av.model.getBounds = () => ({ x: 900, y: 200, width: 200, height: 600 });
+  av.command({ cmd: 'throw', id: 's2', items: ['~0'], things, count: 2, interval: 0, seed: 4, stay: 60 });
+  await new Promise((r) => setTimeout(r, 5));
+  run(90);
+  out.wiped = [av.marks.length];
+  av.command({ cmd: 'throw', clear: 'marks' });
+  out.wiped.push(av.marks.length);
+  av.command({ cmd: 'throw', id: 's3', items: ['~0'], things, count: 2, interval: 0, seed: 4, stay: 60 });
+  await new Promise((r) => setTimeout(r, 5));
+  run(90);
+  av.command({ cmd: 'throw', id: 's4', items: ['~0'], things, count: 1, seed: 4 });
+  out.cleared = [av.shots.length];
+  av.command({ cmd: 'throw', clear: 'all' });
+  out.cleared.push(av.shots.length, av.marks.length);
+  return out;
+}
+
 async function thrown() {
   const loaded = [];
   class Sprite { constructor(t) { this.texture = t; this.anchor = { set() {} }; this.scale = { set() {} }; } destroy() {} }
@@ -74,7 +110,12 @@ async function thrown() {
     constructor() { this.children = []; this.position = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } }; this.scale = { x: 1, y: 1, set() {} }; this.rotation = 0; }
     addChild(c) { this.children.push(c); } destroy() { this.gone = true; }
   }
-  const { HA, env } = load(file, { PIXI: { Sprite, Container, Assets: { load: async (u) => { loaded.push(u); return { height: 64 }; } } } });
+  class Graphics {
+    constructor() { this.ops = []; const self = this;
+      for (const k of ['moveTo', 'quadraticCurveTo', 'closePath', 'fill', 'stroke', 'circle', 'ellipse', 'roundRect', 'clear']) this[k] = function () { self.ops.push(k); return self; }; }
+    destroy() {}
+  }
+  const { HA, env } = load(file, { PIXI: { Sprite, Container, Graphics, Assets: { load: async (u) => { loaded.push(u); return { height: 64 }; } } } });
   const av = bare(HA, STILL);
   attach(av, STD);
   const events = [], added = [];
@@ -104,8 +145,10 @@ async function thrown() {
   const byUrl = av.shots.length - left;
   await new Promise((r) => setTimeout(r, 5));
   av._clearShots();
-  return { made, items: left, byUrl, urls: loaded.slice(), events: events.map((e) => ({ event: e.event, n: e.n, id: e.id, item: e.item, sound: e.sound, after: +(e.at - t0).toFixed(2) })),
-           knocks, dirs: av.knocks.map((k) => [+k.x.toFixed(2), k.y > 0]), hitAt, firstSeen, gone, nodes };
+  const mine = events.slice(), urls = loaded.slice(), dirs = av.knocks.map((k) => [+k.x.toFixed(2), k.y > 0]);
+  const splat = await splatted(av, env, added, events, loaded);
+  return { splat, made, items: left, byUrl, urls, events: mine.map((e) => ({ event: e.event, n: e.n, id: e.id, item: e.item, sound: e.sound, after: +(e.at - t0).toFixed(2) })),
+           knocks, dirs, hitAt, firstSeen, gone, nodes };
 }
 
 (async () => {

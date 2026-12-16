@@ -160,9 +160,14 @@ when the row plays, that many things are thrown at you - at your VTube Studio mo
 the screen, whichever the Throw tab is set to. 0 means the row throws nothing. A row can throw and play a sound and say
 a line, or any one of them.
 
+- **How**: **thrown at me** (every one flies at you and hits; 60 at most), **rain from above** (they fall all over
+  the screen and only the ones that land on you hit; 150 at most), **a stream from one side** (a jet; 150 at most),
+  **one giant one** (one big, slow object with a hard knock) or **start a bullseye round** (for a while, throws are
+  aimed loosely and only the ones that land on you count; throws are scored by the viewer's name). For the last two the
+  number only has to be above 0.
 - **Redeems and commands** throw the row's number every time.
 - **Bits**: fill in **One for every (bits)** and the number follows the cheer. With 100 there, 500 bits throw 5 and
-  150 bits throw 1 - never more than **Throw at me**, which is the most one cheer can throw (60 at the very most).
+  150 bits throw 1 - never more than **Throw at me**, which is the most one cheer can throw.
   Leave it at 0 and every cheer that reaches the row throws the row's number.
 - **Which objects**: tick some and the row throws only those (a tomato redeem). With none ticked it uses the objects
   that are ticked in the Throw tab.

@@ -49,10 +49,10 @@ class Board:
             return 200, self.clips
         if path == "/throw/api/objects":
             return (404, {}) if self.things is None else (200, {"ok": True, "objects": self.things})
-        if path == "/throw/api/throw":
+        if path in ("/throw/api/throw", "/throw/api/bullseye"):
             if self.things is None:
                 return 404, {}
-            self.thrown.append(body)
+            self.thrown.append("bullseye" if path.endswith("bullseye") else body)
             return self.throw_reply
         if self.reply is not None:
             return self.reply
@@ -529,19 +529,34 @@ def test_a_row_throws_so_many_and_bits_throw_one_for_every_n(rd):
          {"kind": "bits", "bits": 100, "throw": 20, "throw_per_bits": 100})
     assert rd.CONFIG["triggers"][0]["throw_items"] == ["tomato"]
     redeem(rd, "r-1", "Tomatoes", rid="t1")
-    assert rd.board.thrown == [{"count": 8, "items": ["tomato"]}] and last(rd)["result"] == "played"
+    assert rd.board.thrown == [{"count": 8, "items": ["tomato"], "user": "Viewer"}] and last(rd)["result"] == "played"
     chat(rd, "!pie", mid="t2")                                                # a throw and a sound on one row
-    assert rd.board.thrown[-1] == {"count": 3} and rd.board.played == ["bonk"] and last(rd)["clip"] == "bonk"
+    assert rd.board.thrown[-1] == {"count": 3, "user": "Viewer"} and rd.board.played == ["bonk"] and last(rd)["clip"] == "bonk"
     chat(rd, "cheer500", mid="t3", bits=500)
-    assert rd.board.thrown[-1] == {"count": 5}                                # one for every 100 bits
+    assert rd.board.thrown[-1]["count"] == 5                                # one for every 100 bits
     chat(rd, "cheer150", mid="t4", bits=150)
-    assert rd.board.thrown[-1] == {"count": 1}
+    assert rd.board.thrown[-1]["count"] == 1
     chat(rd, "cheer9000", mid="t5", bits=9000)
-    assert rd.board.thrown[-1] == {"count": 20}                               # never more than the row's number
+    assert rd.board.thrown[-1]["count"] == 20                               # never more than the row's number
     t = rd.clean_trigger({"kind": "bits", "throw": 7})
     assert rd.throw_count(t, 5000) == 7 and rd.throw_count(rd.clean_trigger({"kind": "bits"}), 5000) == 0
     with pytest.raises(rd.Problem):
-        rd.clean_trigger({"kind": "redeem", "throw": 61})
+        rd.clean_trigger({"kind": "redeem", "throw": 151})
+    rows(rd, {"kind": "command", "command": "!rain", "throw": 80, "throw_rain": True},     # (1.4.0's switch still reads)
+         {"kind": "command", "command": "!hose", "throw": 50, "throw_how": "stream"},
+         {"kind": "command", "command": "!big", "throw": 1, "throw_how": "giant", "throw_items": ["pie"]},
+         {"kind": "command", "command": "!bullseye", "throw": 1, "throw_how": "bullseye"})
+    assert rd.CONFIG["triggers"][0]["throw_how"] == "rain" and "throw_rain" not in rd.CONFIG["triggers"][0]
+    chat(rd, "!rain", mid="t6")
+    assert rd.board.thrown[-1] == {"count": 80, "mode": "rain", "user": "Viewer"}             # rained, not thrown
+    chat(rd, "!hose", mid="t7")
+    assert rd.board.thrown[-1] == {"count": 50, "mode": "stream", "user": "Viewer"}
+    chat(rd, "!big", mid="t8")
+    assert rd.board.thrown[-1] == {"count": 1, "items": ["pie"], "mode": "giant", "user": "Viewer"}
+    chat(rd, "!bullseye", mid="t9")
+    assert rd.board.thrown[-1] == "bullseye" and last(rd)["result"] == "played"
+    with pytest.raises(rd.Problem):
+        rd.clean_trigger({"kind": "redeem", "throw": 5, "throw_how": "hail"})
 
 
 def test_a_throw_that_nobody_saw_is_said(rd):

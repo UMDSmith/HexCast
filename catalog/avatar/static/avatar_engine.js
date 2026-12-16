@@ -802,6 +802,7 @@
     this.gestures = [];
     this.knocks = [];            // hits by something thrown: the head springs back from each (see _knock)
     this.shots = [];             // the things in flight (the `throw` command)
+    this.marks = [];             // what the ones that splat left on the avatar (see _splat)
     this.own = {};               // param index -> {w, to}: parameters the playing motion animates
     this.motionKey = '';
     this.motionNow = null;       // the motion the API started, until it ends: {key, name, id} (see _motionEnded)
@@ -1156,6 +1157,7 @@
     var t0 = performance.now();
     this._tickTransform(now);
     if (this.shots.length) this._shotsTick(dt, now);
+    if (this.marks.length) this._marksTick(now);
     this.alpha.cur = approach(this.alpha.cur, this.alpha.to, dt, this.alpha.rate / 3);
     if (Math.abs(this.alpha.cur - this.alpha.to) < 0.002) this.alpha.cur = this.alpha.to;
     this.node.alpha = this.alpha.cur;
@@ -2228,6 +2230,9 @@
     var natH = (disp.texture ? disp.texture.height : disp.height) || 1;
     disp.scale.set(this.h / natH);
     this.node.addChild(disp);
+    if (meta.splat && !meta.mark) this.col = colourOf(disp.texture, meta.url);
+    if (meta.splat && meta.mark) { try { this.markTex = await PIXI.Assets.load(meta.mark); } catch (e3) { this.markTex = null; } }
+    this.meta = meta;
     this.ready = true;
   };
 
@@ -2256,7 +2261,15 @@
         var vx = dx / dur, vy = (dy + 4 * arc) / dur, v = Math.hypot(vx, vy) || 1;
         this.pos.x = tx; this.pos.y = ty;
         av._knock(vx / v, vy / v, this.c.force == null ? 1 : this.c.force, this.c.flinch !== false, now);
-        av.stage.emit('event', { event: 'throw_hit', avatar: av.name, id: this.c.id, n: this.i, item: this.item, sound: this.c.sound || '' });
+        var splats = !!(this.meta && this.meta.splat);
+        av.stage.emit('event', { event: 'throw_hit', avatar: av.name, id: this.c.id, n: this.i, item: this.item, splat: splats,
+                                 sound: (splats && this.c.splat_sound) || this.c.sound || '' });
+        if (splats) {                                              // it bursts and leaves its mark, instead of bouncing off
+          av._splat(tx - tp.x, ty - tp.y, this.h * 0.95, this.col == null ? 0xd8342a : this.col, (this.c.seed || 1) + this.i * 131,
+                    this.markTex, this.c.stay || 3, this.c.at, now);
+          this.destroy();
+          return;
+        }
         this.vel.x = -vx * (0.2 + 0.16 * this.r5) + this.jx * 140;
         this.vel.y = -Math.abs(vy) * 0.15 - 420 - 260 * this.r5;
         this.spin *= -1.7;
@@ -2284,6 +2297,7 @@
 
   /* the throw arrives: one Shot per thing, `interval` seconds apart; which item each one is comes from the seed */
   Avatar.prototype._throw = function (c) {
+    if (c.clear) { if (c.clear === 'marks') this._wipeMarks(); else this._clearShots(); return; }
     var lib = this.stage.items || {}, own = c.things || {};         // (`things`: pictures by URL, not of the item library)
     var ids = (c.items || []).filter(function (id) { var m = own[id] || lib[id]; return m && m.ok && m.kind !== 'live2d'; });
     if (!ids.length) return;
@@ -2304,6 +2318,98 @@
   Avatar.prototype._clearShots = function () {
     this.shots.forEach(function (s) { s.destroy(); });
     this.shots = [];
+    this._wipeMarks();
+  };
+
+  /* ---- splats: a thing with `splat` bursts where it hits and leaves a mark - a blob in the picture's commonest colour with
+     droplets and drips that run down (or the thing's own `mark` picture). It stays on the throw's target while the avatar
+     moves, for the throw's `stay` seconds, then fades. Drawn just over the avatar, like the things in flight. */
+  var MARK_COLOURS = {}, MAX_MARKS = 90;
+
+  function colourOf(tex, url) {
+    if (url in MARK_COLOURS) return MARK_COLOURS[url];
+    var col = 0xd8342a;
+    try {
+      var src = tex.source && (tex.source.resource || tex.source), cv = document.createElement('canvas');
+      cv.width = cv.height = 32;
+      var g = cv.getContext('2d');
+      g.drawImage(src, 0, 0, 32, 32);
+      var d = g.getImageData(0, 0, 32, 32).data, bins = {}, best = 0;
+      for (var k = 0; k < d.length; k += 4) {
+        if (d[k + 3] < 160 || d[k] + d[k + 1] + d[k + 2] < 150) continue;       // see-through, or the dark outline
+        var key = (d[k] >> 5) + ',' + (d[k + 1] >> 5) + ',' + (d[k + 2] >> 5), b = bins[key] || (bins[key] = [0, 0, 0, 0]);
+        b[0]++; b[1] += d[k]; b[2] += d[k + 1]; b[3] += d[k + 2];
+        if (b[0] > best) { best = b[0]; col = (Math.round(b[1] / b[0]) << 16) | (Math.round(b[2] / b[0]) << 8) | Math.round(b[3] / b[0]); }
+      }
+    } catch (e) {}
+    return (MARK_COLOURS[url] = col);
+  }
+
+  Avatar.prototype._splat = function (ox, oy, size, col, seed, tex, stay, at, now) {
+    var r = function (k) { return hash(seed, 40 + k); }, node = new PIXI.Container(), drips = [], dg = null, k;
+    node.zIndex = this.node.zIndex + 0.046;
+    if (tex) {                                                    // the thing's own mark picture
+      var sp = new PIXI.Sprite(tex);
+      if (sp.anchor) sp.anchor.set(0.5);
+      sp.scale.set(size * 1.7 / (tex.width || 1));
+      sp.rotation = (r(9) - 0.5) * 0.9;
+      node.addChild(sp);
+    } else {
+      var g = new PIXI.Graphics(), pts = [], n = 11;
+      for (k = 0; k < n; k++) {
+        var a = k / n * Math.PI * 2 + r(k) * 0.3, rad = (k % 2 ? 0.34 : 0.5) + 0.22 * r(k + 20);
+        pts.push([Math.cos(a) * rad * size, Math.sin(a) * rad * size * 0.9]);
+      }
+      g.moveTo((pts[n - 1][0] + pts[0][0]) / 2, (pts[n - 1][1] + pts[0][1]) / 2);    // a closed curve through the middles of its sides
+      for (k = 0; k < n; k++) {
+        var p = pts[k], q = pts[(k + 1) % n];
+        g.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+      }
+      g.closePath().fill({ color: col }).stroke({ width: size * 0.035, color: 0x000000, alpha: 0.22 });
+      for (k = 0; k < 6; k++) {                                   // droplets flung out around it
+        var a2 = r(90 + k) * Math.PI * 2, far = size * (0.62 + 0.5 * r(100 + k));
+        g.circle(Math.cos(a2) * far, Math.sin(a2) * far * 0.9, size * (0.03 + 0.05 * r(110 + k))).fill({ color: col });
+      }
+      g.ellipse(-size * 0.12, -size * 0.14, size * 0.13, size * 0.07).fill({ color: 0xffffff, alpha: 0.28 });
+      dg = new PIXI.Graphics();                                   // the drips: redrawn while they run
+      for (k = 0; k < 3; k++) {
+        var w = size * (0.07 + 0.05 * r(60 + k));
+        drips.push({ x: (r(70 + k) - 0.5) * size * 0.7, w: w, len: size * (0.35 + 0.6 * r(80 + k)) });
+      }
+      node.addChild(dg);
+      node.addChild(g);
+    }
+    this.stage.root.addChild(node);
+    if (this.marks.length >= MAX_MARKS) this._dropMark(0);
+    this.marks.push({ node: node, ox: ox, oy: oy, t0: now, life: stay, at: at, col: col, drips: drips, dg: dg, run: -1 });
+  };
+
+  Avatar.prototype._dropMark = function (i) {
+    try { this.marks[i].node.destroy({ children: true }); } catch (e) {}
+    this.marks.splice(i, 1);
+  };
+
+  Avatar.prototype._wipeMarks = function () { while (this.marks.length) this._dropMark(0); };
+
+  Avatar.prototype._marksTick = function (now) {
+    var points = {};
+    for (var i = this.marks.length - 1; i >= 0; i--) {
+      var m = this.marks[i], age = now - m.t0;
+      if (age > m.life) { this._dropMark(i); continue; }
+      var tp = points[m.at || ''] || (points[m.at || ''] = this._throwPoint(m.at));
+      var sc = 0.35 + 0.65 * clamp(age / 0.07, 0, 1), fade = Math.min(0.9, m.life * 0.3), run = clamp(age / 1.6, 0, 1);
+      m.node.position.set(tp.x + m.ox, tp.y + m.oy + Math.min(age, 2) * 14);
+      m.node.scale.set(sc);
+      m.node.alpha = 0.93 * clamp((m.life - age) / fade, 0, 1);
+      if (m.dg && run !== m.run) {
+        m.run = run;
+        m.dg.clear();
+        for (var k = 0; k < m.drips.length; k++) {
+          var d = m.drips[k];
+          m.dg.roundRect(d.x - d.w / 2, 0, d.w, d.w + d.len * run, d.w / 2).fill({ color: m.col });
+        }
+      }
+    }
   };
 
   /* where a throw is aimed, on the stage (px): the model's pin point `at`, else its head (`body`: its middle) */

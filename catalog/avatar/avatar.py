@@ -1592,6 +1592,13 @@ def _throw_things(raw: Any) -> dict:
             kind = "gif" if url.split("?")[0].lower().endswith(".gif") else "image"
         key = f"~{len(out)}"
         out[key] = {"id": key, "kind": kind, "url": url, "ok": True}
+        if isinstance(t, dict) and t.get("splat"):       # it bursts and leaves a mark: drawn, or its own `mark` picture
+            out[key]["splat"] = True
+            mark = str(t.get("mark") or "").strip()
+            if mark:
+                if not mark.startswith("/") or mark.startswith("//") or len(mark) > 400:
+                    raise CommandError("a thing's `mark` is a path on this Hexcast, like /throw/splats/pie.png")
+                out[key]["mark"] = mark
     return out
 
 
@@ -1600,6 +1607,8 @@ def _throw_command(a: dict, cmd: dict) -> dict:
     each hit knocks the head. What the call leaves out comes from the avatar's own throw settings (its Throw tab). Nothing is
     saved: the renderers get the whole throw - with a seed, so OBS and the tab's preview draw the same one."""
     d = a.get("throw") or norm_throw(None)
+    if cmd.get("clear"):                         # take things off: `marks` (what the splats left), or everything in flight too
+        return {"clear": "marks" if str(cmd["clear"]).strip().lower() == "marks" else "all"}
     if cmd.get("items") is not None and not isinstance(cmd.get("items"), list):
         raise CommandError("`items` is a list of item ids (or send one as `item`)")
     asked = cmd.get("items") or ([cmd["item"]] if cmd.get("item") else None)
@@ -1636,7 +1645,9 @@ def _throw_command(a: dict, cmd: dict) -> dict:
             "interval": _num(cmd.get("interval"), 0, 5, 0.09), "size": _num(cmd.get("size"), 0.03, 4, d["size"]),
             "force": _num(cmd.get("force"), 0, 3, d["force"]), "speed": _num(cmd.get("speed"), 0.2, 4, d["speed"]),
             "from": src, "at": at, "sound": str(cmd["sound"] or "").strip()[:120] if "sound" in cmd else d["sound"],
-            "flinch": bool(cmd["flinch"]) if "flinch" in cmd else d["flinch"], "seed": random.randrange(1, 2 ** 31)}
+            "flinch": bool(cmd["flinch"]) if "flinch" in cmd else d["flinch"], "seed": random.randrange(1, 2 ** 31),
+            **({"stay": _num(cmd.get("stay"), 0.5, 600, 3), "splat_sound": str(cmd.get("splat_sound") or "").strip()[:120]}
+               if any(t.get("splat") for t in things.values()) else {})}
 
 
 # A hit plays the throw's Soundboard clip: the OBS source says when (`throw_hit`), the core plays it like any other
@@ -2896,7 +2907,7 @@ API_ROUTES = [
     "POST /avatar/api/avatars/<name>/face          {smile, brows, eyes, mouth_open, cheek, mouth_x, tilt, wink_left, wink_right}",
     "POST /avatar/api/avatars/<name>/look          {x,y} -1..1, {at:camera|left|...}, {stage_x,stage_y} or {release:true}",
     "POST /avatar/api/avatars/<name>/gesture       {name:nod|shake|tilt|bounce|lean_left|lean_right|look_away|double_nod}",
-    "POST /avatar/api/avatars/<name>/throw         {item or items:[...], count, interval, size, force, speed, from:sides|left|right|top|random, at:head|body|<pin point>, sound, flinch} - "
+    "POST /avatar/api/avatars/<name>/throw         {things:[{url, splat, mark}] + stay, splat_sound: pictures by URL, the ones with splat leave a mark; clear: marks|all; item or items:[...], count, interval, size, force, speed, from:sides|left|right|top|random, at:head|body|<pin point>, sound, flinch} - "
     "throw things of the item library at the avatar: each one flies in, knocks the head and drops away ({} uses the avatar's Throw tab); things:[{url:\"/...\"}] throws pictures by URL instead (the Throw plugin's objects)",
     "POST /avatar/api/avatars/<name>/transform     {x,y,scale,rotation,flip, duration, save}",
     "POST /avatar/api/avatars/<name>/show | hide   {fade, save}  |  .../visible {state:on|off|toggle, fade, save} - the answer has visible",

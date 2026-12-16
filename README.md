@@ -43,7 +43,7 @@ set of OBS browser-source overlays from a web control panel. **That is all you
 get on a fresh download** — one tab, **Soundboard**, and a **+** next to it.
 
 Everything else is a **plugin** you add with one click from that **+** tab:
-Twitch, Bot-Free Redeems, Chat Timers, Giveaways, Music, Avatars, Discord, Clips, Countdown, Games, Ticker, Chips and Throw. Each is
+Twitch, Bot-Free Redeems, Chat Timers, Giveaways, Music, Avatars, Discord, Clips, Countdown, Games, Ticker, Chips, Throw and Captions. Each is
 self-contained, with its own overlay and settings panel, and gets its own tab in
 the top bar once installed. Add as many or as few as you like; none of them
 changes how the soundboard behaves, and a plugin you never install costs you
@@ -431,12 +431,26 @@ watched and reloaded within a second, or from a polled JSON URL. See
 
 **What it does.** Viewers throw things at you: tomatoes, pies, or any picture
 or GIF you add. Each one flies in from off screen, hits you and drops away,
-with a sound if you like. It works on a **VTube Studio model** (Hexcast reads
+with a sound if you like; tomatoes, snowballs and pies **splat** (with a mark
+picture and sound of their own if you like, and marks that pile up), **Make it
+rain** drops them all over the screen, **Stream** is a jet from one side,
+**Giant** is one big slow one, and **Bullseye** is a round in which only the
+throws that land on you count. It works on a **VTube Studio model** (Hexcast reads
 where the model is from VTube Studio, aims at the head and knocks it), on a
 **Hexcast avatar**, or on **a spot you place** over a webcam or any other
 program. One call throws (`/throw/api/throw?count=10`), and with Bot-Free
 Redeems a channel point redeem, a `!command` or bits can throw: so many per
 redeem, or one for every 100 bits. Details: [docs/throw.md](docs/throw.md).
+
+### 💬 Captions *(plugin)*
+
+**What it does.** Three things for an AI's stream on one OBS source:
+**captions** of what the AI is saying (a few lines at a time, in step with the
+speech), **the prompt** that is being answered right now (it stays up until
+the bot says it is done), and **the queue**: how many messages are waiting.
+The bot sends them with plain calls; with the Avatars plugin, the `text` sent
+with an avatar's `speak` is captioned by itself. Each part is placed and
+styled on its own. Details: [docs/captions.md](docs/captions.md).
 
 ### 🏷️ Chips *(plugin)*
 
@@ -866,12 +880,25 @@ GET|POST /ticker/api/ticker/{name}/set?box_y=40&angle=-8 → make / move / turn 
 GET      /ticker/api/items · feeds · tickers · status   ·   GET|POST /ticker/api/show · hide · config
 ```
 
+**Captions** (`/captions/api/…`; details in [docs/captions.md](docs/captions.md#api)):
+
+```
+GET|POST /captions/api/say?text=Hello chat&duration=2.4   → a caption (duration: seconds of the audio; speaker, add=1)
+GET|POST /captions/api/now?text=...&user=...&queue=4      → the prompt that is playing goes up and stays
+GET|POST /captions/api/done                               → it comes off   ·   /captions/api/queue?count=4 (add=1, sub=1)
+GET|POST /captions/api/clear · reset · config   ·   GET /captions/api/status
+```
+
 **Throw** (`/throw/api/…`; the full list is in [docs/throw.md](docs/throw.md#api)):
 
 ```
 GET|POST /throw/api/throw?count=10                   → throw things at the streamer (the ticked objects, the tab's settings)
 GET|POST /throw/api/throw?count=3&items=tomato,pie&from=top&sound=bonk
                                                      → name the objects; size, speed, force, interval, flinch, target too
+GET|POST /throw/api/rain?count=80&seconds=8          → make it rain: they fall all over the screen, the ones that land on the streamer hit
+GET|POST /throw/api/stream?count=80&seconds=5        → a jet from one side   ·   /throw/api/giant?item=brick → one big slow one
+GET|POST /throw/api/bullseye?seconds=30              → a round: throws are aimed loosely, only the ones that land count (send user= to score by name)
+GET|POST /throw/api/wipe                             → wipe the splat marks off
 GET|POST /throw/api/stop                             → take everything in flight off the screen
 GET      /throw/api/objects                          → the objects   ·   POST ?name=pie.png (the file as the body) adds one
 ```
@@ -985,7 +1012,7 @@ only marks that the clips from before that existed have been given their old def
 
 - **Repository & downloads:** <https://github.com/UMDSmith/hexcast>
 - **Plugins:** [how plugins work & how to write one](docs/plugins.md)
-- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md)
+- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md) · [Captions](docs/captions.md)
 - **License:** MIT — see [LICENSE](LICENSE)
 
 <p align="center">

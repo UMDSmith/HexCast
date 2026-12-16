@@ -11,6 +11,7 @@ PLUGINS = [
     ("ticker", "/ticker/api/status", []),
     ("chips", "/chips/api/status", []),
     ("throw", "/throw/api/status", ["websockets"]),
+    ("captions", "/captions/api/status", ["websockets"]),
     ("discord", "/discord/api/status", ["websockets"]),
     ("twitch", "/twitch/api/status", ["websockets"]),
     ("clips", "/clips/api/status", []),

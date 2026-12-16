@@ -222,6 +222,11 @@ curl -X POST http://localhost:4747/avatar/api/avatars/main/throw -H "Content-Typ
 
 A thing's `url` is a path on this Hexcast (a picture or a GIF); `things` wins over `item` / `items`.
 
+A thing with `"splat": true` bursts where it hits and leaves a mark on the avatar instead of bouncing off (Avatars 1.14+):
+a blob in the picture's commonest color with drips, or the picture at `"mark"` (a path on this Hexcast). The throw's
+`"stay"` is how many seconds a mark stays (3), `"splat_sound"` a Soundboard clip for those hits. `{"clear": "marks"}`
+wipes the marks off, `{"clear": "all"}` takes everything thrown off.
+
 ## Hanging one avatar from another
 
 A mini model on a big model's head, a pet on a shoulder: on the small avatar's **Placement** tab pick **Hang from** → the other avatar (it has to be on the **same overlay**), then a **Pin point** of the other avatar's model. From then on it goes wherever that part goes — the head turns and nods, it turns and nods with it; the parent moves, grows, tilts or is flipped, and it comes along. It does not just float where the head used to be.

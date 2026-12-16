@@ -6,7 +6,7 @@ Viewers throw things at you. Each thing flies in from off screen, hits you and d
 - **OBS browser source:** `http://localhost:4747/throw/overlay` (1920×1080, above whatever shows you)
 - **API:** `http://localhost:4747/throw/api/…`
 
-Contents: [Who gets hit](#who-gets-hit) · [VTube Studio](#vtube-studio) · [Objects](#objects) · [How many](#how-many) · [Redeems, commands and bits](#redeems-commands-and-bits) · [API](#api) · [Troubleshooting](#troubleshooting)
+Contents: [Who gets hit](#who-gets-hit) · [VTube Studio](#vtube-studio) · [Objects](#objects) · [Splats](#splats) · [Make it rain](#make-it-rain) · [Stream and giant](#stream-and-giant) · [Bullseye](#bullseye) · [How many](#how-many) · [Redeems, commands and bits](#redeems-commands-and-bits) · [API](#api) · [Troubleshooting](#troubleshooting)
 
 ## Who gets hit
 
@@ -47,15 +47,54 @@ Each object has a name (its file name: `My Shoe.png` is `my-shoe`) and a tick, *
 
 The objects that came with the plugin cannot be deleted, only unticked. A picture of yours with the same name stands in for one.
 
+## Splats
+
+An object with **splats** ticked bursts where it hits and leaves a mark that runs down and fades after about three seconds, instead of bouncing off. The mark is drawn in the object's own color (the commonest color of the picture: red for a tomato, white for a snowball), so it works for your own pictures too. On a VTube Studio model the mark stays on the head while the model moves. The tomato, the snowball and the pie splat out of the box.
+
+- **Its own mark picture**: under an object's ticks, **its own mark picture...** takes a picture of yours for the mark (a cream-covered face, an egg yolk) instead of the drawn one. **remove its mark picture** goes back to the drawn mark.
+- **A mark stays for** (`splat_stay`, seconds): raise it and a barrage piles up on you. **Wipe the marks** (`/throw/api/wipe`) cleans you off; **Clear the screen** does too. At most 90 marks are kept, the oldest go first.
+- **Sound of a splat** (`splat_sound`): a Soundboard clip for a hit that splats; a hit that bounces keeps the hit sound.
+
+On a Hexcast avatar the splats are drawn by the avatar's own source (Avatars 1.14 or newer; an older one lets everything bounce off). The mark stays on the avatar's head as it moves, and the mark picture, **A mark stays for**, **Sound of a splat** and **Wipe the marks** work there too.
+
+## Make it rain
+
+**Make it rain** (`/throw/api/rain`) drops objects from above all over the screen for a while. Only the ones that land on you hit: they knock the head, splat or bounce, and play the sound like any thrown object. The rest fall past.
+
+- **How many fall** (`rain_count`, up to 150) and **For how long** (`rain_seconds`) are in the tab; a call can send `count` and `seconds`.
+- **Size**, **Speed** (how fast they fall), **How hard a hit knocks** and the sound are the same settings a throw uses.
+- What counts as "you": on a VTube Studio model, a circle around the head a fifth of the model's width, worked out by itself. For a spot on the screen, **How big you are** (`spot_radius`, in pixels of the 1920×1080 stage); the dashed circle in the preview shows it.
+
+On a Hexcast avatar rain is an ordinary throw from above (at most 60, and every one hits).
+
+## Stream and giant
+
+- **Stream** (`/throw/api/stream`) is a jet of objects from one side for a few seconds: **how many** (`stream_count`, up to 150) over **how long** (`stream_seconds`). The side is picked at random unless the call says `from=left` or `from=right`.
+- **Giant** (`/throw/api/giant`) is one big, slow object that knocks hard and shakes the screen. Its size is **Giant: size** (`giant_size`); it flies at under half the usual speed and knocks 2.5 times as hard. Name it with `item=brick`.
+
+On a Hexcast avatar a stream is at most 60 and the screen does not shake.
+
+## Bullseye
+
+**Start bullseye** (`/throw/api/bullseye`) starts a round: rings are drawn on you, and a score with a countdown at the top of the screen. While it runs, objects thrown at you are aimed loosely (**How wild the aim is**, `bullseye_spread`: how far off one can land, in pixels) and only the ones that land on you count as hits; the rest fly past. Rain is not part of it.
+
+- A round lasts `bullseye_seconds` (or `seconds` in the call); `/throw/api/bullseye/stop` ends it early. The final score stays on screen a few seconds.
+- How big "you" are is the same as for rain: the model's head, or **How big you are** for a spot.
+- A throw sent with `user=SomeViewer` is scored under that name, and the best shot is shown. Bot-Free Redeems sends the name of the viewer by itself.
+- The score is in `/throw/api/status` under `bullseye`: `on`, `hits`, `thrown`, `best`, `scores`.
+
+Bullseye needs the Throw source, so it does not work with a Hexcast avatar as the target.
+
 ## How many
 
 - A call says so: `count` (1-60).
 - A call that doesn't: **How many at once** in the tab.
 - A redeem or command row in Bot-Free Redeems has its own number; a bits row can throw one for every N bits.
+- Rain has its own number (**How many fall**), up to 150.
 
 ## Redeems, commands and bits
 
-With **Bot-Free Redeems** installed, every row of its tab gets a **Throw at me** number: a channel point redeem, a `!command` or a cheer then throws that many. On a bits row, **One for every (bits)** makes the number follow the cheer (100: 500 bits throw 5), up to the row's number. Tick objects on the row to throw only those (a tomato redeem); none ticked uses the mix. See [bot_free_redeems.md](bot_free_redeems.md#throwing-things).
+With **Bot-Free Redeems** installed, every row of its tab gets a **Throw at me** number and a **How**: a channel point redeem, a `!command` or a cheer then throws that many **at you**, as **rain from above** or as **a stream from one side**, throws **one giant one**, or **starts a bullseye round**. On a bits row, **One for every (bits)** makes the number follow the cheer (100: 500 bits throw 5), up to the row's number. Tick objects on the row to throw only those (a tomato redeem); none ticked uses the mix. See [bot_free_redeems.md](bot_free_redeems.md#throwing-things).
 
 A bot of your own calls the API instead.
 
@@ -63,11 +102,17 @@ A bot of your own calls the API instead.
 
 ```
 GET|POST /throw/api/throw      throw now
+GET|POST /throw/api/rain       make it rain (count, seconds; the same as /throw with mode=rain)
+GET|POST /throw/api/stream     a jet from one side (count, seconds, from=left|right; /throw with mode=stream)
+GET|POST /throw/api/giant      one big slow one with a hard knock (item, size, speed, force; /throw with mode=giant)
+GET|POST /throw/api/bullseye   start a bullseye round (seconds, spread)   ·   /throw/api/bullseye/stop ends it
+GET|POST /throw/api/wipe       wipe the splat marks off
 GET|POST /throw/api/stop       take everything in flight off the screen
 GET      /throw/api/objects    the objects
 POST     /throw/api/objects?name=pie.png     add a picture (the file is the request body)
-POST     /throw/api/objects/<id>             {"on": false}: out of the mix
+POST     /throw/api/objects/<id>             {"on": false}: out of the mix · {"splat": true}: it splats
 DELETE   /throw/api/objects/<id>             delete one of your own
+POST     /throw/api/objects/<id>/splat?name=mark.png   its own mark picture (the file is the body) · DELETE: the drawn mark again
 GET|POST /throw/api/target     x, y (percent of the screen): put the target there
 GET|POST /throw/api/aim        on=1|0: draw the target on the OBS source too
 GET|POST /throw/api/config     read · change the settings
@@ -80,7 +125,11 @@ GET      /throw/api            this list, as JSON
 
 | | |
 | --- | --- |
-| `count` | 1-60 |
+| `count` | 1-60 (rain and stream: 1-150) |
+| `mode` | `throw` (default), `rain`, `stream` or `giant` |
+| `seconds` | rain and stream: how long it lasts (0.2-60) |
+| `user` | who threw: a bullseye round keeps score by this name |
+| `splat_sound`, `stay` | the clip for a hit that splats · seconds a mark stays |
 | `item`, `items` | object names: `tomato`, `pie,tomato`, or a JSON list. Default: the ticked ones |
 | `size` | 1 = a quarter of the screen's height (default 0.4) |
 | `speed` | 0.2-4 |
@@ -95,13 +144,14 @@ GET      /throw/api            this list, as JSON
 ```bash
 curl "http://localhost:4747/throw/api/throw?count=10"
 curl "http://localhost:4747/throw/api/throw?count=3&items=tomato,pie&from=top"
+curl "http://localhost:4747/throw/api/rain?count=80&seconds=8&items=snowball"
 curl -X POST http://localhost:4747/throw/api/throw -H "Content-Type: application/json" -d '{"count": 20, "sound": "bonk", "force": 2}'
 curl -X POST "http://localhost:4747/throw/api/objects?name=shoe.png" --data-binary @shoe.png
 ```
 
 The answer: `{"ok": true, "id": "…", "target": "vts", "count": 10, "objects": ["pie", "tomato"], "overlays": 1}`. With no Throw source open in OBS it also carries a `note` saying so.
 
-The settings (`/throw/api/config`): `target`, `spot_x`, `spot_y`, `avatar`, `vts_host`, `vts_port`, `vts_u`, `vts_v`, `vts_knock`, `count`, `interval`, `size`, `speed`, `force`, `from`, `sound`, `flinch`, `off` (the unticked objects). Kept in `config/throw.json`.
+The settings (`/throw/api/config`): `target`, `spot_x`, `spot_y`, `avatar`, `vts_host`, `vts_port`, `vts_u`, `vts_v`, `vts_knock`, `count`, `interval`, `size`, `speed`, `force`, `from`, `sound`, `flinch`, `rain_count`, `rain_seconds`, `spot_radius`, `splat_sound`, `splat_stay`, `stream_count`, `stream_seconds`, `giant_size`, `bullseye_seconds`, `bullseye_spread`, `off` (the unticked objects), `splat` (the ones that splat). Kept in `config/throw.json`.
 
 The hit sound plays through the Soundboard (`/api/play/<clip>`), so it is heard where your other clips are, and the clip's own cooldown applies.
 
@@ -114,4 +164,5 @@ The hit sound plays through the Soundboard (`/api/play/<clip>`), so it is heard 
 - **Things hit beside the head.** Drag the crosshair onto your head in the tab's preview. Switch on **Show the crosshair in OBS too** to see it over the real picture.
 - **The head does not react.** Raise **How hard a hit knocks**; or the model does not use the face-angle inputs: switch **When something lands** to **the whole model is pushed**.
 - **A Hexcast avatar: "the Avatars plugin is too old".** Update Avatars to 1.13 or newer.
+- **Nothing splats on a Hexcast avatar.** Update Avatars to 1.14 or newer (the **+** tab), then refresh the avatar's OBS source.
 - **No sound.** The sound is a Soundboard clip: the Soundboard's OBS source (`/overlay`) must be open, and a clip with a cooldown is not played again until it is over.

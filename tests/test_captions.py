@@ -1,0 +1,168 @@
+"""Captions: what a bot sends (a caption, the prompt that is playing, the queue), what the overlay is told, the
+settings, and the Avatars plugin's speech as captions."""
+
+import asyncio
+import importlib
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture
+def world(real_world):
+    real_world.installer.install("captions")
+    real_world.host.load_all()
+    assert "captions" in real_world.host.loaded, real_world.host.errors
+    yield real_world
+    (real_world.config / "captions.json").unlink(missing_ok=True)
+
+
+@pytest.fixture
+def mod(world):
+    m = importlib.import_module("hexcast_plugins.captions.captions")
+    m.CONFIG = m.clean_config({})
+    m.NOW = m.CAPTION = None
+    m.QUEUE = 0
+    return m
+
+
+@pytest.fixture
+def c(world, mod):
+    return TestClient(world.app)
+
+
+def hello(ws):
+    """What an overlay gets when it connects: the settings, the queue, the prompt."""
+    return [ws.receive_json() for _ in range(3)]
+
+
+def test_an_overlay_is_told_where_things_stand(c):
+    c.get("/captions/api/queue?count=4")
+    c.get("/captions/api/now?text=tell me a joke&user=Ana")
+    with c.websocket_connect("/captions/ws/overlay") as ws:
+        cfg, q, now = hello(ws)
+        assert cfg["type"] == "config" and cfg["config"]["cap_on"] is True
+        assert q == {"type": "queue", "count": 4}
+        assert now["now"]["text"] == "tell me a joke" and now["now"]["user"] == "Ana" and now["now"]["label"] == "NOW ANSWERING"
+        assert c.get("/captions/api/status").json()["overlays"] == 1
+    with c.websocket_connect("/captions/ws/overlay?preview=1") as ws:      # the tab's own preview is not an OBS source
+        hello(ws)
+        assert c.get("/captions/api/status").json()["overlays"] == 0
+
+
+def test_a_caption(c, mod):
+    assert c.get("/captions/api/say").status_code == 400
+    with c.websocket_connect("/captions/ws/overlay") as ws:
+        hello(ws)
+        r = c.get("/captions/api/say?text=  Hello   chat  &duration=2.5&speaker=Hex").json()
+        assert r["ok"] and r["seconds"] == 2.5 and r["overlays"] == 1 and "note" not in r
+        m = ws.receive_json()
+        assert (m["type"], m["text"], m["speaker"], m["duration"], m["add"]) == ("caption", "Hello chat", "Hex", 2.5, False)
+        assert c.get("/captions/api/status").json()["caption"] == "Hello chat"
+        r = c.post("/captions/api/caption", json={"text": "x" * 170, "add": True}).json()      # no length: the reading speed
+        assert r["seconds"] == 10.0
+        m = ws.receive_json()
+        assert m["duration"] == 0 and m["add"] is True
+        c.get("/captions/api/clear?cut=1")
+        assert ws.receive_json() == {"type": "caption_end", "id": "", "cut": True}
+        assert c.get("/captions/api/status").json()["caption"] == ""
+        c.post("/captions/api/config", json={"cap_on": False})
+        ws.receive_json()
+        assert "switched off" in c.get("/captions/api/say?text=hi").json()["note"]
+
+
+def test_the_prompt_stays_until_the_bot_says_it_is_done(c, mod):
+    assert c.get("/captions/api/now").status_code == 400
+    with c.websocket_connect("/captions/ws/overlay") as ws:
+        hello(ws)
+        r = c.post("/captions/api/now", json={"prompt": "Sing a song about soup", "user": "Bo", "queue": 3}).json()
+        assert r["ok"] and r["for"] == 180 and r["queue"] == 3
+        assert ws.receive_json() == {"type": "queue", "count": 3}
+        m = ws.receive_json()
+        assert m["type"] == "now" and m["now"]["text"] == "Sing a song about soup" and m["now"]["until"] == pytest.approx(m["now"]["at"] + 180)
+        s = c.get("/captions/api/status").json()
+        assert s["now"]["user"] == "Bo" and s["queue"] == 3
+        r = c.get("/captions/api/now?text=another&label=UP NEXT&for=0").json()      # the next one takes its place; 0 = until told
+        m = ws.receive_json()
+        assert m["now"]["label"] == "UP NEXT" and m["now"]["until"] == 0 and r["for"] == 0
+        r = c.get("/captions/api/done?sub=1").json()
+        assert r == {"ok": True, "was_up": True, "queue": 2}
+        assert ws.receive_json() == {"type": "queue", "count": 2}
+        assert ws.receive_json()["now"] is None
+        assert c.get("/captions/api/status").json()["now"] is None
+        assert c.get("/captions/api/now/done").json()["was_up"] is False
+
+
+def test_a_prompt_nobody_ends_comes_off_by_itself(mod):
+    sent = []
+
+    async def fake_send(group, payload):
+        sent.append(payload)
+
+    async def run():
+        mod.HUB.send = fake_send
+        try:
+            await mod.now_show({"text": "stuck", "for": 0.05})
+            assert mod.status()["now"]["text"] == "stuck"
+            await asyncio.sleep(0.2)
+            assert mod.NOW is None and sent[-2]["type"] == "now" and sent[-2]["now"] is None
+            await mod.now_show({"text": "first", "for": 0.05})       # a newer prompt is not taken off by the older one's clock
+            await mod.now_show({"text": "second", "for": 30})
+            await asyncio.sleep(0.2)
+            assert mod.NOW["text"] == "second"
+            await mod.now_done()
+        finally:
+            del mod.HUB.send
+
+    asyncio.run(run())
+
+
+def test_the_queue(c):
+    with c.websocket_connect("/captions/ws/overlay") as ws:
+        hello(ws)
+        assert c.get("/captions/api/queue").json()["count"] == 0
+        assert c.get("/captions/api/queue?count=5").json()["count"] == 5
+        assert ws.receive_json() == {"type": "queue", "count": 5}
+        assert c.post("/captions/api/queue", json={"add": 2}).json()["count"] == 7
+        assert c.get("/captions/api/queue?sub=10").json()["count"] == 0          # never below nothing
+        assert c.get("/captions/api/queue?count=abc").json()["count"] == 0
+        c.get("/captions/api/queue?count=9")
+        c.get("/captions/api/now?text=x")
+        c.get("/captions/api/reset")
+        s = c.get("/captions/api/status").json()
+        assert (s["queue"], s["now"], s["caption"]) == (0, None, "")
+
+
+def test_settings_are_checked_and_kept(c, mod, world):
+    r = c.post("/captions/api/config", json={"cap_size": 9999, "cap_color": "red", "now_font": "Comic Sans MS", "q_text": "{count} waiting",
+                                             "cap_align": "sideways", "cap_x": 12.345, "nope": 1, "now_bg": "#ABCDEF", "q_font": "x;}body{"}).json()
+    cfg = r["config"]
+    assert (cfg["cap_size"], cfg["cap_color"], cfg["now_font"], cfg["q_text"]) == (160, "#ffffff", "Comic Sans MS", "{count} waiting")
+    assert (cfg["cap_align"], cfg["cap_x"], cfg["now_bg"], cfg["q_font"]) == ("center", 12.345, "#ABCDEF", "") and "nope" not in cfg
+    assert mod.load_config() == cfg
+    assert c.post("/captions/api/config", content=b"[1]").status_code == 400
+    assert c.post("/captions/api/config", json={"reset": True}).json()["config"] == mod.DEFAULT_CONFIG
+    assert set(c.get("/captions/api").json()["api"]) >= {"GET|POST /captions/api/say", "GET|POST /captions/api/now"}
+    assert "Captions" in c.get("/captions").text and "caption" in c.get("/captions/overlay").text
+
+
+def test_what_an_avatar_says_is_captioned(mod):
+    sent = []
+
+    async def fake_send(group, payload):
+        sent.append(payload)
+
+    async def run():
+        mod.HUB.send = fake_send
+        try:
+            await mod._avatar_event({"event": "speech_start", "id": "s1", "text": "Hi there", "duration": 1.5, "avatar": "main"})
+            await mod._avatar_event({"event": "speech_start", "id": "s2", "text": "", "duration": 1})      # no words: no caption
+            await mod._avatar_event({"event": "motion_end", "id": "m"})
+            cap = [m for m in sent if m["type"] == "caption"]
+            assert cap == [{"type": "caption", "id": "av-s1", "text": "Hi there", "speaker": "", "duration": 1.5, "add": False}]
+            await mod._avatar_event({"event": "speech_error", "id": "s1"})
+            assert {"type": "caption_end", "id": "av-s1", "cut": True} in sent and mod.CAPTION is None
+        finally:
+            del mod.HUB.send
+
+    asyncio.run(run())

@@ -23,7 +23,15 @@ Objects are pictures and GIFs: a few come with the plugin (static/starter), the 
 How many: `count` in the call, else the tab's own. Bot-Free Redeems has a "throw" setting on every row (so many a
 redeem, or one for every N bits) and calls the same route.
 
-A hit plays a Soundboard clip (`sound`), reported by the overlay (`hit` on its socket) - once a hit, whichever page
+Rain (`/throw/api/rain`, or mode=rain): the things fall from above all over the screen instead, over `seconds`, and
+only the ones that land on the streamer hit; the rest fall past. An object marked `splat` bursts on a hit and leaves
+a mark that runs down, instead of bouncing off.
+
+Other events: a stream (a jet from one side for a few seconds), a giant (one big slow thing, a hard knock), and
+bullseye (a round in which thrown things are aimed loosely and only the ones that land count, with a score).
+A mark stays `splat_stay` seconds, so a barrage piles up; an object can have a picture of its own for its mark.
+
+A hit plays a Soundboard clip (`sound`, or `splat_sound` for one that splats), reported by the overlay (`hit` on its socket) - once a hit, whichever page
 saw it first.
 """
 
@@ -61,6 +69,7 @@ CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = CONFIG_DIR / "throw.json"
 TOKEN_PATH = CONFIG_DIR / "throw_vts.json"           # VTube Studio's permission for this plugin
 OBJECTS_DIR = CONFIG_DIR / "throw_objects"           # the streamer's own pictures
+SPLATS_DIR = CONFIG_DIR / "throw_splats"             # a picture of its own for an object's mark (<object id>.png)
 
 APP = None                                           # the app: other parts of Hexcast are called in-process
 
@@ -72,6 +81,8 @@ TARGETS = ("spot", "vts", "avatar")
 FROM = ("sides", "left", "right", "top", "random")
 KNOCKS = ("params", "move")
 MAX_THROW = 60                                       # things in one throw
+MAX_RAIN = 150                                       # things in one rain
+MODES = ("throw", "rain", "stream", "giant")
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "target": "spot",           # who gets hit: spot | vts | avatar
@@ -93,10 +104,27 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "sound": "",                # a Soundboard clip played at each hit
     "flinch": True,             # the eyes shut at a hit
     "off": [],                  # objects that are not in the mix
+    "splat": ["tomato", "snowball", "pie"],          # objects that burst on a hit and leave a mark, instead of bouncing off
+    "splat_sound": "",          # a Soundboard clip for a hit that splats (empty: the hit sound)
+    "splat_stay": 3.0,          # seconds a mark stays before it fades: raise it and a barrage piles up
+    # --- a stream: a jet of things from one side for a few seconds ---
+    "stream_count": 60,
+    "stream_seconds": 4.0,
+    # --- a giant: one big, slow thing with a hard knock ---
+    "giant_size": 1.6,
+    # --- bullseye: for a while every thrown thing is aimed loosely, and only the ones that land on the streamer count ---
+    "bullseye_seconds": 30,
+    "bullseye_spread": 260,     # how far off a thing can land, in stage px (the bigger, the more miss)
+    # --- rain: things fall from above, all over the screen; the ones that land on the streamer hit ---
+    "rain_count": 40,
+    "rain_seconds": 5.0,        # how long the rain lasts
+    "spot_radius": 110,         # spot: how big the streamer is around the spot, in stage px (what rain can hit)
 }
 
 _RANGES = {"spot_x": (0, 100), "spot_y": (0, 100), "vts_port": (1, 65535), "vts_u": (-1, 2), "vts_v": (-1, 2),
-           "count": (1, MAX_THROW), "interval": (0, 5), "size": (0.03, 4), "speed": (0.2, 4), "force": (0, 3)}
+           "count": (1, MAX_THROW), "rain_count": (1, MAX_RAIN), "rain_seconds": (0.2, 60), "spot_radius": (20, 600),
+           "splat_stay": (0.5, 600), "stream_count": (1, MAX_RAIN), "stream_seconds": (0.2, 60), "giant_size": (0.2, 4),
+           "bullseye_seconds": (5, 3600), "bullseye_spread": (0, 1200), "interval": (0, 5), "size": (0.03, 4), "speed": (0.2, 4), "force": (0, 3)}
 _CHOICES = {"target": TARGETS, "from": FROM, "vts_knock": KNOCKS}
 _HOST = re.compile(r"^[A-Za-z0-9.\-]{1,80}$")
 
@@ -196,29 +224,26 @@ def objects() -> list[dict]:
     """Every object: the streamer's own first (newest first), then the ones that came with the plugin. One of
     the streamer's with a starter's name stands in for it."""
     own, starter = _scan(OBJECTS_DIR), _scan(STARTER_DIR)
-    off = set(CONFIG["off"])
+    off, splat = set(CONFIG["off"]), set(CONFIG["splat"])
+    marks = {oid: f"/throw/splats/{quote(f.name)}?v={int(f.stat().st_mtime)}" for oid, f in _scan(SPLATS_DIR).items()}
     out = []
     for oid, f in sorted(own.items(), key=lambda kv: -kv[1].stat().st_mtime):
         out.append({"id": oid, "name": oid.replace("-", " "), "kind": KINDS[f.suffix.lower()], "starter": False,
-                    "url": f"/throw/objects/{quote(f.name)}?v={int(f.stat().st_mtime)}", "on": oid not in off})
+                    "url": f"/throw/objects/{quote(f.name)}?v={int(f.stat().st_mtime)}", "on": oid not in off,
+                    "splat": oid in splat, "splat_url": marks.get(oid, "")})
     for oid, f in starter.items():
         if oid not in own:
             out.append({"id": oid, "name": oid.replace("-", " "), "kind": KINDS[f.suffix.lower()], "starter": True,
-                        "url": f"/plugins/throw/static/starter/{quote(f.name)}", "on": oid not in off})
+                        "url": f"/plugins/throw/static/starter/{quote(f.name)}", "on": oid not in off,
+                        "splat": oid in splat, "splat_url": marks.get(oid, "")})
     return out
 
 
 def add_object(name: str, data: bytes) -> dict:
-    ext = Path(str(name or "")).suffix.lower()
     oid = slug(name)
-    if ext not in KINDS or not oid:
+    if Path(str(name or "")).suffix.lower() not in KINDS or not oid:
         raise Problem("an object is a picture: a .png, .jpg, .webp or .gif file")
-    if not data:
-        raise Problem("the file is empty")
-    if len(data) > MAX_UPLOAD:
-        raise Problem(f"the file is bigger than {MAX_UPLOAD // (1024 * 1024)} MB")
-    if not any(data.startswith(magic) and ext in exts for magic, exts in _MAGIC):
-        raise Problem(f"{name} is not really a {ext} picture")
+    ext = _picture(name, data)
     OBJECTS_DIR.mkdir(parents=True, exist_ok=True)
     had = _scan(OBJECTS_DIR)
     if oid not in had and len(had) >= MAX_OBJECTS:
@@ -229,6 +254,34 @@ def add_object(name: str, data: bytes) -> dict:
     return next(o for o in objects() if o["id"] == oid)
 
 
+def _picture(name: str, data: bytes) -> str:
+    """A picture upload checked -> its extension."""
+    ext = Path(str(name or "")).suffix.lower()
+    if ext not in KINDS:
+        raise Problem("a picture is a .png, .jpg, .webp or .gif file")
+    if not data:
+        raise Problem("the file is empty")
+    if len(data) > MAX_UPLOAD:
+        raise Problem(f"the file is bigger than {MAX_UPLOAD // (1024 * 1024)} MB")
+    if not any(data.startswith(magic) and ext in exts for magic, exts in _MAGIC):
+        raise Problem(f"{name} is not really a {ext} picture")
+    return ext
+
+
+def set_mark(oid: str, name: str, data: bytes) -> None:
+    """An object's own mark: the picture left where it splats, instead of the drawn blob."""
+    ext = _picture(name, data)
+    drop_mark(oid)
+    SPLATS_DIR.mkdir(parents=True, exist_ok=True)
+    (SPLATS_DIR / f"{oid}{ext}").write_bytes(data)
+
+
+def drop_mark(oid: str) -> None:
+    f = _scan(SPLATS_DIR).get(oid)
+    if f is not None:
+        f.unlink(missing_ok=True)
+
+
 def remove_object(oid: str) -> None:
     f = _scan(OBJECTS_DIR).get(oid)
     if f is None:
@@ -236,6 +289,8 @@ def remove_object(oid: str) -> None:
             raise Problem("this one came with the plugin and cannot be deleted - untick it to keep it out of the mix")
         raise Problem(f"no object {oid!r}", 404)
     f.unlink(missing_ok=True)
+    if oid not in _scan(STARTER_DIR):
+        drop_mark(oid)
 
 
 # --------------------------------------------------------------------------
@@ -293,10 +348,18 @@ def target_point() -> tuple[float, float]:
     return CONFIG["spot_x"], CONFIG["spot_y"]
 
 
+def hit_radius() -> float:
+    """How far around the target something still lands on the streamer, in stage px (rain: the rest falls past).
+    A VTube Studio model: a fifth of its outline's width, about a head. A spot: the tab's own setting."""
+    if CONFIG["target"] == "vts" and VTS.box is not None:
+        return round(max(50.0, min(260.0, (VTS.box[2] - VTS.box[0]) / 100 * 1920 * 0.2)), 1)
+    return float(CONFIG["spot_radius"])
+
+
 def target_msg() -> dict:
     x, y = target_point()
     box = VTS.box if CONFIG["target"] == "vts" else None
-    return {"type": "target", "x": round(x, 3), "y": round(y, 3), "mode": CONFIG["target"], "aim": AIM,
+    return {"type": "target", "x": round(x, 3), "y": round(y, 3), "r": hit_radius(), "mode": CONFIG["target"], "aim": AIM,
             "box": [round(v, 3) for v in box] if box else None}
 
 
@@ -304,7 +367,7 @@ def status() -> dict:
     x, y = target_point()
     return {"connected": True, "overlays": HUB.overlay_count(), "target": CONFIG["target"],
             "objects": sum(1 for o in objects() if o["on"]), "aim": AIM, "at": {"x": round(x, 2), "y": round(y, 2)},
-            "vts": VTS.info()}
+            "vts": VTS.info(), "bullseye": bull_msg() if BULL else None}
 
 
 def state_msg() -> dict:
@@ -379,7 +442,10 @@ def pick_things(p: dict) -> list[dict]:
 
 def build_throw(p: dict) -> dict:
     """A call's throw, with the tab's settings for what it leaves out. Everything random about it hangs on
-    `seed`, so every page that draws it draws the same throw."""
+    `seed`, so every page that draws it draws the same throw.
+
+    mode: `throw` (each thing flies at the target) | `rain` (they fall from above, all over) | `stream` (a jet
+    from one side for `seconds`) | `giant` (one big slow thing with a hard knock)."""
     c = CONFIG
     src = str(p.get("from") or c["from"]).strip().lower()
     if src not in FROM:
@@ -387,18 +453,108 @@ def build_throw(p: dict) -> dict:
     target = str(p.get("target") or c["target"]).strip().lower()
     if target not in TARGETS:
         raise Problem("target is one of: " + ", ".join(TARGETS))
+    mode = str(p.get("mode") or "throw").strip().lower()
+    if mode not in MODES:
+        raise Problem("mode is one of: " + ", ".join(MODES))
     things = pick_things(p)
-    return {"id": uuid.uuid4().hex[:8], "target": target,
-            "things": [{"id": o["id"], "url": o["url"], "kind": o["kind"]} for o in things],
-            "count": int(_num(p.get("count"), 1, MAX_THROW, c["count"])),
-            "interval": _num(p.get("interval"), 0, 5, c["interval"]),
-            "size": _num(p.get("size"), 0.03, 4, c["size"]),
-            "force": _num(p.get("force"), 0, 3, c["force"]),
-            "speed": _num(p.get("speed"), 0.2, 4, c["speed"]),
+    count = int(_num(p.get("count"), 1, MAX_THROW, c["count"]))
+    seconds = _num(p.get("seconds"), 0.2, 60, c["rain_seconds"])
+    interval = _num(p.get("interval"), 0, 5, c["interval"])
+    size = _num(p.get("size"), 0.03, 4, c["size"])
+    force = _num(p.get("force"), 0, 3, c["force"])
+    speed = _num(p.get("speed"), 0.2, 4, c["speed"])
+    if mode == "rain":
+        count = int(_num(p.get("count"), 1, MAX_RAIN, c["rain_count"]))
+    elif mode == "stream":                           # one side, one after the other, for so long
+        count = int(_num(p.get("count"), 1, MAX_RAIN, c["stream_count"]))
+        seconds = _num(p.get("seconds"), 0.2, 60, c["stream_seconds"])
+        interval = round(seconds / count, 4)
+        if not p.get("from") or src in ("sides", "random"):
+            src = random.choice(("left", "right"))
+    elif mode == "giant":                            # one, big and slow, and it knocks hard
+        count = 1
+        size = _num(p.get("size"), 0.03, 4, c["giant_size"])
+        speed = _num(p.get("speed"), 0.2, 4, max(0.2, c["speed"] * 0.45))
+        force = _num(p.get("force"), 0, 3, min(3.0, max(1.5, c["force"] * 2.5)))
+    return {"id": uuid.uuid4().hex[:8], "target": target, "mode": mode,
+            "things": [{"id": o["id"], "url": o["url"], "kind": o["kind"], "splat": o["splat"],
+                        "splat_url": o["splat_url"]} for o in things],
+            "count": count, "seconds": seconds, "interval": interval, "size": size, "force": force, "speed": speed,
             "from": src,
             "sound": str(p["sound"] or "").strip()[:120] if "sound" in p else c["sound"],
+            "splat_sound": str(p["splat_sound"] or "").strip()[:120] if "splat_sound" in p else c["splat_sound"],
+            "stay": _num(p.get("stay"), 0.5, 600, c["splat_stay"]),
             "flinch": _flag(p["flinch"]) if "flinch" in p else c["flinch"],
+            "user": " ".join(str(p.get("user") or "").split())[:40],
             "seed": random.randrange(1, 2 ** 31)}
+
+
+# ---- bullseye: a round in which a thrown thing is aimed loosely, and only the ones that land on the streamer count
+
+BULL: dict | None = None                             # the round that is on (or just ended): see bull_msg
+_BULL_TASK: asyncio.Task | None = None
+BULL_LATE = 2.5                                      # seconds after the end a thing still in the air may land
+
+
+def bull_on() -> bool:
+    return BULL is not None and time.time() < BULL["ends_at"]
+
+
+def bull_msg() -> dict:
+    b = BULL or {"id": "", "ends_at": 0, "hits": 0, "thrown": 0, "by": {}, "seconds": 0}
+    best = max(b["by"].items(), key=lambda kv: kv[1], default=None)
+    return {"type": "bullseye", "id": b["id"], "on": bull_on(), "ends_at": b["ends_at"], "now": time.time(),
+            "seconds": b["seconds"], "hits": b["hits"], "thrown": b["thrown"],
+            "best": {"user": best[0], "hits": best[1]} if best and best[1] else None,
+            "scores": dict(sorted(b["by"].items(), key=lambda kv: -kv[1])[:10])}
+
+
+async def tell_bull() -> None:
+    await HUB.send(HUB.overlay, bull_msg())
+    await tell_panels()
+
+
+async def _bull_end(bid: str, after: float) -> None:
+    await asyncio.sleep(after)
+    if BULL is not None and BULL["id"] == bid:       # the round is over: the last word, with the score
+        await tell_bull()
+
+
+async def bull_start(p: dict) -> dict:
+    global BULL, _BULL_TASK
+    if CONFIG["target"] == "avatar":
+        raise Problem("bullseye is drawn by the Throw overlay: pick a VTube Studio model or a spot as the target "
+                      "(a Hexcast avatar draws its throws itself)", 409)
+    seconds = _num(p.get("seconds"), 5, 3600, CONFIG["bullseye_seconds"])
+    BULL = {"id": uuid.uuid4().hex[:8], "ends_at": time.time() + seconds, "seconds": seconds, "hits": 0, "thrown": 0,
+            "by": {}, "spread": _num(p.get("spread"), 0, 1200, CONFIG["bullseye_spread"])}
+    if _BULL_TASK and not _BULL_TASK.done():
+        _BULL_TASK.cancel()
+    _BULL_TASK = asyncio.get_running_loop().create_task(_bull_end(BULL["id"], seconds + BULL_LATE))
+    await tell_bull()
+    return {"ok": True, **{k: v for k, v in bull_msg().items() if k != "type"}}
+
+
+async def bull_stop() -> dict:
+    if BULL is not None and bull_on():
+        BULL["ends_at"] = time.time()
+        if _BULL_TASK and not _BULL_TASK.done():
+            _BULL_TASK.cancel()
+        await tell_bull()
+    return {"ok": True, **{k: v for k, v in bull_msg().items() if k != "type"}}
+
+
+def bull_aim(t: dict) -> None:
+    """While a round is on, each thing of a throw gets its own miss: how far off the target it lands (stage px,
+    anywhere in a disc `spread` wide). The overlay flies it there; inside the streamer's radius it hits."""
+    if not bull_on() or t["mode"] == "rain" or t["target"] == "avatar":
+        return
+    aims = []
+    for _ in range(t["count"]):
+        a, d = random.random() * 2 * math.pi, BULL["spread"] * math.sqrt(random.random())
+        aims.append([round(math.cos(a) * d, 1), round(math.sin(a) * d, 1)])
+    t["aim"], t["bull"] = aims, BULL["id"]
+    BULL["thrown"] += t["count"]
 
 
 async def avatar_name(asked: str = "") -> str:
@@ -415,11 +571,23 @@ async def avatar_name(asked: str = "") -> str:
     return want or names[0]
 
 
+async def avatar_clear(what: str) -> None:
+    """A Hexcast avatar draws its throws itself: its marks (`marks`) or everything thrown (`all`) come off there."""
+    if CONFIG["target"] != "avatar":
+        return
+    try:
+        name = await avatar_name()
+        await inside("POST", f"/avatar/api/avatars/{quote(name)}/throw", {"clear": what})
+    except Exception:                                # (no Avatars plugin, no avatar: nothing to clear)
+        pass
+
+
 async def throw_at_avatar(t: dict, name: str = "") -> dict:
     """The Avatars plugin draws this one itself (on the avatar's overlay): its `throw` command gets our pictures."""
     name = await avatar_name(name)
     body = {k: t[k] for k in ("count", "interval", "size", "force", "speed", "from", "sound", "flinch")}
-    body["things"] = [{"url": x["url"], "kind": x["kind"]} for x in t["things"]]
+    body["things"] = [{"url": x["url"], "kind": x["kind"], "splat": x["splat"], "mark": x["splat_url"]} for x in t["things"]]
+    body["stay"], body["splat_sound"] = t["stay"], t["splat_sound"]
     code, r = await inside("POST", f"/avatar/api/avatars/{quote(name)}/throw", body)
     if code >= 400:
         why = str(r.get("error") or f"the Avatars plugin answered {code}")
@@ -431,16 +599,27 @@ async def throw_at_avatar(t: dict, name: str = "") -> dict:
 
 async def throw(p: dict) -> dict:
     t = build_throw(p)
-    out = {"ok": True, "id": t["id"], "target": t["target"], "count": t["count"],
+    out = {"ok": True, "id": t["id"], "target": t["target"], "mode": t["mode"], "count": t["count"],
            "objects": sorted({x["id"] for x in t["things"]})}
     if t["target"] == "avatar":
+        if t["mode"] in ("rain", "stream"):          # the avatar's own overlay only knows a throw of 60 at most
+            n = min(t["count"], MAX_THROW)
+            t = {**t, "count": n, "interval": round(t["seconds"] / n, 3),
+                 **({"from": "top"} if t["mode"] == "rain" else {})}
+            out["count"] = n
+            if t["mode"] == "rain":
+                out["note"] = "on a Hexcast avatar rain is a throw from above: every thing hits"
         out.update(await throw_at_avatar(t, str(p.get("avatar") or "")))
         return out
+    bull_aim(t)
     RECENT[t["id"]] = t
     while len(RECENT) > 60:
         RECENT.pop(next(iter(RECENT)))
     await HUB.send(HUB.overlay, {"type": "throw", "throw": t})
     out["overlays"] = HUB.overlay_count()
+    if t.get("bull"):
+        out["bullseye"] = True                       # (which of them hit is known when they land: see /status)
+        await tell_bull()
     if not HUB.overlay:
         out["note"] = "nobody saw it - the Throw overlay (/throw/overlay) is not open in OBS"
     return out
@@ -460,7 +639,7 @@ def hit(msg: dict) -> None:
     t = RECENT.get(str(msg.get("id") or ""))
     if t is None:
         return
-    key = (t["id"], int(_num(msg.get("n"), 0, MAX_THROW, 0)))
+    key = (t["id"], int(_num(msg.get("n"), 0, MAX_RAIN, 0)))
     if key in _HEARD:
         return
     _HEARD.add(key)
@@ -470,9 +649,17 @@ def hit(msg: dict) -> None:
         x, y = _num(msg.get("dx"), -1, 1, 0), _num(msg.get("dy"), -1, 1, 0)
         VTS.knock(x, y, t["force"], t["flinch"])
     now = time.time()
-    if t["sound"] and now - _last_sound >= HIT_SOUND_GAP:
+    if BULL is not None and t.get("bull") == BULL["id"] and now < BULL["ends_at"] + BULL_LATE:
+        BULL["hits"] += 1
+        if t["user"]:
+            BULL["by"][t["user"]] = BULL["by"].get(t["user"], 0) + 1
+            while len(BULL["by"]) > 500:
+                BULL["by"].pop(min(BULL["by"], key=BULL["by"].get))
+        _later(tell_bull())
+    sound = (t["splat_sound"] if _flag(msg.get("splat")) else "") or t["sound"]
+    if sound and now - _last_sound >= HIT_SOUND_GAP:
         _last_sound = now
-        _later(_play(t["sound"]))
+        _later(_play(sound))
 
 
 # --------------------------------------------------------------------------
@@ -487,14 +674,30 @@ API_DOC = {
                                  "or a list; default: the ticked ones), size, speed, force, interval, "
                                  "from (sides|left|right|top|random), sound (a Soundboard clip), flinch, "
                                  "target (spot|vts|avatar), avatar",
+    "GET|POST /throw/api/rain": "make it rain: things fall from above all over the screen, and the ones that land on "
+                                "the streamer hit. Optional: count (1-150), seconds (how long it lasts), item/items, "
+                                "size, speed, force, sound, flinch (the same call as /throw with mode=rain)",
+    "GET|POST /throw/api/stream": "a jet of things from one side: count (1-150), seconds, from (left|right) "
+                                  "(/throw with mode=stream)",
+    "GET|POST /throw/api/giant": "one big, slow thing with a hard knock: item, size, speed, force (/throw with mode=giant)",
+    "GET|POST /throw/api/bullseye": "start a bullseye round: for `seconds` every thrown thing is aimed loosely "
+                                    "(`spread`, stage px) and only the ones that land on the streamer count; send "
+                                    "`user` with a throw and the round keeps score by name. The score: /status",
+    "GET|POST /throw/api/bullseye/stop": "end the round now",
+    "GET|POST /throw/api/wipe": "wipe the splat marks off (things in flight keep flying)",
+    "POST /throw/api/objects/<id>/splat?name=mark.png": "a picture of its own for the mark this object leaves (the "
+                                                        "file is the body); DELETE goes back to the drawn mark",
     "GET|POST /throw/api/stop": "take everything that is in flight off the screen",
     "GET /throw/api/objects": "the objects: id, name, url, on (in the mix)",
     "POST /throw/api/objects?name=pie.png": "add a picture (the file is the request body); the same name replaces it",
-    "POST /throw/api/objects/<id>": "{on: true|false} - in the mix or not",
+    "POST /throw/api/objects/<id>": "{on: true|false} - in the mix or not; {splat: true|false} - bursts on a hit "
+                                    "and leaves a mark, or bounces off",
     "DELETE /throw/api/objects/<id>": "delete one of your own objects",
     "GET /throw/api/config": "the settings",
     "POST /throw/api/config": "change settings: target, spot_x, spot_y, avatar, count, size, speed, force, interval, "
-                              "from, sound, flinch, vts_host, vts_port, vts_knock (params|move)",
+                              "from, sound, flinch, rain_count, rain_seconds, spot_radius, splat_sound, splat_stay, "
+                              "stream_count, stream_seconds, giant_size, bullseye_seconds, bullseye_spread, vts_host, vts_port, "
+                              "vts_knock (params|move)",
     "GET|POST /throw/api/target": "x, y (percent of the stage): put the target there - the spot, or on a VTube "
                                   "Studio model the point of the model that is there now",
     "GET /throw/api/status": "overlays connected, who gets hit, VTube Studio's state",
@@ -564,9 +767,54 @@ async def api_throw(request: Request):
         return _err(exc)
 
 
+@router.api_route("/api/rain", methods=["GET", "POST"])
+async def api_rain(request: Request):
+    try:
+        return await throw({**await _params(request), "mode": "rain"})
+    except Problem as exc:
+        return _err(exc)
+
+
+@router.api_route("/api/stream", methods=["GET", "POST"])
+async def api_stream(request: Request):
+    try:
+        return await throw({**await _params(request), "mode": "stream"})
+    except Problem as exc:
+        return _err(exc)
+
+
+@router.api_route("/api/giant", methods=["GET", "POST"])
+async def api_giant(request: Request):
+    try:
+        return await throw({**await _params(request), "mode": "giant"})
+    except Problem as exc:
+        return _err(exc)
+
+
+@router.api_route("/api/bullseye", methods=["GET", "POST"])
+async def api_bullseye(request: Request):
+    try:
+        return await bull_start(await _params(request))
+    except Problem as exc:
+        return _err(exc)
+
+
+@router.api_route("/api/bullseye/stop", methods=["GET", "POST"])
+async def api_bullseye_stop():
+    return await bull_stop()
+
+
+@router.api_route("/api/wipe", methods=["GET", "POST"])
+async def api_wipe():
+    await HUB.send(HUB.overlay, {"type": "wipe"})
+    await avatar_clear("marks")
+    return {"ok": True}
+
+
 @router.api_route("/api/stop", methods=["GET", "POST"])
 async def api_stop():
     await HUB.send(HUB.overlay, {"type": "stop"})
+    await avatar_clear("all")
     return {"ok": True}
 
 
@@ -634,12 +882,47 @@ async def api_set_object(oid: str, request: Request):
     p = await _params(request)
     if oid not in {o["id"] for o in objects()}:
         return _err(Problem(f"no object {oid!r}", 404))
-    off = [x for x in CONFIG["off"] if x != oid]
-    if not _flag(p.get("on", True)):
-        off.append(oid)
-    CONFIG = save_config({**CONFIG, "off": off})
+    change: dict[str, Any] = {}
+    for key, listed in (("on", "off"), ("splat", "splat")):      # (`off` lists the ones that are NOT on)
+        if key in p:
+            ids = [x for x in CONFIG[listed] if x != oid]
+            if _flag(p[key]) == (key == "splat"):
+                ids.append(oid)
+            change[listed] = ids
+    CONFIG = save_config({**CONFIG, **change})
     await tell_panels()
     return {"ok": True, "object": next(o for o in objects() if o["id"] == oid)}
+
+
+@router.post("/api/objects/{oid}/splat")
+async def api_set_mark(oid: str, request: Request, name: str = ""):
+    """The picture this object leaves where it splats (and it splats from now on)."""
+    global CONFIG
+    if oid not in {o["id"] for o in objects()}:
+        return _err(Problem(f"no object {oid!r}", 404))
+    try:
+        set_mark(oid, name, await request.body())
+    except Problem as exc:
+        return _err(exc)
+    if oid not in CONFIG["splat"]:
+        CONFIG = save_config({**CONFIG, "splat": CONFIG["splat"] + [oid]})
+    await tell_panels()
+    return {"ok": True, "object": next(o for o in objects() if o["id"] == oid)}
+
+
+@router.delete("/api/objects/{oid}/splat")
+async def api_drop_mark(oid: str):
+    drop_mark(oid)
+    await tell_panels()
+    return {"ok": True}
+
+
+@router.get("/splats/{name}")
+async def mark_file(name: str):
+    f = _scan(SPLATS_DIR).get(slug(name))
+    if f is None or f.name != name:
+        return JSONResponse({"ok": False, "error": "no such picture"}, status_code=404)
+    return FileResponse(f)
 
 
 @router.delete("/api/objects/{oid}")
@@ -649,8 +932,9 @@ async def api_remove_object(oid: str):
         remove_object(oid)
     except Problem as exc:
         return _err(exc)
-    if oid in CONFIG["off"] and oid not in {o["id"] for o in objects()}:
-        CONFIG = save_config({**CONFIG, "off": [x for x in CONFIG["off"] if x != oid]})
+    if oid not in {o["id"] for o in objects()}:
+        CONFIG = save_config({**CONFIG, "off": [x for x in CONFIG["off"] if x != oid],
+                              "splat": [x for x in CONFIG["splat"] if x != oid]})
     await tell_panels()
     return {"ok": True}
 
@@ -671,6 +955,8 @@ async def ws_overlay(ws: WebSocket):
         HUB.preview.add(ws)
     try:
         await ws.send_text(json.dumps(target_msg()))
+        if BULL is not None:
+            await ws.send_text(json.dumps(bull_msg()))
         await tell_panels()
         while True:
             try:
@@ -723,5 +1009,7 @@ def attach(ctx) -> None:
 
 def detach() -> None:
     VTS.stop()
+    if _BULL_TASK and not _BULL_TASK.done():
+        _BULL_TASK.cancel()
     for task in list(_TASKS):
         task.cancel()

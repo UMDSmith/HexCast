@@ -1,0 +1,187 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>HexCast - Captions overlay</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
+  #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;
+         font-family:'Segoe UI',system-ui,-apple-system,sans-serif}
+  .part{position:absolute;box-sizing:border-box;opacity:0;transition:opacity .25s ease;pointer-events:none}
+  .part.show{opacity:1}
+
+  /* captions: hang from their bottom middle, so more lines grow upwards */
+  .capbox{transform:translate(-50%,-100%);padding:.28em .6em;border-radius:.3em;line-height:1.28;font-weight:600;
+       overflow-wrap:break-word;width:max-content}
+  .capbox .spk{font-weight:800;margin-right:.35em;opacity:.85}
+  .capbox.outline{text-shadow:-2px -2px 0 #000,2px -2px 0 #000,-2px 2px 0 #000,2px 2px 0 #000,0 3px 6px rgba(0,0,0,.7)}
+  #measure{visibility:hidden !important;opacity:0 !important;transition:none}
+
+  /* the prompt that is playing: hangs from its top middle */
+  #now{transform:translate(-50%,0);padding:.5em .8em .55em;border-radius:.4em;border-left:.22em solid #a78bfa;line-height:1.25}
+  #now .lbl{font-size:.52em;font-weight:800;letter-spacing:.14em;text-transform:uppercase;margin-bottom:.25em;
+            display:flex;gap:.7em;align-items:baseline}
+  #now .usr{letter-spacing:.02em;text-transform:none;font-weight:700;opacity:.9}
+  #now .txt{font-weight:600;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;overflow-wrap:break-word}
+
+  /* the queue counter: sits on its middle */
+  #queue{transform:translate(-50%,-50%);padding:.3em .8em;border-radius:99em;font-weight:700;white-space:nowrap}
+
+  /* the tab's preview: every part is drawn (with a sample when it has nothing to show), the one being placed is marked */
+  body.preview .part{opacity:1}
+  body.preview .part.sample{opacity:.75;outline:2px dashed rgba(255,255,255,.35);outline-offset:4px}
+  body.preview .part.off{opacity:.22}
+  body.preview .part.pick{outline:3px dashed #ffd23f;outline-offset:4px}
+</style>
+<style id="custom"></style>
+</head>
+<body>
+<div id="stage">
+  <div class="part" id="now"><div class="lbl"><span class="what"></span><span class="usr"></span></div><div class="txt"></div></div>
+  <div class="part" id="queue"></div>
+  <div class="part capbox" id="cap"></div>
+  <div class="part capbox" id="measure"></div>
+</div>
+<script>
+/* Captions overlay (1920x1080). The server sends:
+     {type:'config', config}                          the settings
+     {type:'caption', id, text, speaker, duration, add}   words to show; a long text goes by a few lines at a time, in
+                                                      step with `duration` seconds (0: at the reading speed)
+     {type:'caption_end', id, cut}                    the speech is over: the last lines linger, then go (cut: at once)
+     {type:'now', now: {text, user, label, until}|null, time}   the prompt that is playing (null: it comes off)
+     {type:'queue', count}                            messages waiting
+   ?preview=1 (the tab): every part is drawn with a sample so it can be placed; ?pick=cap|now|queue marks one
+   (the tab says which by postMessage). */
+(function(){
+var W = 1920, H = 1080, q = new URLSearchParams(location.search), PREVIEW = q.get('preview') === '1';
+var stage = document.getElementById('stage'), capEl = document.getElementById('cap'), meaEl = document.getElementById('measure');
+var nowEl = document.getElementById('now'), queEl = document.getElementById('queue');
+var CFG = null, NOW = null, QUEUE = 0, SKEW = 0, PICK = q.get('pick') || '';
+var pages = [], cur = null, capTimer = 0;                 // caption pages waiting: {html, secs, id, last}; the one that is up
+if(PREVIEW) document.body.classList.add('preview');
+
+function fit(){ var s = Math.min(innerWidth / W, innerHeight / H); stage.style.transform = 'scale(' + s + ')'; }
+addEventListener('resize', fit); fit();
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function rgba(hex, a){ var n = parseInt(String(hex || '#000000').slice(1), 16) || 0; return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a + ')'; }
+function font(f){ return (f ? '"' + f.replace(/"/g, '') + '", ' : '') + "'Segoe UI', system-ui, -apple-system, sans-serif"; }
+
+/* ---- the settings -> the three boxes */
+function style(){
+  var c = CFG; if(!c) return;
+  [capEl, meaEl].forEach(function(el){
+    el.classList.toggle('outline', !!c.cap_outline);
+    el.style.cssText = 'left:' + c.cap_x + '%;top:' + c.cap_y + '%;max-width:' + c.cap_width + 'px;font-size:' + c.cap_size + 'px;color:' + c.cap_color
+      + ';background:' + rgba(c.cap_bg, c.cap_bg_opacity) + ';font-family:' + font(c.cap_font) + ';text-align:' + c.cap_align;
+  });
+  nowEl.style.cssText = 'left:' + c.now_x + '%;top:' + c.now_y + '%;max-width:' + c.now_width + 'px;width:max-content;font-size:' + c.now_size + 'px;color:' + c.now_color
+    + ';background:' + rgba(c.now_bg, c.now_bg_opacity) + ';font-family:' + font(c.now_font) + ';border-left-color:' + c.now_accent;
+  nowEl.querySelector('.lbl').style.color = c.now_accent;
+  nowEl.querySelector('.txt').style.webkitLineClamp = c.now_lines;
+  queEl.style.cssText = 'left:' + c.q_x + '%;top:' + c.q_y + '%;font-size:' + c.q_size + 'px;color:' + c.q_color
+    + ';background:' + rgba(c.q_bg, c.q_bg_opacity) + ';font-family:' + font(c.q_font);
+  document.getElementById('custom').textContent = c.css || '';
+  drawNow(); drawQueue(); drawCap();
+}
+
+/* ---- the prompt that is playing */
+function drawNow(){
+  var c = CFG; if(!c) return;
+  var live = NOW && c.now_on ? NOW : null, sample = !live && PREVIEW;
+  var n = live || (sample ? { text: 'Tell me a bedtime story about a dragon who is afraid of marshmallows', user: 'SomeViewer', label: c.now_label } : null);
+  nowEl.classList.toggle('show', !!live);
+  nowEl.classList.toggle('sample', sample); nowEl.classList.toggle('off', PREVIEW && !c.now_on); nowEl.classList.toggle('pick', PICK === 'now');
+  if(!n) return;
+  nowEl.querySelector('.what').textContent = n.label || '';
+  nowEl.querySelector('.usr').textContent = c.now_user ? (n.user || '') : '';
+  nowEl.querySelector('.lbl').style.display = (n.label || (c.now_user && n.user)) ? '' : 'none';
+  nowEl.querySelector('.txt').textContent = n.text;
+}
+setInterval(function(){                                     // (the server takes it off; this is for a lost connection)
+  if(NOW && NOW.until && Date.now() / 1000 + SKEW > NOW.until + 3){ NOW = null; drawNow(); }
+}, 1000);
+
+/* ---- the queue */
+function queueText(n){
+  var c = CFG, t = n <= 0 ? c.q_empty : n === 1 && c.q_one ? c.q_one : c.q_text;
+  return String(t || '').replace(/\{count\}/g, n);
+}
+function drawQueue(){
+  var c = CFG; if(!c) return;
+  var t = c.q_on ? queueText(QUEUE) : '', sample = !t && PREVIEW;
+  queEl.classList.toggle('show', !!t);
+  queEl.classList.toggle('sample', sample); queEl.classList.toggle('off', PREVIEW && !c.q_on); queEl.classList.toggle('pick', PICK === 'queue');
+  if(t || sample) queEl.textContent = t || queueText(3) || '3 in queue';
+}
+
+/* ---- captions. A text is cut into pages of at most `cap_lines` lines (measured in a hidden copy of the box), and
+   each page stays for its share of the speech: by its letters. */
+function paginate(m){
+  var c = CFG, words = m.text.split(/\s+/).filter(Boolean), out = [], spk = c.cap_speaker && m.speaker ? '<span class="spk">' + esc(m.speaker) + ':</span>' : '';
+  meaEl.innerHTML = 'X';
+  var one = meaEl.offsetHeight, pad = parseFloat(getComputedStyle(meaEl).paddingTop) * 2 || 0;       // (offsetHeight: stage px, whatever the page's scale)
+  var lineH = (one - pad) || c.cap_size * 1.28, max = pad + lineH * c.cap_lines + 2;
+  var line = [], total = Math.max(1, m.text.length), secs = m.duration > 0 ? m.duration : Math.max(1.2, total / c.cap_speed);
+  function tall(ws){ meaEl.innerHTML = spk + esc(ws.join(' ')); return meaEl.offsetHeight > max; }
+  function push(ws){ out.push({ html: spk + esc(ws.join(' ')), chars: ws.join(' ').length + 1, id: m.id }); }
+  for(var i = 0; i < words.length; i++){
+    line.push(words[i]);
+    if(line.length > 1 && tall(line)){ line.pop(); push(line); line = [words[i]]; }
+  }
+  if(line.length) push(line);
+  var sum = out.reduce(function(a, p){ return a + p.chars; }, 0) || 1;
+  out.forEach(function(p, k){ p.secs = Math.max(m.duration > 0 ? 0.25 : 0.9, secs * p.chars / sum); p.last = k === out.length - 1; });
+  return out;
+}
+function drawCap(){
+  var c = CFG; if(!c) return;
+  var live = cur && c.cap_on, sample = !live && PREVIEW;
+  capEl.classList.toggle('show', !!live);
+  capEl.classList.toggle('sample', sample); capEl.classList.toggle('off', PREVIEW && !c.cap_on); capEl.classList.toggle('pick', PICK === 'cap');
+  if(live) capEl.innerHTML = cur.html;
+  else if(sample) capEl.innerHTML = (c.cap_speaker ? '<span class="spk">AI:</span>' : '') + 'This is what a caption looks like while I am talking.';
+}
+function nextPage(){
+  clearTimeout(capTimer);
+  cur = pages.shift() || null;
+  drawCap();
+  if(!cur) return;
+  var wait = cur.secs + (cur.last && !(pages.length && pages[0].id !== cur.id) ? CFG.cap_linger : 0);
+  capTimer = setTimeout(nextPage, wait * 1000);
+}
+function caption(m){
+  if(!CFG || !m.text) return;
+  var ps = paginate(m);
+  if(m.add && (cur || pages.length)){ pages = pages.concat(ps); return; }
+  pages = ps; nextPage();
+}
+function captionEnd(m){
+  if(m.id && !(cur && cur.id === m.id) && !pages.some(function(p){ return p.id === m.id; })) return;
+  if(m.cut || !cur){ pages = m.id ? pages.filter(function(p){ return p.id !== m.id; }) : []; if(!m.id || (cur && cur.id === m.id)){ cur = null; clearTimeout(capTimer); if(pages.length) nextPage(); else drawCap(); } return; }
+  // the speech ended: whatever of it has not been shown yet is skipped to its last lines, which linger
+  var id = cur.id, rest = pages.filter(function(p){ return p.id === id; }), after = pages.filter(function(p){ return p.id !== id; });
+  if(rest.length){ pages = [rest[rest.length - 1]].concat(after); pages[0].secs = 0; nextPage(); }
+  else { clearTimeout(capTimer); capTimer = setTimeout(nextPage, (after.length ? 0 : CFG.cap_linger) * 1000); }
+}
+
+/* ---- the socket */
+var ws = null, backoff = 500;
+function connect(){
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/captions/ws/overlay' + (PREVIEW ? '?preview=1' : ''));
+  ws.onopen = function(){ backoff = 500; };
+  ws.onmessage = function(e){
+    var m; try { m = JSON.parse(e.data); } catch(err){ return; }
+    if(m.type === 'config'){ CFG = m.config; style(); }
+    else if(m.type === 'caption') caption(m);
+    else if(m.type === 'caption_end') captionEnd(m);
+    else if(m.type === 'now'){ SKEW = m.time - Date.now() / 1000; NOW = m.now; drawNow(); }
+    else if(m.type === 'queue'){ QUEUE = +m.count || 0; drawQueue(); }
+  };
+  ws.onclose = function(){ setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 8000); };
+}
+connect();
+addEventListener('message', function(e){                    // the tab: which part is being placed
+  if(e.data && e.data.type === 'pick'){ PICK = e.data.part || ''; drawNow(); drawQueue(); drawCap(); }
+});
+window.CaptionsOverlay = { pages: function(){ return pages; }, cur: function(){ return cur; }, now: function(){ return NOW; }, queue: function(){ return QUEUE; }, config: function(){ return CFG; } };
+})();
+</script>
+</body></html>

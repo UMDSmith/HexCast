@@ -69,7 +69,7 @@
   .clips .hint{font-size:12px;color:var(--dim)}
   .tr-say{margin-top:12px}
   .tr-throw{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:12px}
-  .tr-throw label.f{flex:0 0 200px}
+  .tr-throw label.f{flex:0 0 210px}
   .tr-throw .things{flex:1 1 260px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
   .tr-throw .things .cap{flex:0 0 100%;font-size:12px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase;font-weight:600}
   .tr-throw .thing{display:flex;gap:5px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:3px 8px 3px 5px;font-size:13px;cursor:pointer}
@@ -230,7 +230,8 @@ function cleanRows(rows){
     var c = clone(t);
     c.clips = c.clips.filter(function(x){ return x; });
     c.message = String(c.message || '').replace(/\s+/g, ' ').trim();
-    c.throw = Math.max(0, Math.min(60, Math.floor(+c.throw || 0)));
+    c.throw = Math.max(0, Math.min(150, Math.floor(+c.throw || 0)));
+    c.throw_how = c.throw_how || 'throw';
     c.throw_per_bits = Math.max(0, Math.floor(+c.throw_per_bits || 0));
     c.throw_items = c.throw_items || [];
     return c;
@@ -242,7 +243,7 @@ function isDirty(){
 function markDirty(){ $('dirty').textContent = isDirty() ? 'Not saved yet' : ''; }
 function blank(kind){
   return {id: '', kind: kind, on: true, reward_id: '', reward: '', command: '', bits: 100, clips: [''], message: '',
-          throw: 0, throw_per_bits: 0, throw_items: [],
+          throw: 0, throw_per_bits: 0, throw_items: [], throw_how: 'throw',
           who: 'everyone', cooldown: 30, user_cooldown: 0, channel: 'primary'};
 }
 
@@ -326,7 +327,11 @@ function throwField(t){
   var list = things();
   if(!list && !t.throw) return '';                       // no Throw plugin and nothing set: nothing to show
   var html = '<label class="f" title="Things thrown at you on stream (the Throw tab). 0 = this row throws nothing.">Throw at me (0 = nothing)'
-    + '<input type="number" class="r-throw" min="0" max="60" value="' + esc(t.throw || 0) + '"></label>';
+    + '<input type="number" class="r-throw" min="0" max="150" value="' + esc(t.throw || 0) + '"></label>'
+    + '<label class="f" title="Thrown: every one flies at you (60 at most). Rain: they fall from above all over the screen, and only the ones that land on you hit. Stream: a jet from one side. Giant: one big, slow one that knocks hard. Bullseye: starts a round in which throws only count when they land on you.">How'
+    + '<select class="r-how">' + [['throw', 'thrown at me'], ['rain', 'rain from above'], ['stream', 'a stream from one side'],
+        ['giant', 'one giant one (the number is not used)'], ['bullseye', 'start a bullseye round (the number is not used)']].map(function(o){
+          return '<option value="' + o[0] + '"' + (o[0] === (t.throw_how || 'throw') ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
   if(t.kind === 'bits') html += '<label class="f" title="e.g. 100: a cheer of 500 bits throws 5 - never more than the number on the left. 0 = every cheer throws that number.">One for every (bits, 0 = off)'
     + '<input type="number" class="r-tpb" min="0" max="1000000" value="' + esc(t.throw_per_bits || 0) + '"></label>';
   if(list && t.throw){
@@ -441,7 +446,8 @@ function readRow(card){
   if(q('.r-ucooldown')) t.user_cooldown = Math.max(0, +q('.r-ucooldown').value || 0);
   if(q('.r-channel')) t.channel = q('.r-channel').value;
   if(q('.r-message')) t.message = q('.r-message').value;
-  if(q('.r-throw')) t.throw = Math.max(0, Math.min(60, Math.floor(+q('.r-throw').value || 0)));
+  if(q('.r-throw')) t.throw = Math.max(0, Math.min(150, Math.floor(+q('.r-throw').value || 0)));
+  if(q('.r-how')) t.throw_how = q('.r-how').value;
   if(q('.r-tpb')) t.throw_per_bits = Math.max(0, Math.floor(+q('.r-tpb').value || 0));
   if(q('.things')) t.throw_items = Array.prototype.filter.call(card.querySelectorAll('.r-titem'), function(c){ return c.checked; }).map(function(c){ return c.value; });
   t.clips = Array.prototype.map.call(card.querySelectorAll('.r-clip'), function(s){ return s.value; });
@@ -553,7 +559,7 @@ function test(t, b){
   var clips = t.clips.filter(function(c){ return c; }), message = String(t.message || '').trim();
   if(!clips.length && !message && !t.throw){ toast('Pick a sound, type a chat message or set a throw first'); return; }
   b.disabled = true;
-  fetch('/redeems/api/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({clips: clips, message: message, channel: t.channel, throw: t.throw || 0, throw_items: t.throw_items || []})})
+  fetch('/redeems/api/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({clips: clips, message: message, channel: t.channel, throw: t.throw || 0, throw_items: t.throw_items || [], throw_how: t.throw_how || 'throw'})})
     .then(function(r){ return r.json(); })
     .then(function(d){
       var did = [d.clip ? 'Playing ' + d.clip + ' on the Soundboard overlay' : '', d.thrown ? 'Threw ' + d.thrown : '', d.said ? 'Said it in chat' : ''].filter(function(x){ return x; }).join(', ');

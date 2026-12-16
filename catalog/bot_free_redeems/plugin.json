@@ -1,7 +1,7 @@
 {
   "id": "bot_free_redeems",
   "name": "Bot-Free Redeems",
-  "version": "1.3.0",
+  "version": "1.5.0",
   "description": "Twitch channel point redeems, chat commands (!airhorn) and bits play your soundboard clips directly - no bot or AI in between - and can answer in chat (!discord posts your Discord address). Pick a reward, command or bits amount and a sound, a chat message or both; with the Throw plugin a row can also throw things at you (so many a redeem, or one for every 100 bits); who may use a command and cooldowns are set per row.",
   "icon": "📣",
   "color": "#9146ff",

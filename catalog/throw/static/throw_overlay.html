@@ -9,6 +9,19 @@
   .pow{position:absolute;left:0;top:0;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;
        border:5px solid #fff;opacity:.85;pointer-events:none;animation:pow .28s ease-out forwards}
   @keyframes pow{to{transform:scale(13);opacity:0;border-width:1px}}
+  .splat{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;will-change:transform,opacity}
+  img.splat{transform-origin:0 0}
+  #stage.shake{animation:shake .38s linear}
+  @keyframes shake{0%{left:0;top:0}15%{left:-16px;top:9px}30%{left:14px;top:-10px}45%{left:-10px;top:-7px}60%{left:8px;top:6px}80%{left:-4px;top:2px}100%{left:0;top:0}}
+  /* bullseye: the rings on the streamer, and the score */
+  #rings{position:absolute;border-radius:50%;display:none;pointer-events:none;opacity:.5;
+         background:repeating-radial-gradient(circle,#e11d2a 0 16.6%,#fff 16.6% 33.3%);box-shadow:0 0 0 4px rgba(0,0,0,.45)}
+  #score{position:absolute;left:50%;top:34px;transform:translateX(-50%);display:none;pointer-events:none;white-space:nowrap;
+         font:800 40px/1.15 'Segoe UI',system-ui,sans-serif;color:#fff;text-align:center;padding:12px 30px;border-radius:18px;
+         background:rgba(12,12,18,.82);border:3px solid #e11d2a;text-shadow:0 2px 0 rgba(0,0,0,.6)}
+  #score small{display:block;font-size:24px;font-weight:600;color:#ffd23f}
+  #score b{color:#ffd23f}
+  #zone{position:absolute;border:2px dashed rgba(255,210,63,.5);border-radius:50%;display:none;pointer-events:none}
   #box{position:absolute;border:2px dashed rgba(255,210,63,.55);border-radius:10px;display:none;pointer-events:none}
   #aim{position:absolute;width:0;height:0;display:none;pointer-events:none}
   #aim i{position:absolute;left:-46px;top:-46px;width:92px;height:92px;border-radius:50%;
@@ -18,17 +31,25 @@
   #aim b.v{left:-2px;top:-64px;width:4px;height:128px}
 </style></head>
 <body>
-<div id="stage"><div id="box"></div><div id="aim"><i></i><b class="h"></b><b class="v"></b></div></div>
+<div id="stage"><div id="rings"></div><div id="box"></div><div id="zone"></div><div id="score"></div><div id="aim"><i></i><b class="h"></b><b class="v"></b></div></div>
 <script>
 /* Throw overlay. The server sends {type:'throw', throw:{...}} and where the target is ({type:'target'});
    each thing waits its turn, flies in from off screen on a shallow arc to the target (followed while it moves),
    hits - reported back as {type:'hit'} - and drops away. Everything random hangs on the throw's seed, so every
-   page that draws a throw draws the same one. ?preview=1 (the tab's own preview) always shows the target. */
+   page that draws a throw draws the same one. ?preview=1 (the tab's own preview) always shows the target.
+   mode 'rain': the things fall from above all over the stage instead, and only the ones that come within the
+   target's radius (`r`) hit; the rest fall past. A thing marked `splat` bursts on a hit and leaves a mark in its
+   own colour (or the thing's own mark picture) that runs down, stays `stay` seconds and fades, instead of bouncing
+   off. A throw with `aim` (a bullseye round is on) lands each thing that far off the target: outside the target's
+   radius it misses and flies on. {type:'bullseye'} draws the rings and the score. */
 var W = 1920, H = 1080, SPEED = 1700, GRAVITY = 3000;          // stage px, px / s, px / s2
 var PREVIEW = /[?&]preview=1/.test(location.search);
 var stage = document.getElementById('stage'), aimEl = document.getElementById('aim'), boxEl = document.getElementById('box');
-var TARGET = { x: 50, y: 32, mode: 'spot', aim: false, box: null };
-var shots = [], ws = null, last = 0;
+var TARGET = { x: 50, y: 32, r: 110, mode: 'spot', aim: false, box: null };
+var shots = [], splats = [], ws = null, last = 0;
+var zoneEl = document.getElementById('zone'), SVGNS = 'http://www.w3.org/2000/svg';
+var ringsEl = document.getElementById('rings'), scoreEl = document.getElementById('score');
+var BULL = null, SKEW = 0, bullHide = 0;                        // the bullseye round, the server's clock minus ours
 
 function fit(){
   var s = Math.min(innerWidth / W, innerHeight / H) || 1;
@@ -45,6 +66,14 @@ function showTarget(){
   aimEl.style.display = on ? 'block' : 'none';
   aimEl.style.left = TARGET.x / 100 * W + 'px';
   aimEl.style.top = TARGET.y / 100 * H + 'px';
+  var zr = TARGET.r || 0;                                       // what rain can hit
+  zoneEl.style.display = on && zr ? 'block' : 'none';
+  zoneEl.style.left = TARGET.x / 100 * W - zr + 'px'; zoneEl.style.top = TARGET.y / 100 * H - zr + 'px';
+  zoneEl.style.width = zoneEl.style.height = zr * 2 + 'px';
+  var br = BULL && BULL.on && TARGET.mode !== 'avatar' ? (TARGET.r || 110) : 0;      // the rings sit on the streamer
+  ringsEl.style.display = br ? 'block' : 'none';
+  ringsEl.style.left = TARGET.x / 100 * W - br + 'px'; ringsEl.style.top = TARGET.y / 100 * H - br + 'px';
+  ringsEl.style.width = ringsEl.style.height = br * 2 + 'px';
   var b = on && TARGET.box;
   boxEl.style.display = b ? 'block' : 'none';
   if(b){
@@ -53,8 +82,76 @@ function showTarget(){
   }
 }
 
+/* ---- a splat: the mark a thing leaves where it burst. It sticks to the target (a model that moves takes it along),
+   runs down a little and fades. Its colour is the thing's own: the commonest colour of the picture. */
+var COLOURS = {};
+function colourOf(img, url){
+  if(COLOURS[url]) return COLOURS[url];
+  var col = '#d8342a';
+  try{
+    var cv = document.createElement('canvas'); cv.width = cv.height = 32;
+    var g = cv.getContext('2d'); g.drawImage(img, 0, 0, 32, 32);
+    var d = g.getImageData(0, 0, 32, 32).data, bins = {}, best = 0;
+    for(var k = 0; k < d.length; k += 4){
+      if(d[k + 3] < 160 || d[k] + d[k + 1] + d[k + 2] < 150) continue;        // see-through, or the dark outline
+      var key = (d[k] >> 5) + ',' + (d[k + 1] >> 5) + ',' + (d[k + 2] >> 5), b = bins[key] || (bins[key] = [0, 0, 0, 0]);
+      b[0]++; b[1] += d[k]; b[2] += d[k + 1]; b[3] += d[k + 2];
+      if(b[0] > best){ best = b[0]; col = 'rgb(' + Math.round(b[1] / b[0]) + ',' + Math.round(b[2] / b[0]) + ',' + Math.round(b[3] / b[0]) + ')'; }
+    }
+  }catch(e){}
+  return COLOURS[url] = col;
+}
+function splat(x, y, size, col, seed, url, stay){
+  var r = function(k){ return hash(seed, 40 + k); }, el;
+  if(url){                                                      // the thing's own mark picture
+    el = new Image();
+    el.className = 'splat'; el.style.width = size * 1.7 + 'px'; el.src = url;
+    stage.appendChild(el);
+    if(splats.length >= 90) dropSplat(0);
+    splats.push({ el: el, img: true, ox: x - TARGET.x / 100 * W, oy: y - TARGET.y / 100 * H, t0: now(), life: stay || 3, drips: [], rects: [], rot: (r(9) - 0.5) * 0.9 });
+    return;
+  }
+  el = document.createElementNS(SVGNS, 'svg');
+  el.setAttribute('class', 'splat'); el.setAttribute('width', 1); el.setAttribute('height', 1);
+  var pts = [], n = 11, d = '', html = '';
+  for(var k = 0; k < n; k++){
+    var a = k / n * Math.PI * 2 + r(k) * 0.3, rad = (k % 2 ? 0.34 : 0.5) + 0.22 * r(k + 20);
+    pts.push([Math.cos(a) * rad * size, Math.sin(a) * rad * size * 0.9]);
+  }
+  for(k = 0; k < n; k++){                                       // a closed curve through the middles of its sides
+    var p = pts[k], q = pts[(k + 1) % n], mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+    d += (k ? '' : 'M' + ((pts[n - 1][0] + p[0]) / 2) + ' ' + ((pts[n - 1][1] + p[1]) / 2)) + ' Q' + p[0] + ' ' + p[1] + ' ' + mx + ' ' + my;
+  }
+  var drips = [];
+  for(k = 0; k < 3; k++){
+    var w = size * (0.07 + 0.05 * r(60 + k)), dx = (r(70 + k) - 0.5) * size * 0.7;
+    drips.push({ len: size * (0.35 + 0.6 * r(80 + k)), w: w });
+    html += '<rect class="drip" x="' + (dx - w / 2) + '" y="0" width="' + w + '" height="' + w + '" rx="' + w / 2 + '"/>';
+  }
+  for(k = 0; k < 6; k++){                                       // droplets flung out around it
+    var a2 = r(90 + k) * Math.PI * 2, far = size * (0.62 + 0.5 * r(100 + k));
+    html += '<circle cx="' + Math.cos(a2) * far + '" cy="' + Math.sin(a2) * far * 0.9 + '" r="' + size * (0.03 + 0.05 * r(110 + k)) + '"/>';
+  }
+  el.innerHTML = '<g fill="' + col + '"><path d="' + d + 'Z" stroke="rgba(0,0,0,.22)" stroke-width="' + size * 0.035 + '"/>' + html + '<ellipse cx="' + -size * 0.12 + '" cy="' + -size * 0.14 + '" rx="' + size * 0.13 + '" ry="' + size * 0.07 + '" fill="#fff" opacity=".28"/></g>';
+  stage.appendChild(el);
+  if(splats.length >= 90) dropSplat(0);
+  splats.push({ el: el, ox: x - TARGET.x / 100 * W, oy: y - TARGET.y / 100 * H, t0: now(), life: stay || 3, drips: drips, rects: el.querySelectorAll('.drip'), rot: (r(9) - 0.5) * 0.8 });
+}
+function dropSplat(i){ var s = splats[i]; if(s.el.parentNode) s.el.parentNode.removeChild(s.el); splats.splice(i, 1); }
+function splatsTick(t){
+  for(var i = splats.length - 1; i >= 0; i--){
+    var s = splats[i], age = t - s.t0;
+    if(age > s.life){ dropSplat(i); continue; }
+    var pop = clamp(age / 0.07, 0, 1), sc = 0.35 + 0.65 * pop, fade = Math.min(0.9, s.life * 0.3);
+    s.el.style.transform = 'translate(' + (TARGET.x / 100 * W + s.ox) + 'px,' + (TARGET.y / 100 * H + s.oy + Math.min(age, 2) * 14) + 'px) scale(' + sc + ')'
+      + (s.img ? ' rotate(' + s.rot + 'rad) translate(-50%,-50%)' : '');
+    s.el.style.opacity = 0.93 * clamp((s.life - age) / fade, 0, 1);
+    for(var k = 0; k < s.rects.length; k++) s.rects[k].setAttribute('height', s.drips[k].w + s.drips[k].len * clamp(age / 1.6, 0, 1));
+  }
+}
+
 function Shot(c, i, thing, t0){
-  this.c = c; this.i = i; this.t0 = t0; this.state = 'wait'; this.ready = false; this.dead = false;
+  this.c = c; this.i = i; this.t0 = t0; this.thing = thing; this.rain = c.mode === 'rain'; this.state = 'wait'; this.ready = false; this.dead = false;
   var seed = (c.seed || 1) + i * 131, r = function(k){ return hash(seed, k); };
   var side = c.from || 'sides';
   if(side === 'sides') side = r(1) < 0.5 ? 'left' : 'right';
@@ -69,7 +166,7 @@ function Shot(c, i, thing, t0){
   img.className = 'shot';
   img.style.height = this.h + 'px';
   img.style.visibility = 'hidden';
-  img.onload = function(){ self.ready = true; };
+  img.onload = function(){ if(thing.splat) self.col = colourOf(img, thing.url); self.ready = true; };
   img.onerror = function(){ self.destroy(); };
   img.src = thing.url;
   stage.appendChild(img);
@@ -78,7 +175,28 @@ Shot.prototype.tick = function(dt, t){
   if(this.dead) return;
   if(!this.ready){ if(this.t0 < t) this.t0 = t; return; }       // (a picture still loading is thrown when it is there)
   if(t < this.t0) return;
-  if(this.state === 'wait'){
+  if(this.state === 'wait' && this.rain){                       // rain: somewhere along the top, straight down
+    this.pos.x = W * (0.03 + 0.94 * this.r2); this.pos.y = -this.h;
+    this.vel.x = this.jx * 70; this.vel.y = 520 * (this.c.speed || 1);
+    this.state = 'drop';
+    this.el.style.visibility = 'visible';
+  }
+  if(this.state === 'drop'){
+    this.vel.y += 1500 * (this.c.speed || 1) * dt;
+    this.pos.x += this.vel.x * dt; this.pos.y += this.vel.y * dt;
+    var gx = TARGET.x / 100 * W - this.pos.x, gy = TARGET.y / 100 * H - this.pos.y, gd = Math.hypot(gx, gy) || 1;
+    if(gd < (TARGET.r || 110) + this.h * 0.25){                 // it landed on the streamer
+      var kx = gx / gd * 0.7, ky = gy / gd * 0.5 + 0.7, kl = Math.hypot(kx, ky) || 1;
+      send({ type: 'hit', id: this.c.id, n: this.i, dx: kx / kl, dy: ky / kl, splat: !!this.thing.splat });
+      if(this.burst(this.pos.x + gx * 0.35, this.pos.y + gy * 0.35)) return;
+      pow(this.pos.x, this.pos.y);
+      this.vel.x = -gx / gd * 420 + this.jx * 120;
+      this.vel.y = -260 - 240 * this.r5;
+      this.spin *= -1.7;
+      this.state = 'fall';
+      this.tHit = t;
+    } else if(this.pos.y > H + this.h * 2){ this.destroy(); return; }
+  } else if(this.state === 'wait'){
     var pad = this.h;
     this.from = this.side === 'top' ? { x: W * (0.12 + 0.76 * this.r2), y: -pad }
       : { x: this.side === 'left' ? -pad : W + pad, y: H * (0.1 + 0.5 * this.r2) };
@@ -86,7 +204,8 @@ Shot.prototype.tick = function(dt, t){
     this.el.style.visibility = 'visible';
   }
   if(this.state === 'fly'){
-    var tx = TARGET.x / 100 * W + this.jx * 26, ty = TARGET.y / 100 * H + this.jy * 26;
+    var aim = this.c.aim && this.c.aim[this.i];                 // a bullseye round: it lands this far off
+    var tx = TARGET.x / 100 * W + (aim ? aim[0] : this.jx * 26), ty = TARGET.y / 100 * H + (aim ? aim[1] : this.jy * 26);
     var dx = tx - this.from.x, dy = ty - this.from.y, dist = Math.hypot(dx, dy) || 1;
     var dur = clamp(dist / (SPEED * (this.c.speed || 1)), 0.16, 1.4), u = (t - this.t0) / dur;
     var arc = this.side === 'top' ? 0 : dist * 0.11;
@@ -96,7 +215,14 @@ Shot.prototype.tick = function(dt, t){
     } else {                                                    // the hit: which way it was going -> the knock, the bounce
       var vx = dx / dur, vy = (dy + 4 * arc) / dur, v = Math.hypot(vx, vy) || 1;
       this.pos.x = tx; this.pos.y = ty;
-      send({ type: 'hit', id: this.c.id, n: this.i, dx: vx / v, dy: vy / v });
+      if(aim && Math.hypot(aim[0], aim[1]) > (TARGET.r || 110)){           // a miss: it flies on, past the streamer
+        this.vel.x = vx * 0.8; this.vel.y = vy * 0.8;
+        this.state = 'fall'; this.tHit = t;
+        return;
+      }
+      send({ type: 'hit', id: this.c.id, n: this.i, dx: vx / v, dy: vy / v, splat: !!this.thing.splat });
+      if(this.c.mode === 'giant'){ stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); }
+      if(this.burst(tx, ty)) return;
       pow(tx, ty);
       this.vel.x = -vx * (0.2 + 0.16 * this.r5) + this.jx * 140;
       this.vel.y = -Math.abs(vy) * 0.15 - 420 - 260 * this.r5;
@@ -115,6 +241,13 @@ Shot.prototype.tick = function(dt, t){
   this.rot += this.spin * dt;
   this.el.style.transform = 'translate(' + this.pos.x + 'px,' + this.pos.y + 'px) translate(-50%,-50%) rotate(' + this.rot + 'rad)';
 };
+/* a thing that splats bursts where it hit, and is gone */
+Shot.prototype.burst = function(x, y){
+  if(!this.thing.splat) return false;
+  splat(x, y, this.h * 0.95, this.col || '#d8342a', (this.c.seed || 1) + this.i * 131, this.thing.splat_url, this.c.stay);
+  this.destroy();
+  return true;
+};
 Shot.prototype.destroy = function(){ this.dead = true; if(this.el.parentNode) this.el.parentNode.removeChild(this.el); };
 
 function pow(x, y){
@@ -127,13 +260,29 @@ function pow(x, y){
 function startThrow(c){
   var things = c.things || [];
   if(!things.length) return;
-  var n = clamp(c.count || 1, 1, 60), t = now();
-  for(var i = 0; i < n && shots.length < 200; i++){
+  var rain = c.mode === 'rain', n = clamp(c.count || 1, 1, rain || c.mode === 'stream' ? 150 : 60), t = now();
+  for(var i = 0; i < n && shots.length < 400; i++){
     var thing = things[Math.floor(hash((c.seed || 1) + 17, i) * things.length) % things.length];
-    shots.push(new Shot(c, i, thing, t + i * (c.interval || 0)));
+    shots.push(new Shot(c, i, thing, t + (rain ? hash((c.seed || 1) + 29, i) * (c.seconds || 5) : i * (c.interval || 0))));
   }
 }
-function clearShots(){ shots.forEach(function(s){ s.destroy(); }); shots = []; }
+function wipe(){ while(splats.length) dropSplat(0); }
+function clearShots(){ shots.forEach(function(s){ s.destroy(); }); shots = []; wipe(); }
+
+/* ---- the bullseye round: rings on the streamer, the score at the top; the last score stays a few seconds */
+function bullTick(){
+  var b = BULL;
+  if(!b || (!b.on && now() > bullHide)){ scoreEl.style.display = 'none'; return; }
+  var left = Math.max(0, Math.ceil(b.ends_at - (Date.now() / 1000 + SKEW)));
+  if(b.on && left <= 0){ b.on = false; bullHide = now() + 8; showTarget(); }       // (the server's last word follows)
+  var best = b.best ? '<small>' + (b.on ? 'Best so far: ' : 'Best shot: ') + esc(b.best.user) + ' (' + b.best.hits + ')</small>' : '';
+  scoreEl.innerHTML = b.on
+    ? 'BULLSEYE &nbsp;<b>' + b.hits + '</b> hit' + (b.hits === 1 ? '' : 's') + ' / ' + b.thrown + ' thrown &nbsp;' + Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2) + best
+    : 'BULLSEYE OVER &nbsp;<b>' + b.hits + '</b> of ' + b.thrown + ' hit' + best;
+  scoreEl.style.display = 'block';
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+setInterval(bullTick, 250);
 
 function frame(ms){
   var t = ms / 1000, dt = Math.min(0.05, last ? t - last : 0);
@@ -142,6 +291,7 @@ function frame(ms){
     shots[i].tick(dt, t);
     if(shots[i].dead) shots.splice(i, 1);
   }
+  if(splats.length) splatsTick(t);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -155,10 +305,18 @@ function connect(){
     if(m.type === 'target'){ TARGET = m; showTarget(); }
     else if(m.type === 'throw') startThrow(m.throw);
     else if(m.type === 'stop') clearShots();
+    else if(m.type === 'wipe') wipe();
+    else if(m.type === 'bullseye'){
+      var was = BULL && BULL.on && BULL.id === m.id;
+      SKEW = m.now - Date.now() / 1000;
+      BULL = m.id ? m : null;
+      if(BULL && !BULL.on && (was || now() < bullHide)) bullHide = now() + 8;       // it just ended: the score stays a moment
+      showTarget(); bullTick();
+    }
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };
 }
 connect();
-window.ThrowOverlay = { shots: function(){ return shots; }, target: function(){ return TARGET; } };   // (for tests)
+window.ThrowOverlay = { shots: function(){ return shots; }, splats: function(){ return splats; }, bull: function(){ return BULL; }, target: function(){ return TARGET; } };   // (for tests)
 </script>
 </body></html>
