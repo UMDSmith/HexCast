@@ -218,6 +218,36 @@ STAGE_W, STAGE_H = 1920, 1080
 
 CHIPS: list[dict] = []
 PLACES: dict[str, list] = {}            # id -> [x, y, anchor], where a chip was put
+# A place per OBS scene (with the OBS Link plugin): in a scene a chip can sit somewhere else, or not be shown.
+# scene name -> {chip id -> [x, y, anchor] | "hidden"}. A chip with nothing here is where it is in every scene.
+SCENE_PLACES: dict[str, dict] = {}
+MAX_SCENES = 100
+LIVE_SCENE = ""                         # the scene that is live in OBS, as OBS Link last said
+
+
+def chips_in(chips: list[dict], scene: str | None) -> list[dict]:
+    """The chips as they are in `scene`."""
+    own = SCENE_PLACES.get(scene or "")
+    if not own:
+        return chips
+    out = []
+    for c in chips:
+        spot = own.get(c["id"])
+        if spot == "hidden":
+            c = {**c, "hidden": True, "scene_hidden": True}
+        elif spot:
+            c = {**c, "x": spot[0], "y": spot[1], "anchor": spot[2], "scene_spot": True}
+        out.append(c)
+    return out
+
+
+def _obs_scene() -> str:
+    try:
+        from hexcast_core import running_plugin
+        link = running_plugin("obs_link")
+        return str(link.scene() or "") if link and hasattr(link, "scene") else ""
+    except Exception:
+        return ""
 
 
 def _anchor(v: Any) -> str | None:
@@ -435,6 +465,19 @@ def load_state() -> None:
             x, y = _num(v[0]), _num(v[1])
             if _key(k) and x is not None and y is not None:
                 PLACES[_key(k)] = [_pct(x), _pct(y), (_anchor(v[2]) if len(v) == 3 else None) or "top-left"]
+    SCENE_PLACES.clear()
+    scenes = raw.get("scenes")
+    for name, own in (scenes.items() if isinstance(scenes, dict) else []):
+        keep: dict = {}
+        for k, v in (own.items() if isinstance(own, dict) else []):
+            if v == "hidden" and _key(k):
+                keep[_key(k)] = "hidden"
+            elif isinstance(v, (list, tuple)) and len(v) == 3 and _key(k):
+                x, y = _num(v[0]), _num(v[1])
+                if x is not None and y is not None:
+                    keep[_key(k)] = [_pct(x), _pct(y), _anchor(v[2]) or "top-left"]
+        if keep and str(name):
+            SCENE_PLACES[str(name)[:200]] = keep
     CHIPS.clear()
     saved = raw.get("chips")
     saved = saved if isinstance(saved, list) else []
@@ -457,7 +500,10 @@ def load_state() -> None:
 
 def save_state() -> None:
     tmp = STATE_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"chips": live(), "places": PLACES}, indent=2), encoding="utf-8")
+    state: dict = {"chips": live(), "places": PLACES}
+    if SCENE_PLACES:
+        state["scenes"] = SCENE_PLACES
+    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
     os.replace(tmp, STATE_PATH)
 
 
@@ -473,6 +519,10 @@ class Hub:
         self.overlay: set[WebSocket] = set()
         self.preview: set[WebSocket] = set()   # the panel's embedded preview (not counted)
         self.panel: set[WebSocket] = set()
+        self.fixed: dict[WebSocket, str] = {}  # overlays opened with ?scene=: they do not follow OBS
+
+    def scene_of(self, ws: WebSocket) -> str:
+        return self.fixed.get(ws, LIVE_SCENE)
 
     def overlay_count(self) -> int:
         return len(self.overlay - self.preview)
@@ -489,7 +539,14 @@ class Hub:
             group.discard(ws)
 
     async def broadcast(self, payload: dict) -> None:
-        await self._send(self.overlay, payload)
+        if payload.get("type") == "chips" and SCENE_PLACES:      # each overlay gets the chips as they are in its scene
+            for ws in list(self.overlay):
+                try:
+                    await ws_send(ws, json.dumps({**payload, "chips": chips_in(payload["chips"], self.scene_of(ws))}))
+                except Exception:
+                    self.overlay.discard(ws)
+        else:
+            await self._send(self.overlay, payload)
         await self._send(self.panel, payload)
 
 
@@ -499,7 +556,19 @@ HUB = Hub()
 def _chips_msg() -> dict:
     # `now` is this server's clock: the overlay counts down against it, not its own,
     # so a streaming PC whose clock is off still shows the right time left.
-    return {"type": "chips", "chips": live(), "now": _now()}
+    return {"type": "chips", "chips": live(), "now": _now(), "scenes": SCENE_PLACES, "scene": LIVE_SCENE}
+
+
+async def scene_changed(scene: str) -> None:
+    """OBS switched scene (the OBS Link plugin says so)."""
+    global LIVE_SCENE
+    scene = str(scene or "")
+    if scene == LIVE_SCENE:
+        return
+    differs = bool(SCENE_PLACES.get(LIVE_SCENE) or SCENE_PLACES.get(scene))
+    LIVE_SCENE = scene
+    if differs:
+        await HUB.broadcast(_chips_msg())
 
 
 def _config_msg() -> dict:
@@ -571,6 +640,7 @@ async def api_status():
         "overlays": HUB.overlay_count(),
         "visible": CONFIG["visible"],
         "chips": sum(1 for x in live() if not x["hidden"]),
+        "scene": LIVE_SCENE,
     }
 
 
@@ -732,12 +802,17 @@ async def api_place(request: Request):
       x, y       percent of the stage; `anchor` says which point of the chip sits there
                  (top-left when left out). One of them alone moves a chip that already has a
                  spot along that line only, e.g. x=50&anchor=top centres it left to right.
-      nothing    forget the spot and send the chip back to the stack"""
+      nothing    forget the spot and send the chip back to the stack
+      scene      (with the OBS Link plugin) the name of an OBS scene: the spot is for that scene only.
+                 With `hide=1` the chip is not shown in that scene; with nothing else, the scene's own
+                 spot is forgotten and the chip is where it is in every scene."""
     p = await _params(request)
     key = _which(p)
     if not key:
         return _err("nothing_to_match", detail="pass label or id")
     chip = _find(key) if live() is not None else None
+    scene = str(p.get("scene") or "")[:200]
+    own = SCENE_PLACES.get(scene, {}).get(key) if scene else None
     x, y = _num(p.get("x")), _num(p.get("y"))
     said = p.get("anchor") not in (None, "")
     anchor = _anchor(p.get("anchor")) if said else None
@@ -755,13 +830,31 @@ async def api_place(request: Request):
     elif x is None and y is None and anchor is None:
         spot = None
     else:                                                     # part of a spot: the rest stays as it is
-        if chip is not None and chip["x"] is not None:
+        if isinstance(own, list):
+            had = own
+        elif chip is not None and chip["x"] is not None:
             had = [chip["x"], chip["y"], chip["anchor"]]
         else:
             had = PLACES.get(key)
         if had is None:
             return _err("no_spot_yet", detail="this chip has no spot yet: send both x and y, or at=...")
         spot = [had[0] if x is None else _pct(x), had[1] if y is None else _pct(y), anchor or had[2]]
+    if scene:                                                 # this scene only; the chip's own spot is not touched
+        places = SCENE_PLACES.setdefault(scene, {})
+        places.pop(key, None)
+        if _flag(p.get("hide")):
+            places[key] = "hidden"
+        elif spot is not None:
+            places[key] = spot
+        while len(places) > MAX_PLACES:
+            places.pop(next(iter(places)))
+        if not places:
+            SCENE_PLACES.pop(scene, None)
+        while len(SCENE_PLACES) > MAX_SCENES:
+            SCENE_PLACES.pop(next(iter(SCENE_PLACES)))
+        await _changed()
+        return {**_listing(), "id": key, "scene": scene, "placed": isinstance(places.get(key), list),
+                "hidden": places.get(key) == "hidden", "spot": places.get(key) if isinstance(places.get(key), list) else None}
     PLACES.pop(key, None)
     if spot is not None:
         PLACES[key] = spot                                    # newest last
@@ -779,9 +872,14 @@ async def _ws(ws: WebSocket, group: set[WebSocket]) -> None:
     preview = group is HUB.overlay and ws.query_params.get("preview") == "1"
     if preview:
         HUB.preview.add(ws)
+    if group is HUB.overlay and "scene" in ws.query_params:
+        HUB.fixed[ws] = ws.query_params["scene"]
     try:
         await ws.send_text(json.dumps(_config_msg()))
-        await ws.send_text(json.dumps(_chips_msg()))
+        msg = _chips_msg()
+        if group is HUB.overlay:
+            msg["chips"] = chips_in(msg["chips"], HUB.scene_of(ws))
+        await ws.send_text(json.dumps(msg))
         while True:
             await ws.receive_text()
     except (WebSocketDisconnect, Exception):
@@ -789,6 +887,7 @@ async def _ws(ws: WebSocket, group: set[WebSocket]) -> None:
     finally:
         group.discard(ws)
         HUB.preview.discard(ws)
+        HUB.fixed.pop(ws, None)
 
 
 @router.websocket("/ws/overlay")
@@ -807,6 +906,8 @@ async def ws_panel(ws: WebSocket):
 
 def attach_chips(app, port: int = 4747) -> None:
     """Mount the Chips routes onto an existing FastAPI app."""
+    global LIVE_SCENE
+    LIVE_SCENE = _obs_scene()
     app.include_router(router)
     print(f"  Chips panel:         http://localhost:{port}/chips", flush=True)
     print(f"  Chips source:        http://localhost:{port}/chips/overlay", flush=True)

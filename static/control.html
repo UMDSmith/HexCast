@@ -22,21 +22,41 @@
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
-               font-family: system-ui, -apple-system, sans-serif; font-size: 14px; }
-  body { padding: 0 14px 14px; }
-  #hexbar { margin-left: -14px; margin-right: -14px; }
+               font: 15px/1.5 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  /* the same page furniture as every plugin tab: cards with a heading and a hint */
+  main { padding: 18px 22px 60px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+          padding: 18px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 4px; font-size: 14px; letter-spacing: .14em; text-transform: uppercase;
+             color: var(--text); font-weight: 700; }
+  .card h2 .n { color: var(--dim); font-weight: 600; letter-spacing: .06em; margin-left: 6px; }
+  .card p.hint { margin: 0 0 14px; color: var(--dim); font-size: 13px; }
+  .row { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  .url { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+  .url a { flex: 1; background: #08080c; border: 1px solid var(--border); border-radius: 8px;
+           padding: 9px 11px; font: 13px var(--hb-mono, monospace); color: var(--hb-good, #3ddc84);
+           overflow: auto; white-space: nowrap; text-decoration: none; }
+  .url a:hover { border-color: var(--red); text-decoration: underline; }
+  .pill { font: 700 11px var(--hb-mono, monospace); letter-spacing: .08em; text-transform: uppercase;
+          padding: 3px 9px; border-radius: 99px; border: 1px solid var(--border); color: var(--dim); }
+  .pill.on { color: var(--hb-good, #3ddc84); border-color: var(--hb-good, #3ddc84); }
+  .pill.warn { color: var(--amber); border-color: var(--amber); }
+  button.sec, a.sec { background: #1c1c25; color: var(--text); border: 1px solid var(--border); border-radius: 9px;
+                      padding: 9px 14px; font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1.5;
+                      cursor: pointer; text-decoration: none;
+                      display: inline-block; text-align: center; }
+  button.sec:hover, a.sec:hover { background: #1c1c25; border-color: var(--red); }
 
   .topbar { display: flex; align-items: center; justify-content: space-between;
             margin-bottom: 14px; padding: 4px 0; }
   .brand { display: flex; align-items: center; gap: 10px; }
   .logo { width: 32px; height: 32px; }
   h1 { font-size: 18px; margin: 0; color: var(--red-soft); }
-  h2 { font-size: 14px; margin: 14px 0 6px; color: var(--muted);
-       text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
 
-  .editmode-btn { background: var(--card); border: 1px solid var(--border); color: var(--text);
-                  padding: 6px 10px; font-size: 13px; border-radius: 6px; cursor: pointer; }
-  .editmode-btn:hover { background: #2a1c1c; }
+  .editmode-btn { background: #1c1c25; border: 1px solid var(--border); color: var(--text);
+                  padding: 6px 11px; font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1.5;
+                  border-radius: 9px; cursor: pointer; }
+  .editmode-btn:hover { background: #1c1c25; border-color: var(--red); }
   a.editmode-btn { text-decoration: none; display: inline-block; }
   body.edit-mode #editmode { background: #3a2a18; border-color: var(--amber); color: var(--amber-soft); }
   body.delete-mode #deletemode { background: #3a1818; border-color: var(--red); color: var(--red-soft); }
@@ -44,13 +64,13 @@
   #stopall:hover { background: #4a1a1a; border-color: var(--red); }
   #stopall:active { background: #5a2020; transform: translateY(1px); }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-          gap: 8px; }
-  button { background: var(--card); border: 1px solid var(--border); color: var(--text);
-           padding: 10px 12px; font-size: 13px; border-radius: 6px; cursor: pointer;
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+          gap: 10px; }
+  button { background: #1c1c25; border: 1px solid var(--border); color: var(--text);
+           padding: 10px 12px; font-size: 13px; border-radius: 8px; cursor: pointer;
            text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
            font-family: inherit; }
-  button:hover { background: #2a1e1e; border-color: var(--border-hover); }
+  button:hover { background: #22222d; border-color: var(--red); }
   button:active { background: #341f1f; transform: translateY(1px); }
   button.gif { aspect-ratio: 4/3; background-size: cover; background-position: center;
                background-color: #120c0c; position: relative; padding: 0; }
@@ -83,24 +103,17 @@
     content: "✕"; position: absolute; top: 4px; right: 6px; color: var(--red-soft);
     text-shadow: 0 1px 2px #000; font-size: 14px; font-weight: bold;
   }
-  .empty { color: var(--dim); padding: 8px; font-style: italic; font-size: 13px; }
-  .status { position: fixed; bottom: 8px; right: 10px; font-size: 11px; color: var(--dim); }
-  .status.connected { color: var(--red-soft); }
+  .empty { color: var(--dim); padding: 4px 0; font-size: 13px; grid-column: 1 / -1; }
 
   /* add-media panel */
-  .addmedia { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-              padding: 12px; margin-bottom: 4px; }
-  .dropzone { border: 2px dashed var(--border-hover); border-radius: 6px; padding: 14px;
+  .dropzone { border: 2px dashed var(--border-hover); border-radius: 8px; padding: 18px;
               text-align: center; color: var(--muted); cursor: pointer;
               transition: background 100ms, border-color 100ms; margin-bottom: 8px; }
-  .dropzone:hover, .dropzone.over { border-color: var(--red-soft); background: #1f1414; color: var(--text); }
+  .dropzone:hover, .dropzone.over { border-color: var(--red); background: #08080c; color: var(--text); }
   .dropzone a { color: var(--red-soft); text-decoration: underline; }
   /* the settings sheet: every clip's settings out to a spreadsheet file and back */
-  .sheet { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-  .sheet b { color: var(--text); font-weight: 600; }
-  .sheet .hint { flex: 1 1 320px; }
   .sheet-result { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
-                  font-size: 12px; color: var(--text); background: #141010; }
+                  font-size: 13px; color: var(--text); background: #08080c; }
   .sheet-result.err { border-color: var(--red); }
   .sheet-result ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); max-height: 180px; overflow: auto; }
   .sheet-result .x { float: right; cursor: pointer; color: var(--muted); background: none; border: 0; font-size: 14px; }
@@ -109,12 +122,13 @@
   .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7);
                    display: flex; align-items: center; justify-content: center; z-index: 100;
                    padding: 20px; }
-  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-           padding: 16px; max-width: 720px; width: 100%; max-height: 90vh; overflow-y: auto;
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+           padding: 18px; max-width: 720px; width: 100%; max-height: 90vh; overflow-y: auto;
            box-shadow: 0 10px 40px rgba(0,0,0,0.6); display: flex; flex-direction: column; gap: 10px; }
   .modal-header { display: flex; justify-content: space-between; align-items: center;
                   margin-bottom: 4px; }
-  .modal-header .title { font-size: 15px; font-weight: 600; color: var(--red-soft); }
+  .modal-header .title { font-size: 14px; font-weight: 700; color: var(--text);
+                         letter-spacing: .14em; text-transform: uppercase; }
   .modal-header .close { background: transparent; border: none; color: var(--muted);
                          font-size: 22px; cursor: pointer; padding: 0 4px; }
   .modal-header .close:hover { color: var(--text); }
@@ -142,8 +156,8 @@
   .editor-row label { min-width: 60px; font-size: 12px; color: var(--muted); }
   .editor-row input[type=range] { flex: 1; }
   .editor-row input[type=text], .editor-row input[type=number] {
-    background: var(--bg); color: var(--text); border: 1px solid var(--border);
-    border-radius: 4px; padding: 5px 7px; font-family: inherit; font-size: 13px;
+    background: #08080c; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 9px; font-family: inherit; font-size: 13px;
     flex: 1; min-width: 0;
   }
   .editor-row input[type=number] { max-width: 120px; flex: 0 0 120px; }
@@ -231,12 +245,12 @@
   }
   .dual-range input[type=range]::-moz-range-thumb:active { cursor: grabbing; background: var(--red); }
 
-  .toast { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
-           background: #2a1414; border: 1px solid var(--red-deep); color: var(--red-soft);
-           padding: 8px 14px; border-radius: 6px; font-size: 13px;
-           opacity: 0; transition: opacity 200ms; pointer-events: none; z-index: 200; }
-  .toast.show { opacity: 1; }
-  .toast.err { background: #3a1414; border-color: var(--red); color: #ffaaaa; }
+  .toast { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 80px);
+           background: var(--red); color: #fff; padding: 11px 20px; border-radius: 99px;
+           font-weight: 700; font-size: 14px; transition: transform .25s ease;
+           pointer-events: none; z-index: 200; }
+  .toast.show { transform: translate(-50%, 0); }
+  .toast.err { background: #7a1410; }
 </style></head>
 <body data-canvas-w="__CANVAS_W__" data-canvas-h="__CANVAS_H__">
   <div id="hexbar" data-section="Soundboard"></div>
@@ -248,28 +262,48 @@
   </div>
   <script src="/static/hexbar.js?v=2"></script>
 
-  <div class="addmedia">
+  <main>
+  <div class="card">
+    <h2>OBS browser source</h2>
+    <p class="hint">Add this as a Browser source in OBS (__CANVAS_W__×__CANVAS_H__) and stretch it over the whole canvas. Every sound and video here plays through it, and so do the plugins that play clips. Uncheck <b>Shutdown source when not visible</b>, and tick <b>Control audio via OBS</b> if you want its volume in the OBS mixer.</p>
+    <div class="url"><a id="u-overlay" target="_blank" rel="noopener"></a><button class="sec" id="copy-overlay">Copy</button></div>
+    <div class="row" style="margin-top:8px"><span class="pill" id="status">connecting…</span></div>
+  </div>
+
+  <div class="card">
+    <h2>Add sounds and videos</h2>
+    <p class="hint">Drop audio, video, GIF or picture files here. Each one becomes a button below. Turn on <b>Edit Mode</b> at the top and click a button to set its volume, position, size, trim and cooldown; <b>Delete Mode</b> removes the ones you click.</p>
     <div class="dropzone" id="dropzone">
       <input type="file" id="fileinput" multiple accept="audio/*,video/*,image/*" style="display:none">
       <span>Drop files here or <a id="browse">click to browse</a></span>
     </div>
-    <div class="sheet">
-      <b>Settings sheet</b>
-      <a class="editmode-btn" id="sheetexport" href="/api/clips/sheet" download="hexcast-clip-settings.csv" title="Download one spreadsheet file (CSV) with a row for every sound and video and a column for every setting">⬇ Export</a>
-      <button class="editmode-btn" id="sheetimport" title="Read an exported sheet back in: every clip it lists gets the settings in its row">⬆ Import</button>
+  </div>
+
+  <div class="card">
+    <h2>Audio <span class="n" id="n-audio"></span></h2>
+    <p class="hint">Click a sound to play it on stream.</p>
+    <div id="audio" class="grid"></div>
+  </div>
+
+  <div class="card">
+    <h2>Video <span class="n" id="n-video"></span></h2>
+    <p class="hint">Click a video, GIF or picture to show it on stream.</p>
+    <div id="video" class="grid"></div>
+  </div>
+
+  <div class="card">
+    <h2>Settings sheet</h2>
+    <p class="hint">Set up many clips at once: export every clip's position, size, volume, trim and cooldown as one
+      spreadsheet file, change the numbers in Excel or Google Sheets, save it as CSV and import it again.</p>
+    <div class="row" style="margin-top:0">
+      <a class="sec" id="sheetexport" href="/api/clips/sheet" download="hexcast-clip-settings.csv" title="Download one spreadsheet file (CSV) with a row for every sound and video and a column for every setting">Export</a>
+      <button class="sec" id="sheetimport" title="Read an exported sheet back in: every clip it lists gets the settings in its row">Import</button>
       <input type="file" id="sheetfile" accept=".csv,.txt,text/csv,text/plain" style="display:none">
-      <span class="hint">Set up many clips at once: export every clip's position, size, volume, trim and cooldown as one
-        spreadsheet file, change the numbers in Excel or Google Sheets, save it as CSV and import it again.</span>
     </div>
     <div class="sheet-result" id="sheetresult" hidden></div>
   </div>
+  </main>
 
-  <h2>Audio</h2>
-  <div id="audio" class="grid"></div>
-  <h2>Video</h2>
-  <div id="video" class="grid"></div>
-
-  <div class="status" id="status">connecting…</div>
   <div class="toast" id="toast"></div>
 
 <script src="/static/chroma.js"></script>
@@ -336,10 +370,12 @@ function toast(msg, isErr) {
 // ---- library render ----
 function render(idx) {
   const audioEl = $("#audio"), videoEl = $("#video");
+  $("#n-audio").textContent = (idx.audio || []).length ? "· " + idx.audio.length : "";
+  $("#n-video").textContent = (idx.video || []).length ? "· " + idx.video.length : "";
 
   audioEl.innerHTML = (idx.audio || []).length
     ? ""
-    : '<div class="empty">drop audio (mp3/wav/ogg/m4a/flac/opus) into ./media/audio/</div>';
+    : '<div class="empty">No sounds yet. Drop audio files (mp3, wav, ogg, m4a, flac, opus) in the box above.</div>';
   for (const s of (idx.audio || [])) {
     const b = document.createElement("button");
     b.textContent = s.name;
@@ -357,7 +393,7 @@ function render(idx) {
 
   videoEl.innerHTML = (idx.video || []).length
     ? ""
-    : '<div class="empty">drop videos, gifs, or images into ./media/video/ (gifs auto-convert to mp4)</div>';
+    : '<div class="empty">No videos yet. Drop videos, GIFs or pictures in the box above (GIFs are converted to mp4).</div>';
   for (const v of (idx.video || [])) {
     const b = document.createElement("button");
     b.className = "gif";
@@ -1215,17 +1251,28 @@ const statusEl = $("#status");
 let ws;
 function connectWs() {
   ws = new WebSocket(`ws://${location.host}/ws/control`);
-  ws.onopen = () => { statusEl.textContent = "live"; statusEl.classList.add("connected"); };
+  ws.onopen = () => { statusEl.textContent = "connected"; statusEl.className = "pill on"; };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === "index") { index = m.data; render(index); }
   };
   ws.onclose = () => {
-    statusEl.textContent = "disconnected — retrying…";
-    statusEl.classList.remove("connected");
+    statusEl.textContent = "disconnected, retrying";
+    statusEl.className = "pill warn";
     setTimeout(connectWs, 1500);
   };
 }
 connectWs();
+
+// the OBS address, the same row every plugin tab has (OBS Link adds its Add to OBS button to it)
+(function () {
+  const url = location.origin + "/overlay", a = $("#u-overlay");
+  a.textContent = url; a.href = url;
+  $("#copy-overlay").onclick = async () => {
+    try { await navigator.clipboard.writeText(url); }
+    catch (e) { const t = document.createElement("textarea"); t.value = url; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
+    toast("Copied");
+  };
+})();
 </script>
 </body></html>

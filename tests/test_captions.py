@@ -15,6 +15,7 @@ def world(real_world):
     assert "captions" in real_world.host.loaded, real_world.host.errors
     yield real_world
     (real_world.config / "captions.json").unlink(missing_ok=True)
+    (real_world.config / "captions_scenes.json").unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -22,6 +23,7 @@ def mod(world):
     m = importlib.import_module("hexcast_plugins.captions.captions")
     m.CONFIG = m.clean_config({})
     m.NOW = m.CAPTION = None
+    m.SCENES, m.LIVE_SCENE = {}, ""
     m.QUEUE = 0
     return m
 
@@ -166,3 +168,40 @@ def test_what_an_avatar_says_is_captioned(mod):
             del mod.HUB.send
 
     asyncio.run(run())
+
+
+def test_a_place_per_obs_scene(c, mod):
+    """With OBS Link: a scene can have its own place, size and on/off; an overlay shows the live scene's."""
+    r = c.post("/captions/api/config", json={"scene": "Gaming", "cap_y": 20, "cap_size": 999, "q_on": False, "cap_color": "#ff0000"}).json()
+    assert r["own"] == {"cap_y": 20.0, "cap_size": 160, "q_on": False}             # cleaned; colors are the same everywhere
+    assert r["config"]["cap_y"] == 20.0 and r["config"]["cap_color"] == "#ffffff"
+    assert c.get("/captions/api/config").json()["config"]["cap_y"] == 93.0         # every other scene is as it was
+    assert c.get("/captions/api/config?scene=Gaming").json()["config"]["cap_y"] == 20.0
+    assert c.get("/captions/api/config?scene=Talk").json()["own"] == {}
+    with c.websocket_connect("/captions/ws/overlay") as ws, c.websocket_connect("/captions/ws/overlay?preview=1&scene=Gaming") as pv:
+        assert hello(ws)[0]["config"]["cap_y"] == 93.0                              # no scene is known yet
+        assert hello(pv)[0]["config"]["cap_y"] == 20.0                              # the tab's preview of one scene
+        import asyncio
+        plugin = __import__("importlib").import_module("hexcast_plugins.captions.plugin")
+        asyncio.run(plugin.scene_changed("Talk"))                                   # nothing differs in Talk: nothing is sent
+        assert c.get("/captions/api/status").json()["scene"] == "Talk"
+        c.post("/captions/api/config", json={"cap_x": 40})                          # a shared setting reaches both
+        assert ws.receive_json()["config"]["cap_x"] == 40.0
+        m = pv.receive_json()["config"]
+        assert m["cap_x"] == 40.0 and m["cap_y"] == 20.0
+        c.post("/captions/api/config", json={"scene": "Gaming", "reset": True})
+        assert ws.receive_json()["config"]["cap_y"] == 93.0 and pv.receive_json()["config"]["cap_y"] == 93.0
+    assert c.post("/captions/api/config", json={"scene": "Gaming", "now_x": 10}).json()["own"] == {"now_x": 10.0}
+    assert mod.load_scenes() == {"Gaming": {"now_x": 10.0}}                         # kept in config/captions_scenes.json
+    c.post("/captions/api/config", json={"reset": True})
+    assert mod.SCENES == {} and mod.load_scenes() == {}
+
+
+def test_the_overlay_follows_the_live_scene(c, mod):
+    c.post("/captions/api/config", json={"scene": "Gaming", "cap_y": 20})
+    mod.LIVE_SCENE = "Gaming"
+    with c.websocket_connect("/captions/ws/overlay") as ws:
+        assert hello(ws)[0]["config"]["cap_y"] == 20.0
+    mod.LIVE_SCENE = "Talk"
+    with c.websocket_connect("/captions/ws/overlay") as ws, c.websocket_connect("/captions/ws/overlay?scene=") as base:
+        assert hello(ws)[0]["config"]["cap_y"] == 93.0 and hello(base)[0]["config"]["cap_y"] == 93.0

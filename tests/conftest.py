@@ -95,6 +95,8 @@ def real_world(tmp_path):
     from hexcast_core import paths
     shutil.rmtree(SESSION_CONFIG, ignore_errors=True)
     SESSION_CONFIG.mkdir(parents=True)
+    # OBS Link must never reach a real OBS on this machine from a test: point it at a port nothing listens on.
+    (SESSION_CONFIG / "obs_link.json").write_text('{"host": "127.0.0.1", "port": 1, "password": ""}', encoding="utf-8")
     plugins = tmp_path / "plugins"
     plugins.mkdir()
     app = FastAPI()

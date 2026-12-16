@@ -111,6 +111,8 @@
     <div class="tabs" id="tabs">
       <button data-part="cap" class="on">Captions</button><button data-part="now">The prompt</button><button data-part="queue">The queue</button>
     </div>
+    <div id="scene-tabs" style="display:none"></div>
+    <p class="hint" id="scene-note" hidden>These are the place, size and on/off of the parts while <b id="scene-name"></b> is live in OBS. Colors, fonts and wording are the same in every scene. <button class="sec sm" id="scene-reset">Same as all scenes</button></p>
     <div id="pl-stage"><iframe id="pl-frame" title="Captions preview"></iframe></div>
     <div class="pane" id="pane-cap" style="margin-top:16px"></div>
     <div class="pane" id="pane-now" style="margin-top:16px" hidden></div>
@@ -143,6 +145,7 @@
 <script>
 var $ = function(id){ return document.getElementById(id); };
 var CFG = null, STATUS = null, ORIGIN = location.origin, PART = 'cap', _pending = {}, _saveT = 0;
+var BASE = null, SC = {}, SCENE = '', SCENE_KEYS = [], _pendScene = '', TABS = null;   // a place per OBS scene (OBS Link)
 var _toastT = 0;
 function toast(msg){
   var t = $('toast'); t.textContent = msg; t.classList.add('up');
@@ -232,14 +235,38 @@ function build(){
   dl.innerHTML = FONTS.filter(Boolean).map(function(f){ return '<option value="' + f + '">'; }).join('');
   document.body.appendChild(dl);
 }
+function flush(){
+  clearTimeout(_saveT);
+  var send = _pending, n = 0; _pending = {};
+  for(var k in send) n++;
+  if(!n) return;
+  if(_pendScene) send.scene = _pendScene;
+  api('POST', 'config', send).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
+}
 function save(k, v){
   if(!CFG) return;
+  var tgt = SCENE && SCENE_KEYS.indexOf(k) >= 0 ? SCENE : '';      // a scene's own place, or the setting for every scene
+  if(tgt !== _pendScene){ flush(); _pendScene = tgt; }
   CFG[k] = v; _pending[k] = v;
+  if(tgt){ SC[tgt] = SC[tgt] || {}; SC[tgt][k] = v; } else if(BASE) BASE[k] = v;
   clearTimeout(_saveT);
-  _saveT = setTimeout(function(){
-    var send = _pending; _pending = {};
-    api('POST', 'config', send).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
-  }, 140);
+  _saveT = setTimeout(flush, 140);
+}
+function effective(){
+  var out = {}, k;
+  for(k in BASE) out[k] = BASE[k];
+  if(SCENE && SC[SCENE]) for(k in SC[SCENE]) out[k] = SC[SCENE][k];
+  return out;
+}
+function pickScene(scene){
+  flush();
+  SCENE = scene;
+  CFG = effective(); showConfig();
+  $('scene-note').hidden = !scene; $('scene-name').textContent = scene;
+  frame.src = '/captions/overlay?preview=1' + (scene ? '&scene=' + encodeURIComponent(scene) : '');
+  var shot = scene || (STATUS && STATUS.scene) || '';
+  stage.style.backgroundImage = shot && window.HexObs ? 'url("' + HexObs.shotUrl(shot) + '")' : '';
+  stage.style.backgroundSize = 'cover';
 }
 function showConfig(){
   Object.keys(SCHEMA).forEach(function(part){
@@ -304,6 +331,17 @@ $('api').textContent =
   'POST ' + ORIGIN + '/captions/api/say   {"text": "...", "duration": 6.2, "speaker": "Hex"}';
 
 build();
+$('scene-reset').onclick = function(){
+  if(!SCENE) return;
+  flush();
+  api('POST', 'config', {scene: SCENE, reset: true}).then(function(r){ toast(r.ok ? SCENE + ' uses the place of all scenes again' : r.error); });
+};
+(function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once: true}); })(function(){   // only with OBS Link
+  TABS = HexObs.sceneTabs($('scene-tabs'), {
+    has: function(sc){ return !!SC[sc] && Object.keys(SC[sc]).length > 0; },
+    onPick: pickScene
+  });
+});
 function connect(){
   var proto = location.protocol === 'https:' ? 'wss' : 'ws';
   var ws = new WebSocket(proto + '://' + location.host + '/captions/ws/panel');
@@ -311,7 +349,9 @@ function connect(){
     var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
     if(m.type !== 'state') return;
     var mine = _pending;                              // (what was changed here a moment ago is not overwritten)
-    CFG = m.config; for(var k in mine) CFG[k] = mine[k];
+    BASE = m.config; SC = m.scenes || {}; SCENE_KEYS = m.scene_keys || [];
+    CFG = effective(); for(var k in mine) CFG[k] = mine[k];
+    if(TABS) TABS.redraw();
     STATUS = m.status;
     showConfig(); showStatus();
   };

@@ -407,7 +407,7 @@ function onFeeds(feeds){
 
 function connect(){
   var proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  var ws = new WebSocket(proto + '://' + location.host + '/ticker/ws/overlay' + (PREVIEW ? '?preview=1' : ''));
+  var ws = new WebSocket(proto + '://' + location.host + '/ticker/ws/overlay' + (function(){ var q = new URLSearchParams(location.search), p = []; if(PREVIEW) p.push('preview=1'); if(q.has('scene')) p.push('scene=' + encodeURIComponent(q.get('scene'))); return p.length ? '?' + p.join('&') : ''; })());
   ws.onmessage = function(e){
     var m; try { m = JSON.parse(e.data); } catch(err){ return; }
     if(m.type === 'config') onConfig(m.tickers);

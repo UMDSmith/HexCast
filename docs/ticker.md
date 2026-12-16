@@ -106,6 +106,18 @@ Each line has:
 | `enabled` | Whether the feed is on air. Turning it off keeps its lines. |
 | `source` | Optional JSON URL to pull the lines from. See [Pulling from a URL](#pulling-from-a-url). |
 
+## A place per OBS scene
+
+With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears above the preview under **Placement & live preview**. Pick a scene: the spot, size and angle you set are then that scene's own, for the ticker you are editing. **Hide this ticker in this scene** keeps it off screen there, and **Same as all scenes** drops the scene's own placement. The look and the lines are the same in every scene.
+
+The overlay follows OBS: when you switch scenes, the bar moves within a second. Over the API, send `scene` with the placement keys (`box_x`, `box_y`, `box_w`, `box_h`, `angle`, `visible`):
+
+```
+POST /ticker/api/config  {"scene": "Gaming", "ticker": "main", "box_y": 0}
+POST /ticker/api/config  {"scene": "Gaming", "ticker": "main", "visible": false}
+POST /ticker/api/config  {"scene": "Gaming", "ticker": "main", "reset": true}
+```
+
 ## API
 
 Every call works as a plain **GET with query parameters** or a **POST with the

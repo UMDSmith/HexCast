@@ -1,0 +1,24 @@
+<section id="net_dive">
+<div class="card">
+  <h2>Net Dive <span class="tag">/net-dive</span></h2>
+  <p class="hint">An on-screen badge that shows while your AI co-host or bot is looking something up: searching
+    the web, reading a page, watching a video. Viewers see why there is a pause. Your bot says when it
+    starts and when it is done; the badge never flashes on and off faster than <code>min_seconds</code>.</p>
+  <p class="hint"><b>Set up:</b> add ONE Browser source in OBS, <code>http://localhost:4747/net-dive/overlay</code>,
+    1920×1080, and add that same source to every scene (Add Existing). On the <b>Net Dive</b> tab press
+    <b>Show it for 4 seconds</b>, then drag the box to where the badge goes. With the <b>OBS Link</b> plugin installed you can place
+    it per scene, or hide it in a scene; without OBS Link one placement is used everywhere.</p>
+  <table class="api">
+    <tr><td>GET|POST /net-dive/api/start</td><td><code>kind</code> = <code>web</code> | <code>page</code> | <code>video</code> (picks the sub-line), <code>query</code> = what is being looked up (shown when <code>show_query</code> is on). Answers an <code>id</code>.</td></tr>
+    <tr><td>GET|POST /net-dive/api/stop</td><td><code>id</code> from <code>start</code></td></tr>
+    <tr><td>GET|POST /net-dive/api/test</td><td>show the badge for a few seconds (<code>seconds</code>, <code>kind</code>, <code>query</code>)</td></tr>
+    <tr><td>GET /net-dive/api/status</td><td>on or off, lookups running, how many so far, whether OBS is reachable</td></tr>
+    <tr><td>GET|POST /net-dive/api/config</td><td><code>title</code>, the sub-line per kind (<code>kinds</code>), <code>show_query</code>, <code>min_seconds</code>, <code>colors</code>; one box at a time: <code>{"placement": {"scene": "Talk", "box": {"x": 3, "y": 78, "w": 30, "h": 11}}}</code> in % of the stage (<code>"hidden": true</code> hides it in that scene, <code>"box": null</code> resets it)</td></tr>
+  </table>
+  <pre>curl -X POST http://localhost:4747/net-dive/api/start -H "Content-Type: application/json" -d "{\"kind\":\"web\",\"query\":\"tonight's weather\"}"
+curl "http://localhost:4747/net-dive/api/stop?id=THE_ID"</pre>
+  <p class="hint">A lookup that is never stopped is dropped by itself after a while, so a crashed bot cannot leave
+    the badge up. Settings are kept in <code>config/net_dive.json</code>.</p>
+  <p class="hint">Made by <a href="https://www.twitch.tv/jocteev" target="_blank" rel="noopener">JocTeev</a>.</p>
+</div>
+</section>

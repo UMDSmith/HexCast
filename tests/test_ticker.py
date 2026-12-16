@@ -292,3 +292,38 @@ def test_the_pages_have_the_new_bits(c):
         if key in ("visible", "box_x", "box_y", "box_w", "box_h", "angle", "glide"):
             continue                                              # the placement box / Show-Hide buttons
         assert f"['{key}'," in panel, key
+
+
+# ------------------------------------------------------------------ a place per OBS scene
+
+def test_a_place_per_obs_scene(c, mod):
+    """With OBS Link: in one scene a ticker can sit somewhere else or not be shown; its look is the same everywhere."""
+    import asyncio
+    plugin = importlib.import_module("hexcast_plugins.ticker.plugin")
+    r = c.post(f"{API}/config", json={"scene": "Gaming", "box_y": 0, "angle": 999, "speed": 5, "visible": False}).json()
+    assert r["scene"] == "Gaming" and r["own"] == {"box_y": 0.0, "angle": -81.0, "visible": False}   # cleaned; speed is not a place
+    assert r["config"]["box_y"] == 0.0 and c.get(f"{API}/config").json()["box_y"] == 91.0
+    of = lambda m: {t["name"]: (t["box_y"], t["visible"]) for t in m["tickers"]}
+    with c.websocket_connect("/ticker/ws/overlay") as ws, c.websocket_connect("/ticker/ws/overlay?preview=1&scene=Gaming") as pv, \
+            c.websocket_connect("/ticker/ws/panel") as pn:
+        assert of(ws.receive_json()) == {"main": (91.0, True)} and of(pv.receive_json()) == {"main": (0.0, False)}
+        m = pn.receive_json()
+        assert of(m) == {"main": (91.0, True)} and m["scenes"] == {"Gaming": {"main": r["own"]}} and m["scene"] == ""
+        ws.receive_json(), pv.receive_json(), pn.receive_json()                    # the feeds
+        asyncio.run(plugin.scene_changed("Gaming"))                                # OBS goes to Gaming: the overlay follows
+        assert of(ws.receive_json()) == {"main": (0.0, False)}
+        pv.receive_json(), pn.receive_json()
+        assert c.get(f"{API}/status").json()["scene"] == "Gaming"
+        c.post(f"{API}/config", json={"scene": "Gaming", "visible": True})
+        assert of(ws.receive_json()) == {"main": (0.0, True)}
+        c.post(f"{API}/config", json={"speed": 300})                               # the look is every scene's
+        got = ws.receive_json()["tickers"][0]
+        assert got["speed"] == 300 and got["box_y"] == 0.0
+        c.post(f"{API}/config", json={"scene": "Gaming", "reset": True})
+        assert of(ws.receive_json()) == {"main": (91.0, True)}
+    assert mod.SCENES == {} and "scenes" not in json.loads(mod.CONFIG_PATH.read_text(encoding="utf-8"))
+    c.post(f"{API}/config", json={"scene": "Talk", "box_x": 5})
+    assert mod.load_scenes() == {"Talk": {"main": {"box_x": 5.0}}}                 # kept in config/ticker.json
+    assert c.post(f"{API}/config", json={"scene": "Talk", "ticker": "nope", "box_x": 5}).status_code == 404
+    c.post(f"{API}/config", json={"scene": "Talk", "reset": True})
+    mod.LIVE_SCENE = ""

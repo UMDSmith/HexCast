@@ -24,6 +24,7 @@
     <tr><td>GET /chips/api/status</td><td>overlays connected, <code>visible</code>, chip count</td></tr>
     <tr><td>GET|POST /chips/api/config</td><td>the look: merge-and-save any subset of keys (<code>colors</code> is the default palette)</td></tr>
   </table>
+  <p class="hint"><b>A place per OBS scene.</b> With the <b>OBS Link</b> plugin connected, scene tabs appear above the preview: pick a scene and what you place is for that scene only (a chip's spot, or hide it in that scene; <code>/chips/api/place?label=RAID&amp;scene=Gaming&amp;at=top-right</code>). The overlay follows OBS when you switch scenes.</p>
   <pre>curl -X PUT http://localhost:4747/chips/api/chips -H "Content-Type: application/json" -d "{\"chips\":[{\"label\":\"RAID\",\"seconds\":252},{\"label\":\"BRB\"}]}"
 curl "http://localhost:4747/chips/api/set?label=BRB&amp;seconds=300"
 curl "http://localhost:4747/chips/api/set?id=tips&amp;label=TIPS&amp;value=0&amp;goal=500&amp;prefix=$&amp;decimals=2&amp;permanent=1"

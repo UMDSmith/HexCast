@@ -1,0 +1,25 @@
+<section id="live_now">
+<div class="card">
+  <h2>Live Now <span class="tag">/live-now</span></h2>
+  <p class="hint">Shows which channels on your list are streaming right now, as a feed on the <b>Ticker</b>.
+    Every <code>interval</code> seconds it asks Twitch which of the channels are live and writes one line per live
+    channel to the Ticker feed <code>live</code>. A channel that goes live appears; one that ends drops off. When
+    nobody is live the feed is empty and takes no room on the ticker.</p>
+  <p class="hint"><b>Needs:</b> a Twitch account signed in on any Twitch tab (it asks Twitch with that
+    sign-in; no extra permission is needed), and the <b>Ticker</b> plugin with its overlay in OBS. Without them the
+    panel says what is missing and nothing else is affected.</p>
+  <p class="hint"><b>Set up:</b> open <b>Live Now</b>, type the Twitch names (or paste channel links), and save.
+    <code>template</code> is the line: <code>{name}</code> <code>{login}</code> <code>{game}</code>
+    <code>{title}</code> <code>{viewers}</code>. <code>label</code> is the badge in front of the feed; it is set
+    when the feed is first made, after that change it on the Ticker tab. <code>skip_self</code> leaves your own
+    channel out. At most 100 channels; the shortest interval is 30 seconds.</p>
+  <table class="api">
+    <tr><td>GET /live-now/api/status</td><td>settings, who is live now, when it last checked, and any error</td></tr>
+    <tr><td>POST /live-now/api/config</td><td>merge-and-save any of <code>enabled</code>, <code>channels</code>, <code>interval</code>, <code>feed</code>, <code>label</code>, <code>template</code>, <code>skip_self</code></td></tr>
+    <tr><td>POST /live-now/api/check</td><td>check Twitch now</td></tr>
+  </table>
+  <pre>curl -X POST http://localhost:4747/live-now/api/config -H "Content-Type: application/json" -d "{\"channels\":[\"somestreamer\",\"anotherone\"]}"</pre>
+  <p class="hint">Settings are kept in <code>config/live_now.json</code>.</p>
+  <p class="hint">Made by <a href="https://www.twitch.tv/jocteev" target="_blank" rel="noopener">JocTeev</a>.</p>
+</div>
+</section>

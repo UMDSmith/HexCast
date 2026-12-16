@@ -1,0 +1,55 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>HexCast pictures</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+  #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
+  #box{position:absolute}
+  .pic{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;visibility:hidden;
+    transition:opacity .35s ease,transform .45s cubic-bezier(.2,.8,.2,1)}
+  .pic.cover{object-fit:cover}
+  .pic.frame{filter:drop-shadow(0 0 10px rgba(255,255,255,.45)) drop-shadow(0 10px 24px rgba(0,0,0,.6))}
+  .pic.on{opacity:1;visibility:visible}
+  /* transitions: the "from" pose while not .on */
+  .t-pop .pic:not(.on){transform:scale(.82)}
+  .t-slide .pic:not(.on){transform:translateY(8%)}
+  .t-none .pic{transition:none}
+</style></head>
+<body>
+<div id="stage"><div id="box" class="t-fade"><img class="pic" id="a" alt=""><img class="pic" id="b" alt=""></div></div>
+<script>
+const qs = new URLSearchParams(location.search);
+const extra = ['scene','preview'].filter(k => qs.has(k)).map(k => k + '=' + encodeURIComponent(qs.get(k))).join('&');
+const stage = document.getElementById('stage'), box = document.getElementById('box');
+const layers = [document.getElementById('a'), document.getElementById('b')];
+let front = 0, curSrc = '', curVisible = false, lastBox = '';
+function fit(){ const s = Math.min(innerWidth/1920, innerHeight/1080); stage.style.transform = `scale(${s})`; }
+addEventListener('resize', fit); fit();
+
+function showSrc(src){
+  // load into the back layer, then cross-fade so a new picture never flashes in half-decoded
+  const back = layers[1 - front], old = layers[front];
+  if (old.getAttribute('src') === src && old.complete && old.naturalWidth) {   // same picture again after a hide
+    old.classList.add('on'); back.classList.remove('on'); return;
+  }
+  let done = false;
+  const swap = () => { if (done) return; done = true; back.classList.add('on'); old.classList.remove('on'); front = 1 - front; };
+  back.onload = swap;
+  back.onerror = () => { old.classList.remove('on'); };
+  if (back.getAttribute('src') === src && back.complete && back.naturalWidth) swap();
+  else back.src = src;
+}
+async function tick(){
+  let s; try { s = await (await fetch('/pictures/api/state' + (extra ? '?' + extra : ''), {cache:'no-store'})).json(); } catch(e){ return; }
+  const b = s.box || {}, key = [b.x,b.y,b.w,b.h].join();
+  if (key !== lastBox){ lastBox = key;
+    Object.assign(box.style, {left:b.x+'%', top:b.y+'%', width:b.w+'%', height:b.h+'%'}); }
+  box.className = 't-' + (s.transition || 'fade');
+  layers.forEach(l => { l.classList.toggle('cover', s.fit === 'cover'); l.classList.toggle('frame', !!s.frame); });
+  const want = s.visible ? s.src : '';
+  if (want && (want !== curSrc || !curVisible)) { curSrc = want; curVisible = true; showSrc(want); }
+  else if (!want && curVisible) { curVisible = false; layers.forEach(l => l.classList.remove('on')); }
+}
+tick(); setInterval(tick, 250);
+</script>
+</body></html>

@@ -1,0 +1,30 @@
+{
+  "id": "obs_link",
+  "name": "OBS Link",
+  "version": "1.1.0",
+  "api": 1,
+  "description": "One connection from Hexcast to OBS (obs-websocket), shared by every plugin that needs it. Adds an Add to OBS button next to every plugin's OBS address (the Browser source is made for you), and lets Captions, Chips, Ticker, Pictures and Net Dive keep a different place in every scene. Set the OBS address and password once here.",
+  "icon": "🔗",
+  "color": "#5ad1ff",
+  "category": "Integrations",
+  "author": "JocTeev",
+  "homepage": "https://www.twitch.tv/jocteev",
+  "nav": {
+    "label": "OBS Link",
+    "href": "/obs-link",
+    "key": "obs_link",
+    "order": 84,
+    "status_url": "/obs-link/api/status",
+    "status_js": "nav.js"
+  },
+  "help": {
+    "file": "help.html",
+    "toc": [
+      {
+        "id": "obs_link",
+        "label": "OBS Link"
+      }
+    ]
+  },
+  "order": 84
+}

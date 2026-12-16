@@ -180,6 +180,10 @@
       </div>
     </div>
     <p class="hint" id="sp-hint" style="margin-top:-4px"></p>
+    <div id="scene-tabs" style="display:none"></div>
+    <p class="hint" id="scene-note" hidden>Spots set now are for <b id="scene-name"></b> only; a chip you do not place here sits where it is in every scene.
+      <button type="button" class="sec sm" id="sc-hide">Hide this chip in this scene</button>
+      <button type="button" class="sec sm" id="sc-same">Same as all scenes</button></p>
     <div id="pl-stage"><iframe id="preview" title="Chips preview"></iframe></div>
   </div>
 
@@ -512,10 +516,39 @@ function formBody(){
   return b;
 }
 setInterval(renderList, 250);
+var RAW = [], SC = {}, SCENE = '', LIVE = '', TABS = null;     // a place per OBS scene (OBS Link)
+function inScene(list){
+  var own = SCENE && SC[SCENE];
+  if(!own) return list;
+  return list.map(function(c){
+    var s = own[c.id], o = {}, k;
+    if(!s) return c;
+    for(k in c) o[k] = c[k];
+    if(s === 'hidden') o.scene_hidden = true; else { o.x = s[0]; o.y = s[1]; o.anchor = s[2]; o.scene_spot = true; }
+    return o;
+  });
+}
 function onChips(m){
   if(typeof m.now === 'number') OFFSET = m.now - Date.now() / 1000;
-  CHIPS = m.chips || [];
+  RAW = m.chips || []; SC = m.scenes || {}; LIVE = m.scene || '';
+  CHIPS = inScene(RAW);
   renderList();
+  renderScene();
+  if(TABS) TABS.redraw();
+}
+function renderScene(){
+  $('scene-note').hidden = !SCENE; $('scene-name').textContent = SCENE;
+  var c = PICK && chipById(PICK), own = SCENE && SC[SCENE] && PICK ? SC[SCENE][PICK] : null;
+  $('sc-hide').disabled = !c; $('sc-same').disabled = !own;
+  $('sc-hide').textContent = own === 'hidden' ? 'Show this chip in this scene' : 'Hide this chip in this scene';
+}
+function pickScene(scene){
+  SCENE = scene;
+  CHIPS = inScene(RAW); renderList(true); renderScene();
+  $('preview').src = '/chips/overlay?preview=1' + (scene ? '&scene=' + encodeURIComponent(scene) : '');
+  var shot = scene || LIVE, st = $('pl-stage');
+  if(shot && window.HexObs){ st.style.backgroundImage = 'url("' + HexObs.shotUrl(shot) + '")'; st.style.backgroundSize = 'cover'; }
+  else st.style.backgroundImage = '';
 }
 
 // ---- status ---------------------------------------------------------------
@@ -642,6 +675,7 @@ function isAt(c, at){
 function place(body){
   if(!PICK) return;
   body.id = PICK;
+  if(SCENE) body.scene = SCENE;
   api('/chips/api/place', body).catch(function(err){ toast(err.message); });
 }
 // "top-right" -> ["top", "right"]; a side or the center fills in with "center"
@@ -666,7 +700,7 @@ $('spot-grid').addEventListener('click', function(e){
 });
 $('sp-cx').onclick = function(){ centerLine(true); };
 $('sp-cy').onclick = function(){ centerLine(false); };
-$('sp-chip').addEventListener('change', function(){ PICK = $('sp-chip').value || null; tellPreview(); renderList(true); });
+$('sp-chip').addEventListener('change', function(){ PICK = $('sp-chip').value || null; tellPreview(); renderList(true); renderScene(); });
 function typedSpot(){
   var x = parseFloat($('sp-x').value), y = parseFloat($('sp-y').value);
   if(isNaN(x) || isNaN(y)) return;                    // both numbers, or nothing happens yet
@@ -687,9 +721,23 @@ $('sp-margin').addEventListener('change', function(){
 window.addEventListener('message', function(e){           // a chip was clicked or dragged in the preview
   if(e.origin !== location.origin || !e.data || e.data.type !== 'chips-pick') return;
   if(e.source !== $('preview').contentWindow) return;
-  PICK = e.data.id || null; renderList(true);
+  PICK = e.data.id || null; renderList(true); renderScene();
 });
 $('preview').addEventListener('load', tellPreview);
+$('sc-hide').onclick = function(){
+  if(!PICK || !SCENE) return;
+  var hidden = SC[SCENE] && SC[SCENE][PICK] === 'hidden';
+  api('/chips/api/place', hidden ? {id: PICK, scene: SCENE} : {id: PICK, scene: SCENE, hide: 1}).catch(function(err){ toast(err.message); });
+};
+$('sc-same').onclick = function(){
+  if(PICK && SCENE) api('/chips/api/place', {id: PICK, scene: SCENE}).catch(function(err){ toast(err.message); });
+};
+(function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once: true}); })(function(){   // only with OBS Link
+  TABS = HexObs.sceneTabs($('scene-tabs'), {
+    has: function(sc){ return !!SC[sc] && Object.keys(SC[sc]).length > 0; },
+    onPick: pickScene
+  });
+});
 
 // ---- wiring --------------------------------------------------------------
 function connect(){

@@ -70,6 +70,7 @@
 var stage = document.getElementById('stage');
 var homeEl = document.getElementById('home');
 var EDIT = /[?&]preview=1/.test(location.search);
+var QS = new URLSearchParams(location.search), SCENE = QS.get('scene') || '';   // ?scene=Name: that OBS scene's places
 if(EDIT) document.body.classList.add('edit');
 var CFG = null;
 var CHIPS = [];         // the server's list: {id, label, ends_at, started_at, value, goal, ..., color, x, y, slot}
@@ -174,7 +175,7 @@ function render(){
   CHIPS.forEach(function(c){
     if(c.ends_at != null && c.ends_at <= t && !c.permanent) return;   // ran out: it drops off by itself
     // a hidden chip isn't drawn; the panel's preview shows it faded once it has a spot, so it can be moved
-    if(c.hidden && !(EDIT && c.x != null && c.y != null)) return;
+    if(c.hidden && !(EDIT && c.x != null && c.y != null && !c.scene_hidden)) return;
     seen[c.id] = true;
     var el = ELS[c.id];
     if(!el){
@@ -270,7 +271,7 @@ function dropChip(el, x, y){
   c.anchor = ANCHORS[c.anchor] ? c.anchor : 'top-left';
   c.x = +((el.offsetLeft + a[0] * el.offsetWidth) / W * 100).toFixed(2);
   c.y = +((el.offsetTop + a[1] * el.offsetHeight) / H * 100).toFixed(2);
-  post('/chips/api/place', {id: c.id, x: c.x, y: c.y, anchor: c.anchor});
+  post('/chips/api/place', SCENE ? {id: c.id, x: c.x, y: c.y, anchor: c.anchor, scene: SCENE} : {id: c.id, x: c.x, y: c.y, anchor: c.anchor});
   render();
 }
 function pick(id){
@@ -292,7 +293,7 @@ if(EDIT){
 
 function connect(){
   var proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  var ws = new WebSocket(proto + '://' + location.host + '/chips/ws/overlay' + (EDIT ? '?preview=1' : ''));
+  var ws = new WebSocket(proto + '://' + location.host + '/chips/ws/overlay' + (function(){ var p = []; if(EDIT) p.push('preview=1'); if(QS.has('scene')) p.push('scene=' + encodeURIComponent(SCENE)); return p.length ? '?' + p.join('&') : ''; })());
   ws.onmessage = function(e){
     var m; try { m = JSON.parse(e.data); } catch(err){ return; }
     if(m.type === 'config') applyConfig(m.config);

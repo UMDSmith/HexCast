@@ -31,6 +31,7 @@
     <tr><td>GET|POST /ticker/api/ticker/{name}/show · hide · delete</td><td>one ticker. Deleting keeps its feeds; they move to the first ticker.</td></tr>
     <tr><td>GET|POST /ticker/api/config</td><td>the first ticker's style (<code>?ticker=name</code> for another): merge-and-save any subset of keys</td></tr>
   </table>
+  <p class="hint"><b>A place per OBS scene.</b> With the <b>OBS Link</b> plugin connected, scene tabs appear above the preview: pick a scene and what you place is for that scene only (a ticker's spot, size and angle, or hide it in that scene). The overlay follows OBS when you switch scenes.</p>
   <p class="hint">A feed can also pull its lines from a JSON URL on a timer. The URL can return a list of
     strings, a list of objects, or a <code>{"key": value}</code> object, and <code>path</code>,
     <code>key_field</code> and <code>value_field</code> pick what to read. Or write

@@ -78,6 +78,18 @@ Each part has its own tab under **Where they sit and how they look**: on or off,
 
 **Custom CSS** at the bottom covers the rest. The parts are `#cap`, `#now` (with `.lbl`, `.usr`, `.txt`) and `#queue`.
 
+## A place per OBS scene
+
+With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears above the picture under **Where they sit and how they look**. Pick a scene: where each part sits, its width, text size, number of lines and whether it is shown are then set for that scene only (a gameplay scene with the captions at the top, a chat scene with no queue counter). Colors, fonts and wording are the same in every scene. **Same as all scenes** drops a scene's own layout.
+
+The overlay follows OBS: when you switch scenes it moves within a second. Over the API, send `"scene"` with the settings:
+
+```
+POST /captions/api/config  {"scene": "Gaming", "cap_y": 12, "q_on": false}
+POST /captions/api/config  {"scene": "Gaming", "reset": true}
+GET  /captions/api/config?scene=Gaming
+```
+
 ## API
 
 Every call works as a GET with the values in the address or as a POST with JSON.

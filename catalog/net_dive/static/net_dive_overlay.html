@@ -1,0 +1,66 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>HexCast net dive</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+  /* Fixed 1920x1080 design stage, scaled to fill the browser source. */
+  #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
+  /* --u is 1% of the box's height in px (set by the script), so the badge scales with its box. */
+  #box{position:absolute;--u:1.2px}
+  .badge{--a:#37e6ff;--b:#ffffff;--bg:rgba(18,18,26,.88);
+    position:absolute;inset:0;box-sizing:border-box;display:flex;align-items:center;gap:calc(var(--u)*13);
+    padding:0 calc(var(--u)*16);background:var(--bg);border-radius:calc(var(--u)*16);overflow:hidden;
+    font-family:'Segoe UI',system-ui,-apple-system,sans-serif;color:#fff;
+    opacity:0;transform:translateY(calc(var(--u)*8));visibility:hidden;
+    transition:opacity .3s ease,transform .3s ease,visibility 0s linear .3s}
+  .badge.in{opacity:1;transform:none;visibility:visible;transition:opacity .3s ease,transform .3s ease}
+  .ring{flex:none;width:calc(var(--u)*46);height:calc(var(--u)*46);border-radius:50%;box-sizing:border-box;
+    border:calc(var(--u)*6) solid rgba(255,255,255,.16);border-top-color:var(--a);animation:spin .9s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .text{min-width:0;display:flex;flex-direction:column;gap:calc(var(--u)*5)}
+  .title{font-weight:700;font-size:calc(var(--u)*25);line-height:1.1;letter-spacing:.06em;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .dots::after{content:"";animation:dots 1.2s steps(4) infinite}
+  @keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+  .sub{font-weight:600;font-size:calc(var(--u)*17);line-height:1.15;color:var(--a);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sub:empty{display:none}
+  .sub .q{color:var(--b)}
+  .bar{position:absolute;left:0;right:0;bottom:0;height:calc(var(--u)*4);overflow:hidden;background:rgba(255,255,255,.08)}
+  .bar::before{content:"";position:absolute;top:0;bottom:0;width:35%;
+    background:linear-gradient(90deg,transparent,var(--a),transparent);animation:scan 1.3s ease-in-out infinite}
+  @keyframes scan{0%{left:-35%}100%{left:100%}}
+</style></head>
+<body>
+<div id="stage"><div id="box"><div class="badge" id="badge">
+  <div class="ring"></div>
+  <div class="text">
+    <div class="title"><span id="title"></span><span class="dots"></span></div>
+    <div class="sub" id="sub"></div>
+  </div>
+  <div class="bar"></div>
+</div></div></div>
+<script>
+const qs = new URLSearchParams(location.search);
+const extra = ['scene','preview'].filter(k => qs.has(k)).map(k => k + '=' + encodeURIComponent(qs.get(k))).join('&');
+const stage = document.getElementById('stage'), box = document.getElementById('box'), badge = document.getElementById('badge');
+function fit(){ const s = Math.min(innerWidth/1920, innerHeight/1080); stage.style.transform = `scale(${s})`; }
+addEventListener('resize', fit); fit();
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let shown = false, lastBox = '';
+async function tick(){
+  let s; try { s = await (await fetch('/net-dive/api/state' + (extra ? '?' + extra : ''), {cache:'no-store'})).json(); } catch(e){ return; }
+  const b = s.box || {}, key = [b.x,b.y,b.w,b.h].join();
+  if (key !== lastBox){ lastBox = key;
+    Object.assign(box.style, {left:b.x+'%', top:b.y+'%', width:b.w+'%', height:b.h+'%'});
+    box.style.setProperty('--u', ((+b.h || 11) * 10.8 / 100) + 'px'); }
+  const c = s.colors || {};
+  if (c.a) badge.style.setProperty('--a', c.a); if (c.b) badge.style.setProperty('--b', c.b); if (c.bg) badge.style.setProperty('--bg', c.bg);
+  document.getElementById('title').textContent = s.title || '';
+  document.getElementById('sub').innerHTML = esc(s.sub) + (s.query ? (s.sub ? ' · ' : '') + '<span class="q">' + esc(s.query) + '</span>' : '');
+  if (s.visible && !shown){ shown = true; badge.classList.add('in'); }
+  else if (!s.visible && shown){ shown = false; badge.classList.remove('in'); }
+}
+tick(); setInterval(tick, 250);
+</script>
+</body></html>

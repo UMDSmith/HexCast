@@ -5,6 +5,11 @@ from hexcast_core import tasks
 from . import ticker
 
 
+async def scene_changed(scene):
+    """OBS switched scene: the OBS Link plugin calls this in every plugin that has it."""
+    await ticker.scene_changed(scene)
+
+
 def setup(ctx):
     ticker.attach_ticker(ctx.app, ctx.port)
 

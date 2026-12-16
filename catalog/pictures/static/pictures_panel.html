@@ -1,0 +1,370 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/hexcast.png">
+<link rel="stylesheet" href="/static/hexbar.css?v=2">
+<title>HexCast - Pictures</title>
+<style>
+  :root{
+    --bg:var(--hb-bg); --panel:var(--hb-panel); --line:var(--hb-line); --ink:var(--hb-ink);
+    --dim:var(--hb-dim); --accent:var(--hb-accent); --good:var(--hb-good); --warn:var(--hb-warn);
+    --mono:var(--hb-mono);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.5 'Segoe UI',system-ui,-apple-system,sans-serif;}
+  main{padding:18px 22px 60px;max-width:1180px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h2{margin:0 0 4px;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+  .card p.hint{margin:0 0 14px;color:var(--dim);font-size:13px}
+  .card p.hint a{color:var(--ink)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+  label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
+          letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  input,select,textarea{background:#08080c;border:1px solid var(--line);color:var(--ink);
+        border-radius:8px;padding:9px 10px;font:14px/1.3 inherit;width:100%}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  input[type=color]{padding:3px;height:38px;cursor:pointer}
+  label.sw{display:flex;flex-direction:row;align-items:center;gap:9px;font-size:14px;color:var(--ink)}
+  label.sw input{width:auto}
+  button{background:#1c1c25;color:var(--ink);border:1px solid var(--line);border-radius:9px;
+         padding:9px 14px;font:600 13px inherit;cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button.act{background:var(--accent);color:#fff;border:0;padding:10px 16px;font:700 14px inherit}
+  button.act:hover{filter:brightness(1.12)}
+  button.danger:hover{border-color:#ff5a5a;color:#ff8a8a}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  .grow{flex:1}
+  .url{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .url a{flex:1;background:#08080c;border:1px solid var(--line);border-radius:8px;
+         padding:9px 11px;font:13px var(--mono);color:var(--good);overflow:auto;white-space:nowrap;
+         text-decoration:none}
+  .url a:hover{border-color:var(--accent);text-decoration:underline}
+  .pill{font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;
+        border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .pill.on{color:var(--good);border-color:var(--good)}
+  .pill.warn{color:var(--warn);border-color:var(--warn)}
+  .muted{color:var(--dim);font-size:13px}
+  .err{color:var(--warn);font-size:13px;margin-top:10px}
+  .err:empty{display:none}
+  code{font:12.5px var(--mono);background:#08080c;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  pre.api{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:12px;margin:0;
+          font:12.5px/1.55 var(--mono);color:#cfd3ff;overflow:auto;white-space:pre}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:var(--accent);
+         color:#fff;padding:11px 20px;border-radius:99px;font-weight:700;font-size:14px;
+         transition:transform .25s ease;z-index:60;max-width:80vw}
+  #toast.up{transform:translate(-50%,0)}
+
+  /* a box placed per OBS scene, over a picture of that scene */
+  #stage{position:relative;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:8px;overflow:hidden;
+    touch-action:none;user-select:none;background:
+      repeating-linear-gradient(0deg,#0c0c11 0 39px,#141420 39px 40px),
+      repeating-linear-gradient(90deg,#0c0c11 0 39px,#141420 39px 40px),#0a0a0e}
+  #shot{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85}
+  #stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:transparent}
+  .pl{position:absolute;border:2px dashed rgba(78,161,255,.9);border-radius:4px;cursor:move;background:rgba(78,161,255,.06)}
+  .pl.hidden{border-color:#ff5a5a;background:rgba(255,90,90,.08)}
+  .pl .h{position:absolute;width:12px;height:12px;background:#4ea1ff;border-radius:2px}
+  .pl .nw{left:-7px;top:-7px;cursor:nwse-resize}.pl .ne{right:-7px;top:-7px;cursor:nesw-resize}
+  .pl .sw{left:-7px;bottom:-7px;cursor:nesw-resize}.pl .se{right:-7px;bottom:-7px;cursor:nwse-resize}
+
+  /* now on stream */
+  #now{display:flex;gap:14px;align-items:center;min-height:74px}
+  #now .th{width:120px;height:68px;border-radius:8px;background:#08080c center/contain no-repeat;border:1px solid var(--line);flex:none}
+  #now.live .th{border-color:var(--good)}
+  #now .nm{font-weight:600;word-break:break-all} #now .st{color:var(--dim);font-size:13px}
+  #now.live .st{color:var(--good)}
+
+  /* drop zone + gallery */
+  #drop{border:2px dashed var(--line);border-radius:10px;padding:18px;text-align:center;color:var(--dim);font-size:14px;transition:.15s}
+  #drop b{color:var(--ink)}
+  #drop .row{justify-content:center}
+  body.dragging #drop{border-color:var(--accent);color:var(--ink)}
+  body.dragging::after{content:"Drop pictures anywhere";position:fixed;inset:0;display:grid;place-items:center;
+    background:rgba(10,10,14,.7);color:#fff;font:700 28px 'Segoe UI',system-ui,sans-serif;pointer-events:none;z-index:50}
+  #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+  .pic{position:relative;aspect-ratio:16/10;border-radius:8px;border:2px solid var(--line);cursor:pointer;overflow:hidden;
+    background:#08080c center/contain no-repeat}
+  .pic:hover{border-color:var(--accent)}
+  .pic.live{border-color:var(--good)}
+  .pic .cap{position:absolute;left:0;right:0;bottom:0;padding:3px 6px;font-size:11px;background:linear-gradient(transparent,rgba(0,0,0,.85));
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pic .tag{position:absolute;left:6px;top:6px;background:var(--good);color:#04120a;font:700 10px var(--mono);letter-spacing:.06em;
+    padding:2px 7px;border-radius:99px;display:none}
+  .pic.live .tag{display:block}
+  .pic .del{position:absolute;right:5px;top:5px;width:24px;height:24px;padding:0;border-radius:50%;display:none;line-height:1;font-size:14px;
+    background:rgba(0,0,0,.7);border-color:transparent}
+  .pic:hover .del{display:block} .pic .del:hover{border-color:#ff5a5a;color:#ff8a8a}
+  .empty{color:var(--dim);font-size:14px;padding:10px 0}
+</style></head>
+<body>
+<div id="hexbar" data-section="Pictures" data-key="pictures"></div>
+<main>
+  <div class="card">
+    <h2>OBS browser source</h2>
+    <p class="hint">Add this as a Browser source in OBS (1920×1080) and stretch it over the whole canvas, then put the same source in your other scenes with <b>Add Existing</b>. Move it up or down the source list to put pictures in front of or behind things (a TV frame on your set). Nothing is drawn while no picture is showing.</p>
+    <div class="url"><a id="u-overlay" target="_blank" rel="noopener"></a><button id="copy-overlay">Copy</button></div>
+  </div>
+
+  <div class="card">
+    <h2>On stream now</h2>
+    <p class="hint">Click a picture in the gallery and it is on stream, inside the box placed for the live scene. Click it again, or press Hide, to take it down.</p>
+    <div id="now"><div class="th"></div><div class="grow"><div class="nm">Nothing</div><div class="st">Click a picture below to show it</div></div>
+      <button class="danger" id="hideBtnNow" onclick="hidePic()">Hide</button></div>
+  </div>
+
+  <div class="card">
+    <h2>Gallery</h2>
+    <p class="hint">Pictures are kept in <code>media/pictures/</code>: PNG, JPG, GIF, WebP, AVIF or BMP, up to 40 MB each.</p>
+    <div id="drop">
+      <b>Drag pictures here</b> from a folder or a browser, or press <b>Ctrl+V</b> to paste a copied picture or link.
+      <div class="row">
+        <button onclick="document.getElementById('file').click()">Choose files…</button>
+        <input type="file" id="file" accept="image/*" multiple hidden>
+        <input type="text" id="link" placeholder="…or paste a picture link and press Enter" style="max-width:420px">
+        <label class="sw"><input type="checkbox" id="sod"> Show on stream as soon as it is dropped</label>
+      </div>
+    </div>
+    <div class="row"><input type="text" id="filter" placeholder="Filter by name" style="max-width:260px"><span class="grow"></span><span class="muted" id="count"></span></div>
+    <div id="grid"></div>
+  </div>
+
+  <div class="card">
+    <h2>Where pictures appear</h2>
+    <p class="hint">Drag the dashed box to move it, drag a corner to resize it. With the <b>OBS Link</b> plugin connected there is a tab per scene, over a real picture of that scene: what you place with a scene picked is for that scene only, and <b>All scenes</b> is used everywhere else.</p>
+    <div id="scene-tabs" style="display:none"></div>
+    <div id="stage"><img id="shot" alt=""><iframe id="pv"></iframe><div class="pl" id="pl"><i class="h nw"></i><i class="h ne"></i><i class="h sw"></i><i class="h se"></i></div></div>
+    <div class="row">
+      <button id="refreshBtn" onclick="loadShot()" style="display:none">Refresh the picture of the scene</button>
+      <button id="hideScBtn" onclick="toggleHidden()">Don't show pictures on this scene</button>
+      <button id="resetBtn" onclick="resetScene()">Same as all scenes</button>
+      <button onclick="fullBox()">Full screen</button>
+    </div>
+    <div class="err" id="err"></div>
+  </div>
+
+  <div class="card">
+    <h2>Look</h2>
+    <p class="hint">How a picture sits in its box and how it comes and goes.</p>
+    <div class="grid">
+      <label class="f">Fit<select id="fit"><option value="contain">Whole picture</option><option value="cover">Fill the box (edges cut off)</option></select></label>
+      <label class="f">Comes in with<select id="transition"><option value="fade">Fade</option><option value="pop">Pop</option><option value="slide">Slide up</option><option value="none">Nothing</option></select></label>
+      <label class="f">Takes itself down after (seconds, 0 = stays)<input type="number" id="auto" min="0" step="1"></label>
+    </div>
+    <div class="row">
+      <label class="sw"><input type="checkbox" id="frame"> Glow and shadow around the picture</label>
+      <span class="grow"></span><span class="muted" id="saved"></span><button class="act" onclick="saveLook()">Save</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>API</h2>
+    <p class="hint">For a bot, a Stream Deck or a script. Every address takes GET or POST.</p>
+<pre class="api" id="api"></pre>
+  </div>
+</main>
+<div id="toast"></div>
+<script src="/static/hexbar.js?v=2"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let CFG = null, PICS = [], SHOWING = '', OBSTABS = null, sel = '_default';   // sel: the scene being placed; '_default' = all scenes
+
+async function api(path, body){
+  const r = await fetch('/pictures' + path, body ? {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)} : {cache:'no-store'});
+  let j = {}; try { j = await r.json(); } catch(e){}
+  if (!r.ok || j.ok === false) { toast(j.error || ('Request failed (' + r.status + ')'), true); }
+  return j;
+}
+let tt; function toast(msg, bad){ const t = $('toast'); t.textContent = msg; t.classList.add('up');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('up'), bad ? 5000 : 2200); }
+
+// ---- gallery ----
+function renderGrid(){
+  const f = $('filter').value.trim().toLowerCase();
+  const list = f ? PICS.filter(p => p.name.toLowerCase().includes(f)) : PICS;
+  $('count').textContent = PICS.length + ' picture' + (PICS.length === 1 ? '' : 's');
+  $('grid').innerHTML = list.length ? list.map(p => `
+    <div class="pic ${p.name === SHOWING ? 'live' : ''}" data-n="${esc(p.name)}" title="${esc(p.name)} - click to ${p.name === SHOWING ? 'hide' : 'show on stream'}"
+         style="background-image:url('${p.url}')">
+      <span class="tag">ON STREAM</span><button class="del" title="Delete">×</button><div class="cap">${esc(p.name)}</div>
+    </div>`).join('') : '<div class="empty">' + (PICS.length ? 'Nothing matches.' : 'No pictures yet - drop some in.') + '</div>';
+  $('grid').querySelectorAll('.pic').forEach(el => {
+    el.onclick = e => {
+      if (e.target.classList.contains('del')) return delPic(el.dataset.n);
+      el.dataset.n === SHOWING ? hidePic() : showPic(el.dataset.n);
+    };
+  });
+  renderNow();
+}
+function renderNow(){
+  const p = PICS.find(p => p.name === SHOWING);
+  $('now').classList.toggle('live', !!SHOWING);
+  $('now').querySelector('.th').style.backgroundImage = p ? `url('${p.url}')` : 'none';
+  $('now').querySelector('.nm').textContent = SHOWING || 'Nothing';
+  $('now').querySelector('.st').textContent = SHOWING ? 'On stream - click it again or press Hide to take it down' : 'Click a picture below to show it';
+  $('hideBtnNow').style.visibility = SHOWING ? 'visible' : 'hidden';
+}
+async function loadList(){
+  const j = await api('/api/list');
+  if (!j.pictures) return;
+  const changed = JSON.stringify(j.pictures.map(p => p.name)) !== JSON.stringify(PICS.map(p => p.name)) || j.showing !== SHOWING;
+  PICS = j.pictures; SHOWING = j.showing || '';
+  if (changed) renderGrid();
+}
+async function showPic(n){ const j = await api('/api/show', {name:n}); if (j.ok){ SHOWING = j.showing; renderGrid(); } }
+async function hidePic(){ const j = await api('/api/hide', {}); if (j.ok){ SHOWING = ''; renderGrid(); } }
+async function delPic(n){
+  if (!confirmDelete(n)) return;
+  const j = await api('/api/delete', {name:n}); if (j.ok) loadList();
+}
+let armed = '', armT;
+function confirmDelete(n){   // click × twice - no browser dialogs
+  if (armed === n) { armed = ''; return true; }
+  armed = n; toast('Click × again to delete ' + n); clearTimeout(armT); armT = setTimeout(() => armed = '', 3000); return false;
+}
+
+// ---- adding pictures: drop, choose, paste, link ----
+async function uploadFiles(files){
+  files = [...files].filter(f => f && (f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(f.name)));
+  if (!files.length) return toast('Those weren\'t pictures', true);
+  const fd = new FormData(); files.forEach(f => fd.append('files', f, f.name || 'pasted.png'));
+  toast('Adding ' + files.length + ' picture' + (files.length > 1 ? 's' : '') + '…');
+  const r = await fetch('/pictures/api/upload', {method:'POST', body:fd}); const j = await r.json().catch(() => ({}));
+  if (j.errors && j.errors.length) toast(j.errors.join(' · '), true); else if (j.saved) toast('Added ' + j.saved.join(', '));
+  await loadList();
+}
+async function importUrl(url){
+  url = (url || '').trim(); if (!url) return;
+  if (url.startsWith('data:image/')) { const b = await (await fetch(url)).blob(); return uploadFiles([new File([b], 'dropped.' + (b.type.split('/')[1] || 'png'), {type:b.type})]); }
+  if (!/^https?:\/\//i.test(url)) return toast('That doesn\'t look like a link', true);
+  toast('Fetching picture…');
+  const j = await api('/api/import', {url}); if (j.ok) { toast('Added ' + j.saved.join(', ')); await loadList(); }
+}
+function urlFromDrop(dt){
+  const html = dt.getData('text/html');
+  if (html) { const m = html.match(/<img[^>]+src=["']([^"']+)["']/i); if (m) return m[1].replace(/&amp;/g, '&'); }
+  const list = dt.getData('text/uri-list'); if (list) return list.split(/\r?\n/).find(l => l && !l.startsWith('#'));
+  return dt.getData('text/plain');
+}
+let dragDepth = 0;
+addEventListener('dragenter', e => { if (e.target.closest && e.target.closest('#stage')) return; e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+addEventListener('dragleave', e => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+  const dt = e.dataTransfer;
+  if (dt.files && dt.files.length) uploadFiles(dt.files); else importUrl(urlFromDrop(dt));
+});
+addEventListener('paste', e => {
+  if (e.target.matches && e.target.matches('input[type=text],input[type=number]') && e.target.id !== 'link') return;
+  const items = [...(e.clipboardData?.items || [])];
+  const imgs = items.filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile());
+  if (imgs.length) { e.preventDefault(); return uploadFiles(imgs.map((f, k) => new File([f], f.name && f.name !== 'image.png' ? f.name : `pasted_${Date.now()}_${k}.png`, {type:f.type}))); }
+  if (e.target.id === 'link') return;
+  const txt = e.clipboardData?.getData('text'); if (txt && /^(https?:|data:image\/)/i.test(txt.trim())) { e.preventDefault(); importUrl(txt); }
+});
+$('file').onchange = () => { uploadFiles($('file').files); $('file').value = ''; };
+$('link').onkeydown = e => { if (e.key === 'Enter') { importUrl($('link').value); $('link').value = ''; } };
+$('filter').oninput = renderGrid;
+$('sod').onchange = () => api('/api/config', {show_on_drop: $('sod').checked}).then(r => { if (r.config) CFG = r.config; });
+
+// ---- placement per scene ----
+function boxFor(sc){ return (CFG.placements[sc] || CFG.placements._default); }
+function renderTabs(){ if (OBSTABS) OBSTABS.redraw(); }
+function placeBox(){
+  const b = boxFor(sel), el = $('pl');
+  Object.assign(el.style, {left:b.x+'%', top:b.y+'%', width:b.w+'%', height:b.h+'%'});
+  el.classList.toggle('hidden', !!b.hidden);
+  $('hideScBtn').textContent = b.hidden ? 'Show pictures here again' : (sel === '_default' ? 'Do not show pictures' : 'Hide pictures in this scene');
+  $('resetBtn').style.display = sel === '_default' ? 'none' : '';
+}
+function loadShot(){
+  const sc = sel === '_default' ? LIVE : sel;
+  $('shot').style.display = sc && window.HexObs ? '' : 'none';
+  if (sc && window.HexObs) $('shot').src = HexObs.shotUrl(sc);
+}
+$('shot').onerror = () => { $('shot').style.display = 'none'; };
+function select(sc){
+  sel = sc; renderTabs(); placeBox(); loadShot();
+  $('pv').src = '/pictures/overlay?preview=1&scene=' + encodeURIComponent(sc);
+  $('refreshBtn').style.display = window.HexObs ? '' : 'none';
+}
+async function savePlacement(box){
+  const r = await api('/api/config', {placement:{scene:sel, box}});
+  if (r.config) CFG = r.config; renderTabs(); placeBox();
+}
+function toggleHidden(){ const b = {...boxFor(sel)}; b.hidden = !b.hidden; savePlacement(b); }
+function resetScene(){ if (sel !== '_default') savePlacement(null); }
+function fullBox(){ savePlacement({x:0, y:0, w:100, h:100, hidden: !!boxFor(sel).hidden}); }
+(function(){
+  const el = $('pl'), stage = $('stage'); let mode = null, start = null, b0 = null;
+  const pct = e => { const r = stage.getBoundingClientRect(); return {x:(e.clientX-r.left)/r.width*100, y:(e.clientY-r.top)/r.height*100}; };
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId);
+    mode = e.target.classList.contains('h') ? e.target.classList[1] : 'move';
+    start = pct(e); b0 = {...boxFor(sel)};
+  });
+  el.addEventListener('pointermove', e => {
+    if (!mode) return;
+    const p = pct(e), dx = p.x - start.x, dy = p.y - start.y, b = {...b0};
+    if (mode === 'move'){ b.x = b0.x + dx; b.y = b0.y + dy; }
+    else {
+      if (mode.includes('w')){ b.x = b0.x + dx; b.w = b0.w - dx; }
+      if (mode.includes('e')){ b.w = b0.w + dx; }
+      if (mode.includes('n')){ b.y = b0.y + dy; b.h = b0.h - dy; }
+      if (mode.includes('s')){ b.h = b0.h + dy; }
+    }
+    b.w = Math.max(5, Math.min(100, b.w)); b.h = Math.max(5, Math.min(100, b.h));
+    b.x = Math.max(0, Math.min(100 - b.w, b.x)); b.y = Math.max(0, Math.min(100 - b.h, b.y));
+    CFG.placements[sel] = b; placeBox();
+  });
+  el.addEventListener('pointerup', () => { if (!mode) return; mode = null; savePlacement(CFG.placements[sel]); });
+})();
+
+// ---- look ----
+function fillLook(){
+  $('fit').value = CFG.fit; $('transition').value = CFG.transition; $('auto').value = CFG.auto_hide;
+  $('frame').checked = !!CFG.frame; $('sod').checked = !!CFG.show_on_drop;
+}
+async function saveLook(){
+  const r = await api('/api/config', {fit:$('fit').value, transition:$('transition').value, auto_hide:+$('auto').value || 0, frame:$('frame').checked});
+  if (r.config) { CFG = r.config; $('saved').textContent = 'Saved'; setTimeout(() => $('saved').textContent = '', 2000); }
+}
+
+const OVERLAY_URL = location.origin + '/pictures/overlay';
+$('u-overlay').textContent = OVERLAY_URL; $('u-overlay').href = OVERLAY_URL;
+$('api').textContent = [
+  'curl "' + location.origin + '/pictures/api/show?name=cat.png"              # show a picture from the gallery',
+  'curl "' + location.origin + '/pictures/api/show?name=cat.png&seconds=10"   # ... and take it down after 10 seconds',
+  'curl "' + location.origin + '/pictures/api/show?url=https://example.com/a.png"   # bring one in from the web and show it',
+  'curl "' + location.origin + '/pictures/api/hide"                           # take it down',
+  'curl "' + location.origin + '/pictures/api/list"                           # the gallery and what is showing',
+].join('\n');
+$('copy-overlay').onclick = () => {
+  const done = () => { $('copy-overlay').textContent = 'Copied'; setTimeout(() => $('copy-overlay').textContent = 'Copy', 1500); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(OVERLAY_URL).then(done, fallback); else fallback();
+  function fallback(){ const t = document.createElement('textarea'); t.value = OVERLAY_URL; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); done(); } catch(e){} t.remove(); }
+};
+
+async function init(){
+  CFG = await api('/api/config'); fillLook();
+  await loadList(); renderGrid();
+  select('_default');
+}
+init();
+setInterval(loadList, 1500);   // picks up shows/hides from bots and auto-hide
+// the scene tabs come from OBS Link (the same ones Captions, Chips and Ticker use); without it there is one place for every scene
+let LIVE = '';
+(function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once: true}); })(function(){
+  OBSTABS = HexObs.sceneTabs($('scene-tabs'), {
+    has: sc => !!(CFG && CFG.placements[sc]),
+    onPick: sc => select(sc || '_default')
+  });
+  const live = () => HexObs.status().then(st => { const was = LIVE; LIVE = (st && st.scene) || ''; if (LIVE !== was && sel === '_default') loadShot(); }).catch(() => {});
+  $('refreshBtn').style.display = '';
+  live(); setInterval(live, 4000);
+});
+</script>
+</body></html>

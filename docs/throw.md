@@ -20,7 +20,7 @@ Pick one in the tab (`target` in the settings):
 
 For a spot, click or drag in the tab's preview to put the crosshair on yourself. **Show the crosshair in OBS too** draws it on stream while you line it up; switch it off afterwards.
 
-For a Hexcast avatar you do not need the Throw source: the Avatars plugin (1.13 or newer) draws the objects on the avatar's overlay, where it knows exactly where the head is.
+For a Hexcast avatar you do not need the Throw source: the Avatars plugin (1.13 or newer) draws the objects on the avatar's overlay, where it knows exactly where the head is. What is thrown and how (objects, size, speed, knock, sound) comes from the Throw tab; the avatar's own **Throw** tab in Avatars is only for a bot that calls the avatar directly, and just its **Aimed at** setting applies to these throws.
 
 ## VTube Studio
 

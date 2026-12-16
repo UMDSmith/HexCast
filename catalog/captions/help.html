@@ -22,6 +22,7 @@
     <tr><td>GET|POST /captions/api/config</td><td>the settings: merge-and-save any subset of keys</td></tr>
     <tr><td>GET /captions/api/status</td><td>overlays connected, the prompt that is up, the queue, the caption</td></tr>
   </table>
+  <p class="hint"><b>A place per OBS scene.</b> With the <b>OBS Link</b> plugin connected, scene tabs appear above the preview: pick a scene and what you place is for that scene only (where each part sits, its size, and whether it is shown). The overlay follows OBS when you switch scenes.</p>
   <pre>curl "http://localhost:4747/captions/api/now?text=Tell%20me%20a%20joke&amp;user=SomeViewer&amp;queue=4"
 curl -X POST http://localhost:4747/captions/api/say -H "Content-Type: application/json" -d '{"text": "Why did the chicken...", "duration": 6.2}'
 curl "http://localhost:4747/captions/api/done?sub=1"</pre>

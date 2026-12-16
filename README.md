@@ -53,6 +53,10 @@ the **+** inside the Games tab. See [docs/plugins.md](docs/plugins.md).
 
 Everything runs on your own machine and streams to OBS over your LAN.
 
+**New here?** [Start here: the easy setup](docs/getting_started.md) says what to
+install first (OBS Link, so Hexcast can add its own sources to OBS) and which
+plugins suit which kind of stream.
+
 ### 🔊 Soundboard (the core)
 
 **What it does.** Trigger audio and video clips into your stream with a click.
@@ -451,6 +455,40 @@ the bot says it is done), and **the queue**: how many messages are waiting.
 The bot sends them with plain calls; with the Avatars plugin, the `text` sent
 with an avatar's `speak` is captioned by itself. Each part is placed and
 styled on its own. Details: [docs/captions.md](docs/captions.md).
+
+### 🔗 OBS Link *(plugin, by JocTeev)*
+
+**What it does.** One connection from Hexcast to OBS, and the easy way to set
+Hexcast up: every plugin tab gets an **Add to OBS** button that makes the
+Browser source in OBS for you and puts it in the scenes you pick. Captions,
+Chips, Ticker, Pictures and Net Dive can then keep a **different place in
+every scene** and follow OBS when you switch. You set the OBS password once.
+Install it first: [docs/getting_started.md](docs/getting_started.md). Made by
+[JocTeev](https://www.twitch.tv/jocteev). Details: [docs/obs_link.md](docs/obs_link.md).
+
+### 🖼️ Pictures *(plugin, by JocTeev)*
+
+**What it does.** Puts a picture on stream without showing a whole monitor.
+Drag pictures onto the tab (or paste one, or a link), click one, and it shows
+inside a box you placed: a TV on your set, a corner of the screen. With OBS
+Link the box is placed per scene over a real picture of that scene. A bot can
+show one too (`/pictures/api/show?name=cat.png&seconds=10`). Made by
+[JocTeev](https://www.twitch.tv/jocteev). Details: [docs/pictures.md](docs/pictures.md).
+
+### 🛰️ Net Dive *(plugin, by JocTeev)*
+
+**What it does.** A badge that shows while your AI co-host or bot looks
+something up (a web search, a page, a video), so viewers see why there is a
+pause. The bot calls `/net-dive/api/start` and `/net-dive/api/stop`; the badge
+is placed per OBS scene with OBS Link. Made by [JocTeev](https://www.twitch.tv/jocteev). Details:
+[docs/net_dive.md](docs/net_dive.md).
+
+### 🔴 Live Now *(plugin, by JocTeev)*
+
+**What it does.** Keeps a Ticker feed of the channels on your list that are
+live on Twitch right now. A channel appears when it goes live and drops off
+when it ends. Uses the Twitch sign-in you already have. Made by [JocTeev](https://www.twitch.tv/jocteev).
+Details: [docs/live_now.md](docs/live_now.md).
 
 ### 🏷️ Chips *(plugin)*
 
@@ -889,6 +927,18 @@ GET|POST /captions/api/done                               → it comes off   · 
 GET|POST /captions/api/clear · reset · config   ·   GET /captions/api/status
 ```
 
+**Pictures**, **Net Dive**, **OBS Link**, **Live Now** (details in [docs/pictures.md](docs/pictures.md#api), [docs/net_dive.md](docs/net_dive.md#api), [docs/obs_link.md](docs/obs_link.md#api), [docs/live_now.md](docs/live_now.md#api)):
+
+```
+GET|POST /pictures/api/show?name=cat.png&seconds=10   → a picture on stream (url=https://... brings one in from the web)
+GET|POST /pictures/api/hide · list · delete?name=… · import?url=… · config   ·   GET /pictures/api/status
+GET|POST /net-dive/api/start?kind=web&query=...       → the "looking it up" badge goes up; answers an id
+GET|POST /net-dive/api/stop?id=...                    → that lookup is done (no id: all)   ·   test · config · status
+GET      /obs-link/api/status · scenes · screenshot?scene=…   ·   POST /obs-link/api/config · test
+POST     /obs-link/api/source  {"name": "Hexcast chips", "url": "http://localhost:4747/chips/overlay", "scenes": "all"}   → make the Browser source in OBS
+GET      /live-now/api/status   ·   POST /live-now/api/config · check
+```
+
 **Throw** (`/throw/api/…`; the full list is in [docs/throw.md](docs/throw.md#api)):
 
 ```
@@ -1012,7 +1062,8 @@ only marks that the clips from before that existed have been given their old def
 
 - **Repository & downloads:** <https://github.com/UMDSmith/hexcast>
 - **Plugins:** [how plugins work & how to write one](docs/plugins.md)
-- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md) · [Captions](docs/captions.md)
+- **Start here:** [the easy setup, and what to install first](docs/getting_started.md)
+- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md) · [Captions](docs/captions.md) · [OBS Link](docs/obs_link.md) · [Pictures](docs/pictures.md) · [Net Dive](docs/net_dive.md) · [Live Now](docs/live_now.md)
 - **License:** MIT — see [LICENSE](LICENSE)
 
 <p align="center">

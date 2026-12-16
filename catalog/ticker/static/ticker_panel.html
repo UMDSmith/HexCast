@@ -155,6 +155,10 @@
       <label class="f">Angle (°)<input type="number" id="g-a" min="-180" max="180" step="1"></label>
       <label class="f">Glide (sec)<input type="number" id="g-glide" min="0" max="10" step="0.1"></label>
     </div>
+    <div id="scene-tabs" style="display:none"></div>
+    <p class="hint" id="scene-note" hidden>The spot, size and angle set now are for <b id="scene-name"></b> only. The look and the lines are the same in every scene.
+      <button type="button" class="sec sm" id="sc-hide">Hide this ticker in this scene</button>
+      <button type="button" class="sec sm" id="sc-same">Same as all scenes</button></p>
     <div id="pl-stage">
       <iframe id="preview" title="Ticker preview"></iframe>
       <div class="pl-box" id="pl-box"><span class="tag">Ticker</span><i class="h nw"></i><i class="h ne"></i><i class="h sw"></i><i class="h se"></i></div>
@@ -439,7 +443,31 @@ var PRESETS = {
 };
 
 // ---- tickers: pick one, load / collect / live apply -----------------------
-function tk(name){ return TKS.filter(function(t){ return t.name === name; })[0] || null; }
+var SC = {}, SCENE = '', LIVE = '', OBSTABS = null, SCENE_KEYS = ['box_x', 'box_y', 'box_w', 'box_h', 'angle'];   // a place per OBS scene (OBS Link)
+function ownIn(name){ return (SCENE && SC[SCENE] && SC[SCENE][name]) || null; }
+function tk(name){
+  var t = TKS.filter(function(t){ return t.name === name; })[0] || null, own = t && ownIn(name), o, k;
+  if(!own) return t;
+  o = {}; for(k in t) o[k] = t[k];
+  SCENE_KEYS.forEach(function(k){ if(k in own) o[k] = own[k]; });
+  return o;
+}
+function renderScene(){
+  $('scene-note').hidden = !SCENE; $('scene-name').textContent = SCENE;
+  var own = SEL && ownIn(SEL);
+  $('sc-same').disabled = !own;
+  $('sc-hide').textContent = own && own.visible === false ? 'Show this ticker in this scene' : 'Hide this ticker in this scene';
+}
+async function pickScene(scene){
+  if(_applyT) await applyNow();
+  SCENE = scene;
+  if(SEL && tk(SEL)) loadConfig(tk(SEL));
+  renderScene();
+  $('preview').src = '/ticker/overlay?preview=1' + (scene ? '&scene=' + encodeURIComponent(scene) : '');
+  var shot = scene || LIVE, st = $('pl-stage');
+  if(shot && window.HexObs){ st.style.backgroundImage = 'url("' + HexObs.shotUrl(shot) + '")'; st.style.backgroundSize = 'cover'; }
+  else st.style.backgroundImage = '';
+}
 function loadConfig(cfg){
   CFG = cfg;
   ALL_FIELDS.forEach(function(f){ setField(f[0], f[2], cfg[f[0]]); });
@@ -465,7 +493,15 @@ function applySoon(){
 async function applyNow(){
   clearTimeout(_applyT); _applyT = null;
   if(!SEL) return;
-  try{ var d = await api('/ticker/api/ticker/' + SEL, collectConfig()); CFG = d.ticker; }
+  try{
+    var all = collectConfig();
+    if(SCENE){                                   // the spot is this scene's own; the rest is the ticker's, in every scene
+      var own = {scene: SCENE, ticker: SEL};
+      SCENE_KEYS.forEach(function(k){ own[k] = all[k]; delete all[k]; });
+      await api('/ticker/api/config', own);
+    }
+    var d = await api('/ticker/api/ticker/' + SEL, all); CFG = d.ticker;
+  }
   catch(e){ toast('Save failed: ' + e.message); }
 }
 function reflectVisible(on){
@@ -514,12 +550,15 @@ async function selectTicker(name){
   if(t) loadConfig(t);
   renderTabs();
 }
-function onTickers(list){
+function onTickers(list, m){
   TKS = list || [];
+  if(m){ SC = m.scenes || {}; LIVE = m.scene || ''; }
   if(!SEL || !tk(SEL)){ SEL = TKS.length ? TKS[0].name : null; if(SEL) loadConfig(tk(SEL)); }
   else if(!busy()) loadConfig(tk(SEL));
   else reflectVisible(tk(SEL).visible);
   renderTabs();
+  renderScene();
+  if(OBSTABS) OBSTABS.redraw();
 }
 
 // ---- feeds ---------------------------------------------------------------
@@ -856,7 +895,7 @@ function connect(){
   var ws = new WebSocket(proto + '://' + location.host + '/ticker/ws/panel');
   ws.onmessage = function(e){
     var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
-    if(m.type === 'config') onTickers(m.tickers);
+    if(m.type === 'config') onTickers(m.tickers, m);
     else if(m.type === 'feeds') onFeeds(m.feeds);
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };
@@ -942,6 +981,20 @@ $('copy-one').onclick = function(){ copyText($('u-one').href); };
 $('u-overlay').textContent = ORIGIN + '/ticker/overlay';
 $('u-overlay').href = ORIGIN + '/ticker/overlay';
 $('preview').src = '/ticker/overlay?preview=1';
+$('sc-hide').onclick = function(){
+  if(!SEL || !SCENE) return;
+  var own = ownIn(SEL);
+  api('/ticker/api/config', {scene: SCENE, ticker: SEL, visible: !!(own && own.visible === false)}).catch(function(e){ toast(e.message); });
+};
+$('sc-same').onclick = function(){
+  if(SEL && SCENE) api('/ticker/api/config', {scene: SCENE, ticker: SEL, reset: true}).catch(function(e){ toast(e.message); });
+};
+(function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once: true}); })(function(){   // only with OBS Link
+  OBSTABS = HexObs.sceneTabs($('scene-tabs'), {
+    has: function(sc){ return !!SC[sc] && Object.keys(SC[sc]).length > 0; },
+    onPick: pickScene
+  });
+});
 renderApi();
 
 fetch('/ticker/api/tickers').then(function(r){ return r.json(); }).then(function(d){ if(!TKS.length) onTickers(d.tickers); });

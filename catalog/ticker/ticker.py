@@ -229,7 +229,58 @@ def load_config() -> list[dict]:
 
 
 def save_config() -> None:
-    CONFIG_PATH.write_text(json.dumps({"tickers": TICKERS}, indent=2), encoding="utf-8")
+    state: dict = {"tickers": TICKERS}
+    if SCENES:
+        state["scenes"] = SCENES
+    CONFIG_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+# A place per OBS scene (with the OBS Link plugin): in a scene a ticker can sit somewhere else, be turned
+# another way, or not be shown. scene name -> {ticker name -> {any of SCENE_KEYS}}. Everything else about a
+# ticker is the same in every scene.
+SCENE_KEYS = ("box_x", "box_y", "box_w", "box_h", "angle", "visible")
+MAX_SCENES = 100
+LIVE_SCENE = ""                    # the scene that is live in OBS, as OBS Link last said
+
+
+def _clean_scenes(raw: Any) -> dict:
+    out: dict[str, dict] = {}
+    for scene, per in (raw.items() if isinstance(raw, dict) else []):
+        keep: dict[str, dict] = {}
+        for name, over in (per.items() if isinstance(per, dict) else []):
+            n = _norm_name(name)
+            if n and isinstance(over, dict):
+                clean = _clean_config(_deep_merge(DEFAULT_CONFIG, over))
+                own = {k: clean[k] for k in SCENE_KEYS if k in over}
+                if own:
+                    keep[n] = own
+        if keep and str(scene):
+            out[str(scene)[:200]] = keep
+    return dict(list(out.items())[-MAX_SCENES:])
+
+
+def load_scenes() -> dict:
+    try:
+        return _clean_scenes(json.loads(CONFIG_PATH.read_text(encoding="utf-8")).get("scenes"))
+    except Exception:
+        return {}
+
+
+def tickers_in(scene: str | None) -> list[dict]:
+    """The tickers as they are in `scene`."""
+    own = SCENES.get(scene or "")
+    if not own:
+        return TICKERS
+    return [{**t, **own.get(t["name"], {})} for t in TICKERS]
+
+
+def _obs_scene() -> str:
+    try:
+        from hexcast_core import running_plugin
+        link = running_plugin("obs_link")
+        return str(link.scene() or "") if link and hasattr(link, "scene") else ""
+    except Exception:
+        return ""
 
 
 def _ticker(name: Any) -> dict | None:
@@ -244,6 +295,7 @@ def _ticker(name: Any) -> dict | None:
 
 
 TICKERS: list[dict] = load_config()
+SCENES: dict[str, dict] = load_scenes()
 
 
 # --------------------------------------------------------------------------
@@ -580,6 +632,7 @@ class Hub:
         self.overlay: set[WebSocket] = set()
         self.preview: set[WebSocket] = set()   # the panel's embedded preview (not counted)
         self.panel: set[WebSocket] = set()
+        self.fixed: dict[WebSocket, str] = {}  # overlays opened with ?scene=: they do not follow OBS
 
     def overlay_count(self) -> int:
         return len(self.overlay - self.preview)
@@ -596,9 +649,12 @@ class Hub:
             group.discard(ws)
 
     async def broadcast_config(self) -> None:
-        msg = {"type": "config", "tickers": TICKERS}
-        await self._send(self.overlay, msg)
-        await self._send(self.panel, msg)
+        for ws in list(self.overlay):            # each overlay gets the tickers as they are in its scene
+            try:
+                await ws_send(ws, json.dumps({"type": "config", "tickers": tickers_in(self.fixed.get(ws, LIVE_SCENE))}))
+            except Exception:
+                self.overlay.discard(ws)
+        await self._send(self.panel, _panel_config())
 
     async def broadcast_feeds(self) -> None:
         await self._send(self.overlay, {"type": "feeds", "feeds": render_feeds()})
@@ -606,6 +662,22 @@ class Hub:
 
 
 HUB = Hub()
+
+
+def _panel_config() -> dict:
+    return {"type": "config", "tickers": TICKERS, "scenes": SCENES, "scene": LIVE_SCENE}
+
+
+async def scene_changed(scene: str) -> None:
+    """OBS switched scene (the OBS Link plugin says so)."""
+    global LIVE_SCENE
+    scene = str(scene or "")
+    if scene == LIVE_SCENE:
+        return
+    differs = bool(SCENES.get(LIVE_SCENE) or SCENES.get(scene))
+    LIVE_SCENE = scene
+    if differs:
+        await HUB.broadcast_config()
 
 
 async def _changed() -> None:
@@ -872,6 +944,7 @@ async def api_status():
         "hidden": sum(1 for f in FEEDS for it in f["items"] if it.get("hidden")),
         "scrolling": [f["name"] for f in rendered],
         "tickers": [{"name": t["name"], "visible": t["visible"], "items": per[t["name"]]} for t in TICKERS],
+        "scene": LIVE_SCENE,
     }
 
 
@@ -905,6 +978,19 @@ async def api_set_config(request: Request):
     t = _ticker(name)
     if not t:
         return _no_ticker(name)
+    scene = str(request.query_params.get("scene") or incoming.get("scene") or "")[:200]
+    if scene:              # this scene only: {"scene": "Gaming", "ticker": "main", "box_y": 0} ("reset": true: none of its own)
+        global SCENES
+        per = dict(SCENES.get(scene, {}))
+        own = {} if _truthy(incoming.get("reset"), False) else {**per.get(t["name"], {}), **{k: incoming[k] for k in SCENE_KEYS if k in incoming}}
+        per.pop(t["name"], None)
+        if own:
+            per[t["name"]] = own
+        rest = {k: v for k, v in SCENES.items() if k != scene}
+        SCENES = _clean_scenes({**rest, **({scene: per} if per else {})})
+        await _config_changed()
+        return {"ok": True, "scene": scene, "config": next(x for x in tickers_in(scene) if x["name"] == t["name"]),
+                "own": SCENES.get(scene, {}).get(t["name"], {})}
     t = _set_ticker(t, incoming)
     await _config_changed()
     return {"ok": True, "config": t}
@@ -1374,8 +1460,10 @@ async def ws_overlay(ws: WebSocket):
     HUB.overlay.add(ws)
     if ws.query_params.get("preview") == "1":
         HUB.preview.add(ws)
+    if "scene" in ws.query_params:
+        HUB.fixed[ws] = ws.query_params["scene"]
     try:
-        await ws.send_text(json.dumps({"type": "config", "tickers": TICKERS}))
+        await ws.send_text(json.dumps({"type": "config", "tickers": tickers_in(HUB.fixed.get(ws, LIVE_SCENE))}))
         await ws.send_text(json.dumps({"type": "feeds", "feeds": render_feeds()}))
         while True:
             await ws.receive_text()
@@ -1384,6 +1472,7 @@ async def ws_overlay(ws: WebSocket):
     finally:
         HUB.overlay.discard(ws)
         HUB.preview.discard(ws)
+        HUB.fixed.pop(ws, None)
 
 
 @router.websocket("/ws/panel")
@@ -1392,7 +1481,7 @@ async def ws_panel(ws: WebSocket):
     ensure_started()
     HUB.panel.add(ws)
     try:
-        await ws.send_text(json.dumps({"type": "config", "tickers": TICKERS}))
+        await ws.send_text(json.dumps(_panel_config()))
         await ws.send_text(json.dumps({"type": "feeds", "feeds": [_public_feed(f) for f in FEEDS]}))
         while True:
             await ws.receive_text()
@@ -1408,8 +1497,9 @@ async def ws_panel(ws: WebSocket):
 
 def attach_ticker(app, port: int = 4747) -> None:
     """Mount the Ticker routes onto an existing FastAPI app."""
-    global _PORT, _APP
+    global _PORT, _APP, LIVE_SCENE
     _PORT = port
+    LIVE_SCENE = _obs_scene()
     _APP = app
     app.include_router(router)
     print(f"  Ticker panel:        http://localhost:{port}/ticker", flush=True)

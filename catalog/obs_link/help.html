@@ -1,0 +1,39 @@
+<section id="obs_link">
+<div class="card">
+  <h2>OBS Link <span class="tag">/obs-link</span></h2>
+  <p class="hint">One connection from Hexcast to OBS, shared by every plugin that needs it. A plugin that places
+    something per scene (a picture box, a badge) asks OBS Link which scene is live, so you set the OBS address and
+    password in one place only. It uses OBS's built-in remote control (obs-websocket v5, in OBS 28 and later).</p>
+  <p class="hint"><b>Set up:</b> in OBS open <code>Tools &gt; WebSocket Server Settings</code>, tick
+    <code>Enable WebSocket server</code>, press <code>Show Connect Info</code> and copy the password. Paste it on
+    the <b>OBS Link</b> tab and press <b>Save and connect</b>. The dot in the top bar is green while OBS answers.
+    When OBS is closed nothing breaks: plugins use their default placement and the link comes back within 10 seconds of OBS starting.</p>
+  <p class="hint"><b>Add to OBS.</b> While OBS Link runs, every plugin tab has an <b>Add to OBS</b> button next to its OBS
+    address. Press it and pick the scenes: the Browser source is made at 1920&times;1080 on top of the scene, kept running
+    when hidden, and shared by the scenes you add it to. Nothing is ever removed from OBS. The Soundboard's own source is on
+    the OBS Link tab.</p>
+  <p class="hint"><b>A place per scene.</b> Captions, Chips, Ticker, Pictures and Net Dive show scene tabs above their
+    preview: what you place with a scene picked is used while that scene is live, and the overlay follows OBS within a second.</p>
+  <table class="api">
+    <tr><td>GET /obs-link/api/status</td><td><code>connected</code>, the live <code>scene</code>, the last <code>error</code>, and the address. The password is never sent back.</td></tr>
+    <tr><td>GET /obs-link/api/scenes</td><td>the scene names and which one is live</td></tr>
+    <tr><td>GET /obs-link/api/screenshot?scene=…&amp;width=960</td><td>a picture of a scene as a <code>data:</code> URL (the live scene when <code>scene</code> is left out)</td></tr>
+    <tr><td>POST /obs-link/api/config</td><td><code>{"host": "localhost", "port": 4455, "password": "…"}</code>. A password that is not sent is kept.</td></tr>
+    <tr><td>GET /obs-link/api/source?name=…</td><td>which scenes hold the Browser source with that name</td></tr>
+    <tr><td>POST /obs-link/api/source</td><td><code>{"name": "Hexcast chips", "url": "http://localhost:4747/chips/overlay", "scenes": ["Talk"]}</code>: make the source and put it in those scenes (<code>"all"</code>: every scene; none: the live one)</td></tr>
+    <tr><td>POST /obs-link/api/test</td><td>connect again and ask OBS for its version</td></tr>
+  </table>
+  <p class="hint"><b>For plugin authors.</b> Reach the connection from your plugin and work without it when it
+    is not installed:</p>
+  <pre>link = ctx.plugin("obs_link")
+obs = getattr(link, "OBSC", None) if link else None
+scene = await obs.current_scene() if obs else ""      # "" when OBS cannot be reached
+names = await obs.scenes() if obs else []
+ok, data = await obs.req("GetSceneItemId", {"sceneName": scene, "sourceName": "Camera"})</pre>
+  <p class="hint">No call raises: one that cannot reach OBS answers <code>""</code>, <code>[]</code> or
+    <code>(False, {})</code>, and the reason is in <code>obs.last_error</code>. Settings are kept in
+    <code>config/obs_link.json</code>; the password can come from the environment variable
+    <code>OBS_WS_PASSWORD</code> instead.</p>
+  <p class="hint">Made by <a href="https://www.twitch.tv/jocteev" target="_blank" rel="noopener">JocTeev</a>.</p>
+</div>
+</section>

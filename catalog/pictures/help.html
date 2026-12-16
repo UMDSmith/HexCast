@@ -1,0 +1,26 @@
+<section id="pictures">
+<div class="card">
+  <h2>Pictures <span class="tag">/pictures</span></h2>
+  <p class="hint">Put a picture on stream without showing a whole monitor. Drop image files on the
+    <b>Pictures</b> tab (or drag one from a browser, or paste a copied image), then click one to show it. It
+    appears inside a box you place: a TV on your set, a corner of the screen. Pictures are kept in
+    <code>media/pictures/</code>.</p>
+  <p class="hint"><b>Set up:</b> add ONE Browser source in OBS, <code>http://localhost:4747/pictures/overlay</code>,
+    1920×1080, and add that same source to every scene (Add Existing). On the tab, drag the box to where pictures
+    go. With the <b>OBS Link</b> plugin installed you place the box per scene over a live picture of that scene,
+    or hide it in a scene; without OBS Link one placement is used everywhere.</p>
+  <table class="api">
+    <tr><td>GET|POST /pictures/api/show?name=cat.png</td><td>show a picture from the gallery; <code>seconds=10</code> takes it down again by itself</td></tr>
+    <tr><td>GET|POST /pictures/api/show?url=https://…</td><td>bring an image in from the web and show it</td></tr>
+    <tr><td>GET|POST /pictures/api/import?url=https://…</td><td>bring it in without showing it (<code>show=1</code> shows it)</td></tr>
+    <tr><td>GET|POST /pictures/api/hide</td><td>take the picture down</td></tr>
+    <tr><td>GET /pictures/api/list</td><td>the gallery and what is showing</td></tr>
+    <tr><td>GET|POST /pictures/api/delete?name=cat.png</td><td>remove a picture from the gallery</td></tr>
+    <tr><td>GET|POST /pictures/api/config</td><td><code>fit</code> (contain | cover), <code>transition</code> (fade | pop | slide | none), <code>auto_hide</code> seconds, <code>frame</code>, <code>show_on_drop</code>; one box at a time: <code>{"placement": {"scene": "Talk", "box": {"x": 25, "y": 15, "w": 50, "h": 60}}}</code> in % of the stage (<code>"hidden": true</code> hides it in that scene, <code>"box": null</code> resets it)</td></tr>
+  </table>
+  <pre>curl "http://localhost:4747/pictures/api/show?name=cat.png&amp;seconds=15"
+curl "http://localhost:4747/pictures/api/hide"</pre>
+  <p class="hint">Settings are kept in <code>config/pictures.json</code>.</p>
+  <p class="hint">Made by <a href="https://www.twitch.tv/jocteev" target="_blank" rel="noopener">JocTeev</a>.</p>
+</div>
+</section>

@@ -165,7 +165,7 @@ function captionEnd(m){
 /* ---- the socket */
 var ws = null, backoff = 500;
 function connect(){
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/captions/ws/overlay' + (PREVIEW ? '?preview=1' : ''));
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/captions/ws/overlay' + (function(){ var p = []; if(PREVIEW) p.push('preview=1'); if(q.has('scene')) p.push('scene=' + encodeURIComponent(q.get('scene'))); return p.length ? '?' + p.join('&') : ''; })());
   ws.onopen = function(){ backoff = 500; };
   ws.onmessage = function(e){
     var m; try { m = JSON.parse(e.data); } catch(err){ return; }

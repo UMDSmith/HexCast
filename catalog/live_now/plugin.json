@@ -1,0 +1,36 @@
+{
+  "id": "live_now",
+  "name": "Live Now",
+  "version": "1.1.0",
+  "api": 1,
+  "description": "Watches a list of Twitch channels and keeps a Ticker feed of the ones that are live right now. A channel appears when it goes live and drops off when it ends. Uses the Twitch sign-in and writes to the Ticker plugin.",
+  "icon": "🔴",
+  "color": "#ff3b5c",
+  "category": "Overlays",
+  "author": "JocTeev",
+  "homepage": "https://www.twitch.tv/jocteev",
+  "recommends": [
+    "ticker"
+  ],
+  "nav": {
+    "label": "Live Now",
+    "href": "/live-now",
+    "key": "live_now",
+    "order": 85,
+    "status_url": "/live-now/api/status",
+    "status_js": "nav.js"
+  },
+  "order": 85,
+  "help": {
+    "file": "help.html",
+    "toc": [
+      {
+        "id": "live_now",
+        "label": "Live Now"
+      }
+    ]
+  },
+  "requires": [
+    "twitch_core"
+  ]
+}

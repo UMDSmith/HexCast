@@ -1,0 +1,166 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/hexcast.png">
+<link rel="stylesheet" href="/static/hexbar.css?v=2">
+<title>HexCast - OBS Link</title>
+<style>
+  :root{
+    --bg:var(--hb-bg); --panel:var(--hb-panel); --line:var(--hb-line); --ink:var(--hb-ink);
+    --dim:var(--hb-dim); --accent:var(--hb-accent); --good:var(--hb-good); --warn:var(--hb-warn);
+    --mono:var(--hb-mono);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.5 'Segoe UI',system-ui,-apple-system,sans-serif;}
+  main{padding:18px 22px 60px;max-width:1180px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h2{margin:0 0 4px;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+  .card p.hint{margin:0 0 14px;color:var(--dim);font-size:13px}
+  .card p.hint a{color:var(--ink)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+  label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
+          letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  input,select,textarea{background:#08080c;border:1px solid var(--line);color:var(--ink);
+        border-radius:8px;padding:9px 10px;font:14px/1.3 inherit;width:100%}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  input[type=color]{padding:3px;height:38px;cursor:pointer}
+  label.sw{display:flex;flex-direction:row;align-items:center;gap:9px;font-size:14px;color:var(--ink)}
+  label.sw input{width:auto}
+  button{background:#1c1c25;color:var(--ink);border:1px solid var(--line);border-radius:9px;
+         padding:9px 14px;font:600 13px inherit;cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button.act{background:var(--accent);color:#fff;border:0;padding:10px 16px;font:700 14px inherit}
+  button.act:hover{filter:brightness(1.12)}
+  button.danger:hover{border-color:#ff5a5a;color:#ff8a8a}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  .grow{flex:1}
+  .url{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .url a{flex:1;background:#08080c;border:1px solid var(--line);border-radius:8px;
+         padding:9px 11px;font:13px var(--mono);color:var(--good);overflow:auto;white-space:nowrap;
+         text-decoration:none}
+  .url a:hover{border-color:var(--accent);text-decoration:underline}
+  .pill{font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;
+        border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .pill.on{color:var(--good);border-color:var(--good)}
+  .pill.warn{color:var(--warn);border-color:var(--warn)}
+  .muted{color:var(--dim);font-size:13px}
+  .err{color:var(--warn);font-size:13px;margin-top:10px}
+  .err:empty{display:none}
+  code{font:12.5px var(--mono);background:#08080c;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  pre.api{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:12px;margin:0;
+          font:12.5px/1.55 var(--mono);color:#cfd3ff;overflow:auto;white-space:pre}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:var(--accent);
+         color:#fff;padding:11px 20px;border-radius:99px;font-weight:700;font-size:14px;
+         transition:transform .25s ease;z-index:60;max-width:80vw}
+  #toast.up{transform:translate(-50%,0)}
+
+  .state{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 2px}
+  ol{margin:14px 0 0 18px;padding:0;color:var(--dim);font-size:13px}
+  .scenes{display:flex;flex-wrap:wrap;gap:6px}
+  .scene{padding:6px 11px;border:1px solid var(--line);border-radius:9px;font:600 12px inherit;cursor:pointer;background:#1c1c25}
+  .scene:hover{border-color:var(--accent)}
+  .scene.live{border-color:var(--good);color:var(--good)} .scene.sel{background:var(--accent);border-color:var(--accent);color:#fff}
+  #shot{display:block;width:100%;max-width:960px;border-radius:8px;border:1px solid var(--line);margin-top:12px;background:#000;min-height:60px}
+</style></head>
+<body>
+<div id="hexbar" data-section="OBS Link" data-key="obs_link"></div>
+<main>
+  <div class="card">
+    <h2>Connection</h2>
+    <p class="hint">One connection from Hexcast to OBS. Plugins that place things per scene (Pictures, Net Dive) use it to see which scene is live, so the OBS password is set here only.</p>
+    <div class="state"><span class="pill" id="dot">checking</span><span id="state"></span></div>
+    <div class="err" id="err"></div>
+    <div class="row" style="align-items:flex-end">
+      <label class="f" style="flex:1 1 260px">OBS computer (localhost when OBS runs on this PC)<input id="host"></label>
+      <label class="f" style="flex:0 0 130px">Port<input id="port" type="number" min="1" max="65535"></label>
+      <label class="f" style="flex:1 1 260px"><span>Password <span id="pwnote" style="text-transform:none;letter-spacing:0;font-weight:400"></span></span><input id="password" type="password" autocomplete="new-password" placeholder="leave empty to keep the saved one"></label>
+    </div>
+    <div class="row">
+      <button class="act" onclick="save()">Save and connect</button>
+      <button onclick="test()">Test</button>
+      <span class="muted" id="saved"></span>
+    </div>
+    <ol>
+      <li>In OBS open <code>Tools &gt; WebSocket Server Settings</code>.</li>
+      <li>Tick <code>Enable WebSocket server</code>. The port is 4455 unless you changed it.</li>
+      <li>Press <code>Show Connect Info</code>, copy the password, and paste it here.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Add Hexcast to OBS</h2>
+    <p class="hint">While OBS Link runs, every plugin's tab has an <b>Add to OBS</b> button next to its OBS address: it makes the Browser source in OBS (1920×1080, on top of the scene, kept running when hidden) and puts it in the scenes you pick. Nothing is ever removed from OBS. This one is the Soundboard's own source, which plays your clips:</p>
+    <div class="url"><a id="u-sb" target="_blank" rel="noopener"></a><button id="copy-sb">Copy</button></div>
+    <div id="more-sources"></div>
+  </div>
+
+  <div class="card">
+    <h2>Scenes</h2>
+    <p class="hint">The scenes OBS has; the live one is green. Click one for a picture of it.</p>
+    <div class="scenes" id="scenes"><span class="muted">Not connected.</span></div>
+    <img id="shot" alt="" hidden>
+    <div class="muted" id="shotnote" style="margin-top:6px"></div>
+  </div>
+</main>
+<script src="/static/hexbar.js?v=2"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let filled = false, picked = '';
+const j = async (url, body) => (await fetch(url, body === undefined ? {} : {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(body)})).json();
+function show(s){
+  $('dot').className = 'pill ' + (s.connected ? 'on' : 'warn');
+  $('dot').textContent = s.connected ? 'connected' : 'not connected';
+  $('state').textContent = s.connected && s.scene ? 'Live scene: ' + s.scene : '';
+  $('err').textContent = s.connected ? '' : (s.error || '');
+  const c = s.config || {};
+  $('pwnote').textContent = c.has_password ? '(one is saved)' : c.password_from_env ? '(from OBS_WS_PASSWORD)' : '(none saved)';
+  if (!filled){ filled = true; $('host').value = c.host || 'localhost'; $('port').value = c.port || 4455; }
+}
+async function refresh(){ try{ show(await j('/obs-link/api/status')); }catch(e){} }
+async function scenes(){
+  try{
+    const r = await j('/obs-link/api/scenes');
+    $('scenes').innerHTML = (r.scenes || []).length
+      ? r.scenes.map(n => `<span class="scene${n === r.current ? ' live' : ''}${n === picked ? ' sel' : ''}" data-n="${esc(n)}">${esc(n)}</span>`).join('')
+      : '<span class="muted">' + esc(r.error || 'No scenes.') + '</span>';
+    document.querySelectorAll('.scene').forEach(el => el.onclick = () => shot(el.dataset.n));
+  }catch(e){}
+}
+async function shot(name){
+  picked = name; scenes();
+  $('shotnote').textContent = 'Getting a picture of ' + name + '…';
+  try{
+    const r = await j('/obs-link/api/screenshot?scene=' + encodeURIComponent(name));
+    if (r.ok){ $('shot').src = r.image; $('shot').hidden = false; $('shotnote').textContent = name; }
+    else { $('shot').hidden = true; $('shotnote').textContent = r.error || 'No picture.'; }
+  }catch(e){ $('shotnote').textContent = 'No picture.'; }
+}
+async function save(){
+  const body = {host: $('host').value, port: +$('port').value};
+  if ($('password').value !== '') body.password = $('password').value;
+  const r = await j('/obs-link/api/config', body);
+  $('password').value = ''; filled = false; show(r); scenes();
+  $('saved').textContent = r.connected ? 'Saved - connected.' : 'Saved - not connected yet.';
+  setTimeout(() => { $('saved').textContent = ''; }, 4000);
+}
+async function test(){
+  $('saved').textContent = 'Testing…';
+  const r = await j('/obs-link/api/test', {});
+  show(r); scenes();
+  $('saved').textContent = r.ok ? 'OBS ' + (r.version.obs || '') + ' answered.' : 'No answer.';
+  setTimeout(() => { $('saved').textContent = ''; }, 4000);
+}
+const SB = location.origin + '/overlay';
+$('u-sb').textContent = SB; $('u-sb').href = SB;
+$('copy-sb').onclick = () => { const t = document.createElement('textarea'); t.value = SB; document.body.appendChild(t); t.select();
+  try { document.execCommand('copy'); $('copy-sb').textContent = 'Copied'; setTimeout(() => $('copy-sb').textContent = 'Copy', 1500); } catch (e) {} t.remove(); };
+fetch('/api/plugins/nav', {cache:'no-store'}).then(r => r.json()).then(d => {      // the Games overlay has no address row of its own
+  if (!(d.items || []).some(i => i.id === 'games' && i.state === 'running')) return;
+  const u = location.origin + '/games/overlay';
+  $('more-sources').innerHTML = '<p class="hint" style="margin:10px 0 0">And the Games overlay:</p><div class="url"><a target="_blank" rel="noopener" href="' + u + '">' + u + '</a></div>';
+}).catch(() => {});
+refresh(); scenes(); setInterval(refresh, 4000); setInterval(scenes, 8000);
+</script>
+</body></html>

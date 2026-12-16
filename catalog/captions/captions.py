@@ -46,6 +46,7 @@ STATIC_DIR = BASE_DIR / "static"
 CONFIG_DIR = paths.CONFIG_DIR
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = CONFIG_DIR / "captions.json"
+SCENES_PATH = CONFIG_DIR / "captions_scenes.json"
 
 PORT = 4747
 MAX_TEXT = 4000                                      # characters of one caption / one prompt
@@ -141,6 +142,58 @@ def save_config(cfg: dict) -> dict:
 
 CONFIG = load_config()
 
+# A place per OBS scene (with the OBS Link plugin): for a scene, any of these settings can differ from the
+# ones above. {scene name: {key: value}} in config/captions_scenes.json. An overlay shows the settings of the
+# scene that is live; one opened with ?scene=Name always shows that scene's.
+SCENE_KEYS = ("cap_on", "cap_x", "cap_y", "cap_width", "cap_size", "cap_lines",
+              "now_on", "now_x", "now_y", "now_width", "now_size", "now_lines",
+              "q_on", "q_x", "q_y", "q_size")
+LIVE_SCENE = ""                                      # the scene that is live in OBS, as OBS Link last said
+
+
+def clean_scenes(raw: Any) -> dict:
+    out: dict[str, dict] = {}
+    for name, over in (raw.items() if isinstance(raw, dict) else []):
+        name = str(name)[:200]
+        if not name or not isinstance(over, dict):
+            continue
+        clean = clean_config({**DEFAULT_CONFIG, **over})
+        keep = {k: clean[k] for k in SCENE_KEYS if k in over}
+        if keep:
+            out[name] = keep
+    return out
+
+
+def load_scenes() -> dict:
+    try:
+        return clean_scenes(json.loads(SCENES_PATH.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_scenes(scenes: dict) -> dict:
+    clean = clean_scenes(scenes)
+    if clean or SCENES_PATH.exists():
+        SCENES_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+SCENES = load_scenes()
+
+
+def config_for(scene: str | None) -> dict:
+    """The settings as they are in `scene` (None or "": the ones for every scene)."""
+    return {**CONFIG, **SCENES.get(scene or "", {})}
+
+
+def _obs_scene() -> str:
+    try:
+        from hexcast_core import running_plugin
+        link = running_plugin("obs_link")
+        return str(link.scene() or "") if link and hasattr(link, "scene") else ""
+    except Exception:
+        return ""
+
 
 class Problem(Exception):
     def __init__(self, msg: str, status: int = 400):
@@ -161,6 +214,7 @@ class Hub:
         self.overlay: set[WebSocket] = set()
         self.preview: set[WebSocket] = set()         # the tab's own preview (not counted as an OBS source)
         self.panel: set[WebSocket] = set()
+        self.fixed: dict[WebSocket, str] = {}        # overlays opened with ?scene=: they do not follow OBS
 
     def overlay_count(self) -> int:
         return len(self.overlay - self.preview)
@@ -198,11 +252,32 @@ def status() -> dict:
     return {"ok": True, "overlays": HUB.overlay_count(), "queue": QUEUE,
             "now": {k: live[k] for k in ("id", "text", "user", "label", "at", "until")} if live else None,
             "caption": CAPTION["text"] if CAPTION and CAPTION["ends"] > time.time() else "",
-            "avatars": dict(AVATARS)}
+            "avatars": dict(AVATARS), "scene": LIVE_SCENE}
 
 
 def state_msg() -> dict:
-    return {"type": "state", "config": CONFIG, "status": status()}
+    return {"type": "state", "config": CONFIG, "scenes": SCENES, "scene_keys": list(SCENE_KEYS), "status": status()}
+
+
+async def send_config() -> None:
+    """Every overlay gets the settings of its scene."""
+    for ws in list(HUB.overlay):
+        try:
+            await ws_send(ws, json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE))}))
+        except Exception:
+            HUB.overlay.discard(ws)
+
+
+async def scene_changed(scene: str) -> None:
+    """OBS switched scene (the OBS Link plugin says so)."""
+    global LIVE_SCENE
+    scene = str(scene or "")
+    if scene == LIVE_SCENE:
+        return
+    before, LIVE_SCENE = config_for(LIVE_SCENE), scene
+    if config_for(scene) != before:
+        await send_config()
+    await tell_panels()
 
 
 async def tell_panels() -> None:
@@ -393,6 +468,8 @@ API_DOC = {
     "GET|POST /captions/api/reset": "everything off: no caption, no prompt, a queue of 0",
     "GET /captions/api/status": "overlays connected, the prompt that is up, the queue, the caption, the Avatars link",
     "GET|POST /captions/api/config": "the settings (POST any of them): " + ", ".join(DEFAULT_CONFIG),
+    "POST /captions/api/config {scene}": "a place per OBS scene (OBS Link plugin): with scene=Gaming the on / x / y / width / "
+                                         "size / lines keys sent are that scene's own; reset=true gives it the shared ones back",
 }
 
 
@@ -432,8 +509,10 @@ async def api_status():
 
 
 @router.get("/api/config")
-async def api_get_config():
-    return {"ok": True, "config": CONFIG, "defaults": DEFAULT_CONFIG}
+async def api_get_config(scene: str | None = None):
+    if scene is not None:                            # the settings as they are in that scene
+        return {"ok": True, "scene": scene, "config": config_for(scene), "own": SCENES.get(scene, {})}
+    return {"ok": True, "config": CONFIG, "defaults": DEFAULT_CONFIG, "scenes": SCENES, "scene_keys": list(SCENE_KEYS)}
 
 
 @router.post("/api/config")
@@ -445,11 +524,20 @@ async def api_set_config(request: Request):
         return _err(Problem("send the settings as JSON"))
     if not isinstance(body, dict):
         return _err(Problem("send the settings as a JSON object"))
+    global SCENES
+    scene = str(body.get("scene") or "")[:200]
+    if scene:                                        # one scene's own place: {"scene": "Gaming", "cap_y": 20} (reset: none)
+        own = {} if _flag(body.get("reset")) else {**SCENES.get(scene, {}), **{k: v for k, v in body.items() if k in SCENE_KEYS}}
+        SCENES = save_scenes({**{k: v for k, v in SCENES.items() if k != scene}, **({scene: own} if own else {})})
+        await send_config()
+        await tell_panels()
+        return {"ok": True, "scene": scene, "config": config_for(scene), "own": SCENES.get(scene, {})}
     if _flag(body.get("reset")):
         body = dict(DEFAULT_CONFIG)
+        SCENES = save_scenes({})
     CONFIG = save_config({**CONFIG, **{k: v for k, v in body.items() if k in DEFAULT_CONFIG}})
     sync_follow()
-    await HUB.send(HUB.overlay, {"type": "config", "config": CONFIG})
+    await send_config()
     await tell_panels()
     return {"ok": True, "config": CONFIG}
 
@@ -509,8 +597,10 @@ async def ws_overlay(ws: WebSocket):
     HUB.overlay.add(ws)
     if ws.query_params.get("preview") == "1":
         HUB.preview.add(ws)
+    if "scene" in ws.query_params:
+        HUB.fixed[ws] = ws.query_params["scene"]
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": CONFIG}))
+        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE))}))
         await ws.send_text(json.dumps({"type": "queue", "count": QUEUE}))
         await ws.send_text(json.dumps(now_msg()))
         await tell_panels()
@@ -521,6 +611,7 @@ async def ws_overlay(ws: WebSocket):
     finally:
         HUB.overlay.discard(ws)
         HUB.preview.discard(ws)
+        HUB.fixed.pop(ws, None)
         try:
             await tell_panels()
         except Exception:
@@ -547,8 +638,9 @@ async def ws_panel(ws: WebSocket):
 # --------------------------------------------------------------------------
 
 def attach(ctx) -> None:
-    global PORT
+    global PORT, LIVE_SCENE
     PORT = ctx.port
+    LIVE_SCENE = _obs_scene()
     ctx.app.include_router(router)
     serving = getattr(ctx, "when_serving", None)     # (Hexcast 2.2+; an older one links up on the first settings save)
     if serving:

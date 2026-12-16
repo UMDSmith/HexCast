@@ -96,6 +96,18 @@ and violet; change, add or remove colors as you like (up to 12).
 The label is drawn in the chip's color, and so is the border. The time and the
 number have their own color (white to start with).
 
+## A place per OBS scene
+
+With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears above the preview under **Place the chips**. Pick a scene and drag a chip (or use the **Send it to** buttons): that spot is for that scene only. A chip you do not place there sits where it is in every scene. **Hide this chip in this scene** keeps it off screen in that scene, and **Same as all scenes** drops the scene's own spot.
+
+The overlay follows OBS: when you switch scenes, chips move within a second. Over the API, add `scene` to `/place`:
+
+```
+/chips/api/place?label=RAID&scene=Gaming&at=top-right     its spot in Gaming
+/chips/api/place?label=RAID&scene=Gaming&hide=1           not shown in Gaming
+/chips/api/place?label=RAID&scene=Gaming                  the same as every scene again
+```
+
 ## API
 
 ```

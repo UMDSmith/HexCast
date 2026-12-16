@@ -1,0 +1,124 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/hexcast.png">
+<link rel="stylesheet" href="/static/hexbar.css?v=2">
+<title>HexCast - Live Now</title>
+<style>
+  :root{
+    --bg:var(--hb-bg); --panel:var(--hb-panel); --line:var(--hb-line); --ink:var(--hb-ink);
+    --dim:var(--hb-dim); --accent:var(--hb-accent); --good:var(--hb-good); --warn:var(--hb-warn);
+    --mono:var(--hb-mono);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.5 'Segoe UI',system-ui,-apple-system,sans-serif;}
+  main{padding:18px 22px 60px;max-width:1180px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h2{margin:0 0 4px;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+  .card p.hint{margin:0 0 14px;color:var(--dim);font-size:13px}
+  .card p.hint a{color:var(--ink)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+  label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
+          letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  input,select,textarea{background:#08080c;border:1px solid var(--line);color:var(--ink);
+        border-radius:8px;padding:9px 10px;font:14px/1.3 inherit;width:100%}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  input[type=color]{padding:3px;height:38px;cursor:pointer}
+  label.sw{display:flex;flex-direction:row;align-items:center;gap:9px;font-size:14px;color:var(--ink)}
+  label.sw input{width:auto}
+  button{background:#1c1c25;color:var(--ink);border:1px solid var(--line);border-radius:9px;
+         padding:9px 14px;font:600 13px inherit;cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button.act{background:var(--accent);color:#fff;border:0;padding:10px 16px;font:700 14px inherit}
+  button.act:hover{filter:brightness(1.12)}
+  button.danger:hover{border-color:#ff5a5a;color:#ff8a8a}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  .grow{flex:1}
+  .url{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .url a{flex:1;background:#08080c;border:1px solid var(--line);border-radius:8px;
+         padding:9px 11px;font:13px var(--mono);color:var(--good);overflow:auto;white-space:nowrap;
+         text-decoration:none}
+  .url a:hover{border-color:var(--accent);text-decoration:underline}
+  .pill{font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 9px;
+        border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .pill.on{color:var(--good);border-color:var(--good)}
+  .pill.warn{color:var(--warn);border-color:var(--warn)}
+  .muted{color:var(--dim);font-size:13px}
+  .err{color:var(--warn);font-size:13px;margin-top:10px}
+  .err:empty{display:none}
+  code{font:12.5px var(--mono);background:#08080c;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  pre.api{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:12px;margin:0;
+          font:12.5px/1.55 var(--mono);color:#cfd3ff;overflow:auto;white-space:pre}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:var(--accent);
+         color:#fff;padding:11px 20px;border-radius:99px;font-weight:700;font-size:14px;
+         transition:transform .25s ease;z-index:60;max-width:80vw}
+  #toast.up{transform:translate(-50%,0)}
+
+  textarea{min-height:130px;font:13px/1.5 var(--mono);resize:vertical}
+  .live{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)} .live:first-child{border-top:0}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--accent);flex:none}
+  .v{color:var(--dim);font-size:13px;margin-left:auto}
+</style></head>
+<body>
+<div id="hexbar" data-section="Live Now" data-key="live_now"></div>
+<main>
+  <div class="card">
+    <h2>Live right now</h2>
+    <p class="hint">Channels on your list show up on the Ticker while they are live and drop off when they end. Needs a Twitch account signed in and the Ticker plugin.</p>
+    <div id="live"></div>
+    <div class="row">
+      <span class="muted" id="when"></span>
+      <span class="grow"></span>
+      <button onclick="checkNow()">Check now</button>
+    </div>
+    <div class="err" id="err"></div>
+  </div>
+
+  <div class="card">
+    <h2>Settings</h2>
+    <p class="hint">One channel per line, or separated by commas; twitch.tv links are fine. In the line, <code>{name}</code> <code>{game}</code> <code>{title}</code> and <code>{viewers}</code> are filled in.</p>
+    <label class="f">Channels to watch<textarea id="channels" spellcheck="false"></textarea></label>
+    <div class="grid" style="margin-top:14px">
+      <label class="f">Ticker feed badge (when the feed is first made)<input id="label"></label>
+      <label class="f">Line<input id="template"></label>
+      <label class="f">Check every (seconds, 30 or more)<input id="interval" type="number" min="30" step="10"></label>
+      <label class="f">Ticker feed name<input id="feed"></label>
+    </div>
+    <div class="row">
+      <label class="sw"><input id="enabled" type="checkbox"> Enabled</label>
+      <span class="grow"></span><span class="muted" id="saved"></span>
+      <button class="act" onclick="save()">Save</button>
+    </div>
+  </div>
+</main>
+<script src="/static/hexbar.js?v=2"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let loaded = false;
+function render(s){
+  const live = s.live || [];
+  $('live').innerHTML = live.length
+    ? live.map(l => `<div class="live"><span class="dot"></span><span>${esc(l.line)}</span><span class="v">${l.viewers} watching</span></div>`).join('')
+    : '<div class="muted">Nobody on the list is live.</div>';
+  $('when').textContent = s.checked_at ? 'checked ' + new Date(s.checked_at*1000).toLocaleTimeString() + (s.next_in!=null ? ' · next in ' + s.next_in + 's' : '') : 'not checked yet';
+  $('err').textContent = [s.error, s.ticker_error].filter(Boolean).join(' · ');
+  if (!loaded && s.config){
+    const c = s.config; loaded = true;
+    $('channels').value = (c.channels||[]).join('\n'); $('label').value = c.label||''; $('template').value = c.template||'';
+    $('interval').value = c.interval; $('feed').value = c.feed; $('enabled').checked = !!c.enabled;
+  }
+}
+async function refresh(){ try{ render(await (await fetch('/live-now/api/status')).json()); }catch(e){} }
+async function checkNow(){ render(await (await fetch('/live-now/api/check',{method:'POST'})).json()); refresh(); }
+async function save(){
+  const body = {channels:$('channels').value, label:$('label').value, template:$('template').value,
+                interval:+$('interval').value, feed:$('feed').value, enabled:$('enabled').checked};
+  const r = await (await fetch('/live-now/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})).json();
+  loaded = false; $('saved').textContent = r.ok ? 'Saved - checking now…' : 'Save failed';
+  setTimeout(()=>{$('saved').textContent='';}, 3000); setTimeout(refresh, 1500);
+}
+refresh(); setInterval(refresh, 5000);
+</script>
+</body></html>

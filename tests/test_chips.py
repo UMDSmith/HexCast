@@ -316,3 +316,47 @@ def test_the_pages_are_served(c):
     for page in ("/chips", "/chips/overlay"):
         r = c.get(page)
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+
+
+def test_a_place_per_obs_scene(c, mod):
+    """With OBS Link: in one scene a chip can sit somewhere else or not be shown; everywhere else it is as it was."""
+    mod.SCENE_PLACES.clear()
+    mod.LIVE_SCENE = ""
+    c.get("/chips/api/set?label=RAID")
+    c.get("/chips/api/set?label=BRB")
+    c.get("/chips/api/place?label=RAID&x=10&y=10")
+    r = c.get("/chips/api/place?label=RAID&scene=Gaming&at=bottom-right").json()
+    assert r["scene"] == "Gaming" and r["placed"] and r["spot"][2] == "bottom-right"
+    assert mod.PLACES["raid"] == [10.0, 10.0, "top-left"]                       # its own spot is not touched
+    assert c.get("/chips/api/place?label=BRB&scene=Gaming&hide=1").json()["hidden"] is True
+    by = lambda chips: {x["id"]: (x["x"], x["y"], x["hidden"]) for x in chips}
+    with c.websocket_connect("/chips/ws/overlay") as ws, c.websocket_connect("/chips/ws/overlay?preview=1&scene=Gaming") as pv:
+        ws.receive_json(), pv.receive_json()
+        assert by(ws.receive_json()["chips"]) == {"raid": (10.0, 10.0, False), "brb": (None, None, False)}
+        seen = pv.receive_json()["chips"]
+        assert by(seen)["raid"][:2] == tuple(r["spot"][:2]) and by(seen)["brb"][2] is True
+        assert [x.get("scene_hidden") for x in seen] == [None, True]
+
+        import asyncio
+        plugin = __import__("importlib").import_module("hexcast_plugins.chips.plugin")
+        asyncio.run(plugin.scene_changed("Gaming"))                              # OBS goes to Gaming: the overlay follows
+        assert by(ws.receive_json()["chips"])["raid"][:2] == tuple(r["spot"][:2])
+        assert c.get("/chips/api/status").json()["scene"] == "Gaming"
+        c.get("/chips/api/place?label=RAID&scene=Gaming&x=50")                   # one number: along that line, from the scene's spot
+        got = by(ws.receive_json()["chips"])["raid"]
+        assert got[0] == 50.0 and got[1] == r["spot"][1]
+        pv.receive_json()
+        c.get("/chips/api/place?label=RAID&scene=Gaming")                        # nothing: the same as every scene again
+        assert by(ws.receive_json()["chips"])["raid"][:2] == (10.0, 10.0)
+        asyncio.run(plugin.scene_changed("Talk"))
+        assert by(ws.receive_json()["chips"])["brb"][2] is False                 # shown again outside Gaming
+    assert mod.SCENE_PLACES == {"Gaming": {"brb": "hidden"}}
+    with c.websocket_connect("/chips/ws/panel") as pn:                           # the tab gets the plain list and the scenes
+        pn.receive_json()
+        m = pn.receive_json()
+        assert m["scenes"] == {"Gaming": {"brb": "hidden"}} and m["scene"] == "Talk" and by(m["chips"])["brb"][2] is False
+    mod.load_state()                                                             # kept through a restart
+    assert mod.SCENE_PLACES == {"Gaming": {"brb": "hidden"}}
+    c.get("/chips/api/place?label=BRB&scene=Gaming")
+    assert mod.SCENE_PLACES == {}
+    mod.LIVE_SCENE = ""
