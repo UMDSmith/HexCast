@@ -77,6 +77,23 @@ Title, two accent colours (the turning border, the glow, the winner's name), tex
 font (any Google Fonts family; they need internet in OBS), where the card sits (centre, top, bottom, left, right),
 its size, confetti on or off, and whether the description shows.
 
+## A place per OBS scene
+
+With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears under **Look**. Pick a scene and set
+**Where**, **Size** or **Hide the giveaway in this scene** for it: the card then sits there while that scene is live.
+These three are saved as you change them; leave one on "same as all scenes" to use the Look's. Everything else is the
+same in every scene. Without OBS Link there are no tabs and there is one place.
+
+```
+POST /giveaways/api/config  {"scene": "Gaming", "position": "top", "scale": 70}
+POST /giveaways/api/config  {"scene": "Gaming", "hidden": true}
+POST /giveaways/api/config  {"scene": "Gaming", "position": null}     (that one back to the Look's)
+POST /giveaways/api/config  {"scene": "Gaming", "reset": true}
+GET  /giveaways/api/scenes
+```
+
+A source opened with `?scene=Gaming` always shows that scene's place.
+
 ## For bots
 
 Everything the tab does is a REST call, and every one of them is also a socket command at `/giveaways/ws`:

@@ -5,6 +5,11 @@ from hexcast_core import tasks
 from . import localmusic, ytmusic
 
 
+async def scene_changed(scene):
+    """OBS switched scene: the OBS Link plugin calls this in every plugin that has it."""
+    await ytmusic.scene_changed(scene)
+
+
 def setup(ctx):
     ytmusic.attach_ytm(ctx.app, ctx.port)      # also mounts the local-file player (localmusic)
 

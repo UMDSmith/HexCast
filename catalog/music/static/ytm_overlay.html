@@ -646,6 +646,7 @@ function applyConfig(cfg){
   SOURCE=cfg.source||'ytm';
   if(SOURCE!=='local'){ try{ audio.pause(); }catch(e){} curSeq=-1; curSrc=''; }
   var o=cfg.overlay, v=cfg.visualizer, r=document.documentElement.style;
+  document.body.style.visibility=o.hidden?'hidden':'';       // hidden in this OBS scene (the music plays on)
   loadFont(o.font_family);
   r.setProperty('--font','"'+o.font_family+'"');
   r.setProperty('--title',o.title_size+'px');
@@ -812,7 +813,9 @@ window.addEventListener('resize',resizeViz);
 /* ================= socket ================= */
 function connect(){
   var proto=location.protocol==='https:'?'wss':'ws';
-  var ws=new WebSocket(proto+'://'+location.host+'/ytm/ws/overlay');
+  // ?scene=Name shows that OBS scene's place, whatever is live in OBS (the place per scene needs the OBS Link plugin)
+  var qs=new URLSearchParams(location.search);
+  var ws=new WebSocket(proto+'://'+location.host+'/ytm/ws/overlay'+(qs.has('scene')?'?scene='+encodeURIComponent(qs.get('scene')):''));
   WS=ws;
   ws.onmessage=function(e){
     var m; try{ m=JSON.parse(e.data); }catch(err){ return; }

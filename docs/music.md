@@ -73,6 +73,23 @@ restyles without a refresh.
 
 ---
 
+## A place per OBS scene
+
+With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears under **Layout** on the Look tab. Pick
+a scene and set its **Horizontal position**, **Vertical position**, **Card width** or **Hide the card in this
+scene**: the now-playing card then sits there while that scene is live. Hiding only hides the card; the music plays
+on. These are saved as you change them; leave one on "same as all scenes" to use the Layout card's. Without OBS Link
+there are no tabs and there is one place.
+
+```
+POST /ytm/api/config  {"scene": "Gaming", "align": "right", "valign": "top", "width": 420}
+POST /ytm/api/config  {"scene": "Gaming", "hidden": true}
+POST /ytm/api/config  {"scene": "Gaming", "reset": true}
+GET  /ytm/api/scenes
+```
+
+A source opened with `?scene=Gaming` always shows that scene's place.
+
 ## Local files
 
 Set **Music source → Local files** and open the **Local library** tab.

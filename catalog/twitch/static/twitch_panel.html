@@ -680,8 +680,77 @@ function bgPicker(ctx, key){
 var DRAFT = {chat:{}, events:{}, alerts:{}};
 var DIRTY = {chat:false, events:false};
 function loadDrafts(scope){
-  if(!scope || scope === 'chat') DRAFT.chat = clone(CFG.chat);
-  if(!scope || scope === 'events'){ DRAFT.events = clone(CFG.events); DRAFT.alerts = clone(CFG.alerts); }
+  if(!scope || scope === 'chat'){ DRAFT.chat = clone(CFG.chat); scLoad('chat'); }
+  if(!scope || scope === 'events'){ DRAFT.events = clone(CFG.events); DRAFT.alerts = clone(CFG.alerts); scLoad('events'); }
+}
+
+/* ======================================================================
+   A place per OBS scene (with the OBS Link plugin). The placement forms always work on DRAFT[scope]; with a
+   scene picked, DRAFT holds that scene's place. SC keeps the shared place (base) and each scene's own (own),
+   and Save sends both. Without OBS Link no tabs show and there is one place, as always.
+   ====================================================================== */
+var SC = {chat:{cur:'', own:{}, base:{}, el:null, tabs:null}, events:{cur:'', own:{}, base:{}, el:null, tabs:null}};
+function scKeys(){ return ['box_enabled', 'bg_full', 'hidden'].concat(PLACE_KEYS); }
+function scTake(d, shared){
+  var o = {};
+  scKeys().forEach(function(k){ if(k in d && !(shared && k === 'hidden')) o[k] = d[k]; });
+  return o;
+}
+function scLoad(scope){
+  var s = SC[scope]; s.own = {};
+  Object.keys(CFG.scenes || {}).forEach(function(n){ if(CFG.scenes[n][scope]) s.own[n] = clone(CFG.scenes[n][scope]); });
+  s.base = scTake(DRAFT[scope], true);
+  scEnter(scope);
+}
+// the forms get the place of the scene that is picked
+function scEnter(scope){
+  var s = SC[scope], d = DRAFT[scope];
+  Object.assign(d, s.base); delete d.hidden;
+  if(s.cur) Object.assign(d, s.own[s.cur] || {});
+}
+// a placement setting changed: it belongs to the scene that is picked (which now has a place of its own)
+function scTouch(scope, quiet){
+  var s = SC[scope];
+  if(!s.cur) s.base = scTake(DRAFT[scope], true);
+  else if(!quiet || s.own[s.cur]) s.own[s.cur] = scTake(DRAFT[scope]);
+  if(!quiet){ if(s.tabs) s.tabs.redraw(); scNote(scope); }
+}
+function scPickTab(scope, name){
+  var s = SC[scope];
+  if(s.cur === name) return;
+  s.cur = name; scEnter(scope); buildEditor(scope); pvSchedule(scope);
+}
+function scSame(scope){
+  var s = SC[scope];
+  delete s.own[s.cur]; scEnter(scope); setDirty(scope, true); buildEditor(scope); pvSchedule(scope);
+  if(s.tabs) s.tabs.redraw();
+}
+function scTabsEl(scope){
+  var s = SC[scope];
+  if(!s.el){
+    s.el = document.createElement('div'); s.el.id = 'sct-' + scope; s.el.style.display = 'none';
+    var go = function(){ s.tabs = HexObs.sceneTabs(s.el, {has:function(n){ return !!s.own[n]; }, onPick:function(n){ scPickTab(scope, n); }}); };
+    if(window.HexObs) go(); else addEventListener('hexobs-ready', go, {once:true});
+  }
+  return s.el;
+}
+function scNote(scope){
+  var s = SC[scope], n = $('scn-' + scope); if(!n) return;
+  n.hidden = !s.cur;
+  if(!s.cur) return;
+  var what = scope === 'chat' ? 'the chat' : 'the alerts';
+  n.innerHTML = 'This is where ' + what + ' sit' + (scope === 'chat' ? 's' : '') + ' while <b></b> is live in OBS. Fonts, colours and everything else are the same in every scene. '
+    + (s.own[s.cur] ? '<button type="button" class="sec" style="padding:3px 9px;font-size:12px">Same as all scenes</button>' : 'It uses the place of <b>All scenes</b> until you change something here.');
+  n.querySelector('b').textContent = s.cur;
+  var b = n.querySelector('button'); if(b) b.onclick = function(){ scSame(scope); };
+}
+// what Save sends: the shared settings, and every scene's place
+function scShared(scope){ var o = clone(DRAFT[scope]); Object.assign(o, SC[scope].base); delete o.hidden; return o; }
+function scScenes(scope){
+  var all = clone(CFG.scenes || {});
+  Object.keys(all).forEach(function(n){ delete all[n][scope]; });
+  Object.keys(SC[scope].own).forEach(function(n){ (all[n] = all[n] || {})[scope] = placed(SC[scope].own[n]); });
+  return all;
 }
 function setDirty(scope, on){
   DIRTY[scope] = on;
@@ -695,8 +764,9 @@ function touch(scope, key, val){
   if(scope === 'events' && /^(note_|show_user_message)/.test(key) && !(ALERT_SAMPLE[PVS.events.kind] || {}).message){
     PVS.events.kind = 'redeem'; syncKindSelect();
   }
+  if(scKeys().indexOf(key) >= 0) scTouch(scope);
   if(key === 'bg_style' || key === 'bg_image_url' || key === 'bg_fit') updateWidthLock(scope);
-  if(key === 'box_enabled' || key === 'bg_full') reflectPlacement(scope);
+  if(key === 'box_enabled' || key === 'bg_full' || key === 'hidden') reflectPlacement(scope);
   refreshVisibility(scope);
   pvSchedule(scope);
 }
@@ -1274,6 +1344,8 @@ function buildPlacement(scope){
     ? 'The overlay is a fixed 1920×1080 design that scales to fill the browser source, so everything keeps its proportions at any size. Drag a box to move it, grab a corner to resize. The <b>blue</b> box is where chat text sits (clipped to it); the <b>red</b> box places the background: gradient, glass, solid or a picture frame. With a <b>picture</b> style the red box\'s <b>width snaps to the picture\'s width</b> and you set its <b>height</b> by dragging (that height stretches a 9-slice frame).'
     : 'Same scaled 1920×1080 stage as chat. The <b>blue</b> box is where the alert text sits; the <b>red</b> box places its background, which only appears while an alert is on screen and fades in and out with it. With a <b>picture</b> style the red box\'s width snaps to the picture; drag its height. Leave this off to keep the classic centred alerts.')
     + '</div>';
+  g.appendChild(scTabsEl(scope));
+  var sn = document.createElement('div'); sn.className = 'note'; sn.id = 'scn-' + scope; sn.hidden = true; g.appendChild(sn);
   function check(label, key){
     var l = document.createElement('label'); l.className = 'f sw';
     var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!d[key];
@@ -1281,6 +1353,7 @@ function buildPlacement(scope){
     l.appendChild(cb); l.appendChild(document.createTextNode(label));
     return l;
   }
+  if(SC[scope].cur) g.appendChild(check(chat ? 'Hide the chat in this scene' : 'Hide the alerts in this scene', 'hidden'));
   g.appendChild(check(chat ? 'Position chat & background with these boxes' : 'Position alerts & background with these boxes', 'box_enabled'));
   var full = check('Background fills the whole screen', 'bg_full');
   reg.fields.push({el:full, ctx:ctx, when:function(x){ return x.box_enabled; }});
@@ -1292,13 +1365,18 @@ function buildPlacement(scope){
   var D = function(){ return DRAFT[scope]; };
   _setGeo(box, d.box_x, d.box_y, d.box_w, d.box_h);
   _setGeo(bg, d.bg_box_x, d.bg_box_y, d.bg_box_w, d.bg_box_h);
-  makeBox(box, function(x,y,w,h){ var s = D(); s.box_x=x; s.box_y=y; s.box_w=w; s.box_h=h; setDirty(scope, true); pvSchedule(scope); });
-  makeBox(bg,  function(x,y,w,h){ var s = D(); s.bg_box_x=x; s.bg_box_y=y; s.bg_box_w=w; s.bg_box_h=h; setDirty(scope, true); pvSchedule(scope); });
+  makeBox(box, function(x,y,w,h){ var s = D(); s.box_x=x; s.box_y=y; s.box_w=w; s.box_h=h; scTouch(scope); setDirty(scope, true); pvSchedule(scope); });
+  makeBox(bg,  function(x,y,w,h){ var s = D(); s.bg_box_x=x; s.bg_box_y=y; s.bg_box_w=w; s.bg_box_h=h; scTouch(scope); setDirty(scope, true); pvSchedule(scope); });
+  // a picked scene: its picture from OBS behind the boxes
+  if(SC[scope].cur && window.HexObs){
+    stage.style.backgroundImage = 'url("' + HexObs.shotUrl(SC[scope].cur) + '")'; stage.style.backgroundSize = 'cover';
+  }
+  setTimeout(function(){ scNote(scope); }, 0);
   return g;
 }
 function reflectPlacement(scope){
   var d = DRAFT[scope], st = $('pls-' + scope); if(!st) return;
-  st.classList.toggle('off', !d.box_enabled);
+  st.classList.toggle('off', !d.box_enabled || !!d.hidden);
   $('pl-bg-' + scope).classList.toggle('locked', !!d.bg_full);
 }
 // With a picture style the background box is exactly as wide as the picture; only its height is free.
@@ -1313,6 +1391,7 @@ function updateWidthLock(scope, quiet){
       s.bg_box_w = w;
       if(s.bg_box_x + w > 100) s.bg_box_x = Math.max(0, 100 - w);
       _setGeo(box, s.bg_box_x, s.bg_box_y, s.bg_box_w, s.bg_box_h);
+      scTouch(scope, true);
       box.classList.add('wlock');
       pvSchedule(scope);
     };
@@ -1516,7 +1595,8 @@ function pvPost(scope, msg){
   msg.hexcast = 'preview';
   f.contentWindow.postMessage(msg, location.origin);
 }
-function pvConfig(scope){ pvPost(scope, {type:'config', config:{chat:DRAFT.chat, events:DRAFT.events, alerts:DRAFT.alerts}}); }
+// (the preview shows the picked scene's place, and shows it even where the scene hides it)
+function pvConfig(scope){ pvPost(scope, {type:'config', config:{chat:Object.assign({}, DRAFT.chat, {hidden:false}), events:Object.assign({}, DRAFT.events, {hidden:false}), alerts:DRAFT.alerts}}); }
 function pvChat(){
   pvPost('chat', {type:'clear'});
   chatSamples().forEach(function(msg){ pvPost('chat', {type:'chat', message:msg}); });
@@ -1654,7 +1734,8 @@ async function saveConfig(patch, msg){
   return true;
 }
 async function saveScope(scope){
-  var patch = scope === 'chat' ? {chat: placed(DRAFT.chat)} : {events: placed(DRAFT.events), alerts: DRAFT.alerts};
+  var patch = scope === 'chat' ? {chat: placed(scShared('chat'))} : {events: placed(scShared('events')), alerts: DRAFT.alerts};
+  patch.scenes = scScenes(scope);
   if(await saveConfig(patch, scope === 'chat' ? 'Chat overlay updated' : 'Alerts updated')){
     loadDrafts(scope); setDirty(scope, false); buildEditor(scope);
     if(scope === 'events') pvTools('events');

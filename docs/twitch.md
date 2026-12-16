@@ -332,6 +332,31 @@ width of the box, messages on screen, padding, the space between messages and
 box's edge). Alerts have the classic horizontal / vertical position, and the
 space inside the card.
 
+### A place per OBS scene
+
+With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears at the top of the **Placement** card,
+on both the Chat and the Alerts tab. Pick a scene: the two switches and the two boxes then set where the chat (or the
+alerts) sits **while that scene is live**, over a picture of that scene, and **Hide the chat in this scene** /
+**Hide the alerts in this scene** keeps it off screen there. Fonts, colours, motion and everything else are the same
+in every scene. A scene you have not touched uses **All scenes**; **Same as all scenes** drops a scene's own place.
+Nothing reaches the stream until **Save**.
+
+The overlays follow OBS: when you switch scenes they move within a second. Hidden alerts still take their turn in
+the queue and still play their sound. Without OBS Link nothing changes: there are no tabs and there is one place.
+
+Over the API, send `"scene"` with the place (`box_enabled`, `box_x` `box_y` `box_w` `box_h`, `bg_full`,
+`bg_box_x` `bg_box_y` `bg_box_w` `bg_box_h`, `hidden`):
+
+```
+POST /twitch/api/config  {"scene": "Gaming", "chat": {"box_enabled": true, "box_x": 60, "box_y": 10, "box_w": 36, "box_h": 50}}
+POST /twitch/api/config  {"scene": "Gaming", "events": {"hidden": true}}
+POST /twitch/api/config  {"scene": "Gaming", "reset": true}        (or "reset": "chat" / "events")
+GET  /twitch/api/config?scene=Gaming
+```
+
+A source opened with `?scene=Gaming` always shows that scene's place. The places are kept in
+`config/twitch_scenes.json`.
+
 ### Motion
 
 Entrances: *Slide, Fade, Pop, Zoom in, Rise, Drop, From the right, Bounce, Blur

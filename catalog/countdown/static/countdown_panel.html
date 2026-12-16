@@ -137,6 +137,9 @@
   <div class="card">
     <h2>Placement</h2>
     <p class="hint">Fixed 1920×1080 stage that scales to fill the browser source, so everything keeps its proportions at any size. The <b>blue</b> box is where the digits &amp; caption sit; the <b>red</b> box places the background — solid, gradient, glass or an image frame (it only shows when a background style is chosen). When an <b>image</b> style is used the red box's width snaps to the image; drag its height. Drag to move, grab a corner to resize.</p>
+    <div id="scene-tabs" style="display:none"></div>
+    <p class="hint" id="scene-note" hidden></p>
+    <label class="f sw" id="pl-hidden-row" hidden><input type="checkbox" id="pl-hidden"> Hide the timer in this scene</label>
     <label class="f sw"><input type="checkbox" id="pl-bgfull"> Background fills the whole screen</label>
     <div id="pl-stage">
       <div class="pl-box bg" id="pl-bg"><span class="tag">Background</span><i class="h nw"></i><i class="h ne"></i><i class="h sw"></i><i class="h se"></i></div>
@@ -436,6 +439,48 @@ function updateWidthLock(){
 }
 function reflectBgFull(){ $('pl-bg').classList.toggle('locked', $('pl-bgfull').checked); }
 
+// ---- a place per OBS scene (with the OBS Link plugin) -------------------
+// PLACE and the two checkboxes are always the place of the scene that is picked. SCN keeps the shared place
+// (base) and each scene's own (own); Save sends both. Without OBS Link no tabs show and there is one place.
+var SCN = {cur:'', own:{}, base:null, touched:false, tabs:null};
+function scView(){
+  var v = {bg_full: $('pl-bgfull').checked};
+  Object.keys(PLACE).forEach(function(k){ v[k] = Math.round(PLACE[k]); });
+  if(SCN.cur) v.hidden = $('pl-hidden').checked;
+  return v;
+}
+function scViewShared(){ var v = scView(); delete v.hidden; return v; }
+function scKeep(){                                  // what the forms hold goes to the scene that is picked
+  if(!SCN.cur) SCN.base = scViewShared();
+  else if(SCN.touched) SCN.own[SCN.cur] = scView();
+  SCN.touched = false;
+}
+function scShow(){
+  var v = Object.assign({}, SCN.base, SCN.cur ? SCN.own[SCN.cur] : null);
+  Object.keys(PLACE).forEach(function(k){ PLACE[k] = _num(v[k], PLACE[k]); });
+  _setGeo($('pl-box'), PLACE.box_x, PLACE.box_y, PLACE.box_w, PLACE.box_h);
+  _setGeo($('pl-bg'),  PLACE.bg_box_x, PLACE.bg_box_y, PLACE.bg_box_w, PLACE.bg_box_h);
+  $('pl-bgfull').checked = !!v.bg_full; $('pl-hidden').checked = !!v.hidden;
+  reflectBgFull(); scNote();
+  $('pl-stage').style.backgroundImage = SCN.cur && window.HexObs ? 'url("' + HexObs.shotUrl(SCN.cur) + '")' : '';
+  $('pl-stage').style.backgroundSize = SCN.cur ? 'cover' : '';
+}
+function scNote(){
+  var n = $('scene-note'), own = SCN.cur && (SCN.own[SCN.cur] || SCN.touched);
+  n.hidden = !SCN.cur; $('pl-hidden-row').hidden = !SCN.cur;
+  $('pl-stage').style.opacity = SCN.cur && $('pl-hidden').checked ? .45 : '';
+  if(!SCN.cur) return;
+  n.innerHTML = 'This is where the timer sits while <b></b> is live in OBS. Fonts, colours and the timer itself are the same in every scene. '
+    + (own ? '<button type="button" id="scene-same">Same as all scenes</button>' : 'It uses the place of <b>All scenes</b> until you change something here.');
+  n.querySelector('b').textContent = SCN.cur;
+  if(own) $('scene-same').onclick = function(){ delete SCN.own[SCN.cur]; SCN.touched = false; scShow(); if(SCN.tabs) SCN.tabs.redraw(); toast('Press Save settings to keep it'); };
+}
+function scTouch(){ if(SCN.cur && !SCN.touched){ SCN.touched = true; scNote(); if(SCN.tabs) SCN.tabs.redraw(); } else scNote(); }
+function scPick(name){ if(!CFG) return; scKeep(); SCN.cur = name; scShow(); }
+(function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once: true}); })(function(){
+  SCN.tabs = HexObs.sceneTabs($('scene-tabs'), {has: function(n){ return !!SCN.own[n] || (n === SCN.cur && SCN.touched); }, onPick: scPick});
+});
+
 var _boxWired = false;
 function initPlacement(){
   PLACE = {
@@ -445,16 +490,18 @@ function initPlacement(){
   _setGeo($('pl-box'), PLACE.box_x, PLACE.box_y, PLACE.box_w, PLACE.box_h);
   _setGeo($('pl-bg'),  PLACE.bg_box_x, PLACE.bg_box_y, PLACE.bg_box_w, PLACE.bg_box_h);
   $('pl-bgfull').checked = !!CFG.bg_full;
-  reflectBgFull();
+  SCN.own = JSON.parse(JSON.stringify(CFG.scenes || {})); SCN.touched = false; SCN.base = scViewShared();
+  scShow();
   var styleSel = $('f-bg_style'), urlSel = $('f-bg_image_url');
   if(styleSel && !styleSel._wlWired){ styleSel._wlWired = true; styleSel.addEventListener('change', updateWidthLock); }
   if(urlSel && !urlSel._wlWired){ urlSel._wlWired = true; urlSel.addEventListener('change', updateWidthLock); }
   updateWidthLock();
   if(_boxWired) return;
   _boxWired = true;
-  makeBox($('pl-box'), function(x,y,w,h){ PLACE.box_x=x; PLACE.box_y=y; PLACE.box_w=w; PLACE.box_h=h; });
-  makeBox($('pl-bg'),  function(x,y,w,h){ PLACE.bg_box_x=x; PLACE.bg_box_y=y; PLACE.bg_box_w=w; PLACE.bg_box_h=h; });
-  $('pl-bgfull').addEventListener('change', reflectBgFull);
+  makeBox($('pl-box'), function(x,y,w,h){ PLACE.box_x=x; PLACE.box_y=y; PLACE.box_w=w; PLACE.box_h=h; scTouch(); });
+  makeBox($('pl-bg'),  function(x,y,w,h){ PLACE.bg_box_x=x; PLACE.bg_box_y=y; PLACE.bg_box_w=w; PLACE.bg_box_h=h; scTouch(); });
+  $('pl-bgfull').addEventListener('change', function(){ reflectBgFull(); scTouch(); });
+  $('pl-hidden').addEventListener('change', scTouch);
 }
 
 // ---- load / collect ----------------------------------------------------
@@ -500,11 +547,12 @@ function collectConfig(){
                          (parseInt($('dur-s').value,10)||0);
   out.target_time = $('f-target_time').value || '22:00:00';
   out.media_cues = collectCues();
-  out.box_x = Math.round(PLACE.box_x); out.box_y = Math.round(PLACE.box_y);
-  out.box_w = Math.round(PLACE.box_w); out.box_h = Math.round(PLACE.box_h);
-  out.bg_full = $('pl-bgfull').checked;
-  out.bg_box_x = Math.round(PLACE.bg_box_x); out.bg_box_y = Math.round(PLACE.bg_box_y);
-  out.bg_box_w = Math.round(PLACE.bg_box_w); out.bg_box_h = Math.round(PLACE.bg_box_h);
+  // the shared place, and each OBS scene's own (the forms hold the place of the scene that is picked)
+  scKeep(); if(SCN.cur && SCN.own[SCN.cur]) SCN.touched = false;
+  Object.assign(out, SCN.base);
+  out.scenes = SCN.own;
+  delete out.scene_keys;
+  if(SCN.tabs) SCN.tabs.redraw(); scNote();
   return out;
 }
 

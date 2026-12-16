@@ -54,9 +54,11 @@ Hexcast only ever adds to OBS. It never removes or changes your other sources.
 
 ## 6. A different layout per scene
 
-**Captions**, **Chips**, **Ticker**, **Pictures** and **Net Dive** can sit in a different place in each scene, or stay hidden in one.
+**Captions**, **Chips**, **Ticker**, **Pictures**, **Net Dive**, **Twitch** (chat and alerts), **Countdown**, **Giveaways** and **Music** can sit in a different place in each scene, or stay hidden in one.
 
-On the plugin's tab, above the preview, a row of scene tabs appears. Pick a scene and place things as usual: the picture behind the preview is that scene, and what you set is for that scene only. **All scenes** is the layout every other scene uses. When you switch scenes in OBS, the overlay moves within a second.
+On the plugin's tab, next to where you place things, a row of scene tabs appears. Pick a scene and place things as usual: the picture behind the preview is that scene, and what you set is for that scene only. **All scenes** is the layout every other scene uses. When you switch scenes in OBS, the overlay moves within a second.
+
+To lay out a whole scene at once, open the **OBS Link** tab and use **Scene layout**: every overlay piece from every plugin is on one picture of the scene, and you drag each to its place. It saves to the same settings as the plugins' own tabs.
 
 ## Without OBS Link
 

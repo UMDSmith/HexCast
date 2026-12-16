@@ -60,6 +60,25 @@ Settings persist in `config/countdown.json`.
 
 ---
 
+## A place per OBS scene
+
+With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears on the **Placement** card. Pick a
+scene: the boxes then set where the timer sits while that scene is live, over a picture of that scene, and **Hide the
+timer in this scene** keeps it off screen there. Fonts, colours and the timer itself are the same in every scene. A
+scene you have not touched uses **All scenes**; **Same as all scenes** drops a scene's own place. Press **Save
+settings** to keep it. The overlay follows OBS within a second of a scene switch. Without OBS Link there are no tabs
+and there is one place.
+
+```
+POST /countdown/api/config  {"scene": "Starting", "box_x": 10, "box_y": 70, "box_w": 30, "box_h": 20}
+POST /countdown/api/config  {"scene": "Gaming", "hidden": true}
+POST /countdown/api/config  {"scene": "Gaming", "reset": true}
+GET  /countdown/api/config?scene=Gaming
+```
+
+A source opened with `?scene=Gaming` always shows that scene's place. The places are kept in
+`config/countdown_scenes.json`.
+
 ## Media cues
 
 Auto-fire soundboard clips against the master timer — add **as many as you

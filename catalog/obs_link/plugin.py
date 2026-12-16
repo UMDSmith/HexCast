@@ -17,6 +17,17 @@ def setup(ctx):
     obs_link.attach(ctx.app, ctx.config_dir, ctx.port)
     host = getattr(ctx, "_host", None)
     obs_link._PLUGINS = lambda: [rec.module for rec in list(getattr(host, "loaded", {}).values())]
+
+    def layouts():
+        out = []
+        for pid, rec in list(getattr(host, "loaded", {}).items()):
+            c = rec.ctx
+            if (c.static_dir / "scene_layout.js").is_file():
+                m = c.manifest
+                out.append({"id": pid, "name": getattr(m, "name", "") or pid,
+                            "src": f"{c.static_url}/scene_layout.js?v={getattr(m, 'version', '')}"})
+        return out
+    obs_link._LAYOUTS = layouts
     ctx.when_serving(obs_link.start)
 
 

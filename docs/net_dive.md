@@ -39,7 +39,12 @@ Without OBS Link one placement is used everywhere.
 
 ## Look
 
-The title (`LOOKING IT UP` out of the box), the second line for each kind, the accent colour and the colour of what is looked up are on the tab under **Look**. **Enabled** switches the badge off without touching your bot.
+Everything under **Look** is saved as you change it and shows in the picture of the badge above it. **Enabled** switches the badge off without touching your bot.
+
+- **Words**: the title (`LOOKING IT UP` out of the box) and the second line for each kind.
+- **Font and colours**: the font, the weight and colour of the title, the accent colour and the colour of what is looked up. Leave the font empty for the system font, pick one from the list, type any [Google Fonts](https://fonts.google.com) name, or press **Upload** for a font file (ttf, otf, woff, woff2). A Google font is fetched from the internet by OBS; an uploaded one works with no internet. Fonts uploaded on the Twitch tab are in the list too, and the other way round.
+- **Background**: solid, gradient, animated gradient, glass, outlined frame, neon glow, a picture, or none (words only, with a shadow). Each has its own settings: colour and see-through, second colour and angle, line thickness, how much the picture is darkened, rounded corners. **Upload** adds a picture (png, jpg, gif, webp, apng).
+- **Animation**: what moves **while it is looking** (spinning ring, bouncing dots, sound bars, radar sweep, sonar pulse, orbit, magnifying glass, nothing), the **line along the bottom** (scanning, filling up, pulsing, none), **how it comes in** (rise, drop, from the left or right, pop, zoom, unfold, flip, blur, glitch, fade, none), **how it leaves** (fade, the way it came, shrink, float up, sink, vanish), how long coming and going take, and the dots that count after the title. **Play it coming and going** shows the entrance and exit in the picture.
 
 ## API
 
@@ -51,12 +56,38 @@ Every address takes GET (values in the address) or POST (a JSON body).
 /net-dive/api/test?seconds=4             → show the badge for a few seconds (kind, query)
 /net-dive/api/status                     → on or off, lookups running, how many so far, whether OBS is reachable
 GET|POST /net-dive/api/config            → the settings
+GET|POST /net-dive/api/fonts             → the uploaded fonts; POST a `file` to add one
+GET|POST /net-dive/api/pictures          → the uploaded background pictures; POST a `file` to add one
 ```
 
-`config` takes `enabled`, `title`, `show_query`, `min_seconds`, `kinds` (`{"web": "...", "page": "...", "video": "..."}`; the ones you send are changed), `colors` (`a` the accent, `b` what is looked up, `bg` the panel), and one box at a time:
+`config` takes `enabled`, `title`, `show_query`, `min_seconds`, `kinds` (`{"web": "...", "page": "...", "video": "..."}`; the ones you send are changed), `colors` (`a` the accent, `b` what is looked up, `bg` the panel, any CSS colour), `style` (below; the ones you send are changed), and one box at a time:
 
 ```json
 {"placement": {"scene": "Talk", "box": {"x": 3, "y": 78, "w": 30, "h": 11}}}
 ```
 
 The numbers are % of the screen. `"hidden": true` hides the badge in that scene, `"box": null` puts the scene back on the shared placement. Settings are kept in `config/net_dive.json`.
+
+`style`:
+
+| Key | What it is |
+| --- | --- |
+| `font` | a font name; empty is the system font |
+| `weight` | the title, 100 to 900 |
+| `title_color` | the title's colour |
+| `bg` | `solid`, `gradient`, `animated`, `glass`, `frame`, `glow`, `image`, `none` |
+| `bg2`, `angle` | the second colour and the angle of `gradient` and `animated` |
+| `blur` | px, for `glass` |
+| `border` | the line of `frame` and `glow`, in % of the badge's height (0 to 12) |
+| `image`, `dim` | the picture of `image` (an address, such as `/media/overlays/panel.png`) and how much it is darkened (0 to 1) |
+| `radius` | rounded corners, in % of the badge's height (0 to 50) |
+| `working` | `ring`, `dots`, `bars`, `radar`, `pulse`, `orbit`, `search`, `none` |
+| `bar` | the line along the bottom: `scan`, `fill`, `pulse`, `none` |
+| `dots` | `true` or `false`: the dots that count after the title |
+| `enter` | `rise`, `drop`, `left`, `right`, `pop`, `zoom`, `unfold`, `flip`, `blur`, `glitch`, `fade`, `none` |
+| `exit` | `fade`, `same` (the entrance backwards), `zoom`, `up`, `down`, `none` |
+| `anim_seconds` | how long coming and going take (0.05 to 3) |
+
+```json
+{"style": {"font": "Orbitron", "bg": "glow", "working": "radar", "enter": "glitch"}}
+```

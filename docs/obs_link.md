@@ -7,13 +7,13 @@ Made by [JocTeev](https://www.twitch.tv/jocteev) and shared with Hexcast.
 By itself OBS Link shows nothing on stream. It does two things for the other plugins:
 
 - **Add to OBS**: a button next to every plugin's OBS address that makes the Browser source in OBS for you.
-- **A place per scene**: **Captions**, **Chips**, **Ticker**, **Pictures** and **Net Dive** can sit somewhere else in each scene, and follow OBS when you switch.
+- **A place per scene**: **Captions**, **Chips**, **Ticker**, **Pictures**, **Net Dive**, **Twitch** (chat and alerts), **Countdown**, **Giveaways** and **Music** can sit somewhere else in each scene, and follow OBS when you switch.
 
 New to Hexcast? [Start here](getting_started.md).
 
 Install **OBS Link** from the **+** tab (or `python hexcast.py plugins install obs_link`). It needs OBS 28 or later.
 
-Contents: [Set it up](#set-it-up) · [Add to OBS](#add-to-obs) · [A place per scene](#a-place-per-scene) · [The tab](#the-tab) · [API](#api) · [For plugin authors](#for-plugin-authors) · [Troubleshooting](#troubleshooting)
+Contents: [Set it up](#set-it-up) · [Add to OBS](#add-to-obs) · [A place per scene](#a-place-per-scene) · [Scene layout](#scene-layout) · [The tab](#the-tab) · [API](#api) · [For plugin authors](#for-plugin-authors) · [Troubleshooting](#troubleshooting)
 
 ## Set it up
 
@@ -40,9 +40,25 @@ Audio is left as OBS sets it. For a source that plays sound (Soundboard, Clips, 
 
 ## A place per scene
 
-Captions, Chips, Ticker, Pictures and Net Dive show a row of scene tabs above their preview while OBS Link is connected. Pick a scene and place things: that layout is used while that scene is live. **All scenes** is what every scene without its own layout uses. OBS Link looks at OBS once a second, so an overlay moves within a second of a scene switch.
+Captions, Chips, Ticker, Pictures, Net Dive, Twitch (chat and alerts), Countdown, Giveaways and Music show a row of scene tabs next to their placement settings while OBS Link is connected. The place is always set on the plugin's own tab; without OBS Link those tabs do not show and each overlay has one place, set the same way. Pick a scene and place things: that layout is used while that scene is live. **All scenes** is what every scene without its own layout uses. OBS Link looks at OBS once a second, so an overlay moves within a second of a scene switch.
 
 An overlay opened with `?scene=Name` always shows that scene's layout and does not follow OBS.
+
+## Scene layout
+
+The **Scene layout** card on the OBS Link tab shows every Hexcast overlay piece on one picture of a scene: the Twitch chat and alerts and their backgrounds, the countdown, each ticker, each placed chip, the captions parts, the picture box and the Net Dive badge, each in its plugin's colour.
+
+- **Pick a scene** in the row of tabs. What you set is for that scene only. **All scenes** is the place every scene without its own uses.
+- **Drag a box** to move it, **drag a corner** to resize it. It is saved as you let go, by the plugin that owns it, so the plugin's own tab shows the same place.
+- **Where pieces overlap**, small pieces are drawn above large ones; click a name in the list under the picture to bring that piece to the front.
+- **The list** has, per plugin: **Hide in this scene** for each piece, **Same as all scenes** to drop a scene's own places, **Add to OBS** for its sources, and a link to its tab.
+- **Giveaways and Music** have no free box. They show in the list with their own choices (where, size or width, hide).
+- **A dashed box** is a Twitch chat or alert that still uses its classic position; drag it and it is placed by its box from then on.
+- **Chips with no spot yet** (stacked at the landing spot) are not drawn; place them once on the Chips tab.
+
+The picture is the scene as OBS shows it, so sources already in the scene are in it. **Refresh the picture** takes a new one. Avatars are not here: each avatar overlay is its own OBS source that you place in OBS.
+
+Nothing needs this view. Every plugin keeps its own placement settings on its own tab, with or without OBS Link.
 
 ## The tab
 
@@ -88,6 +104,28 @@ Put `"recommends": ["obs_link"]` in your `plugin.json` so the + tab offers it.
 **Scene changes.** Put a `scene_changed(scene)` function (plain or async) in your entry module and OBS Link calls it when OBS switches scene. `link.scene()` is the live scene as last seen (`""` when unknown).
 
 **In your tab.** OBS Link loads `obs.js` into every page that has the top bar. It adds the Add to OBS button to any standard `.url` row whose address has `/overlay` in it (`data-obs-name="..."` on the row names the source yourself, `data-no-obs` leaves the row alone). `HexObs.sceneTabs(element, {onPick, has})` draws the row of scene tabs and `HexObs.shotUrl(scene)` is a picture of a scene. Wait for it with the `hexobs-ready` event; without OBS Link neither exists and your tab works as before.
+
+### Joining the scene layout
+
+A plugin's pieces show on the **Scene layout** card when it ships `static/scene_layout.js`. The script puts an adapter in `window.HexLayout` under the plugin's id; it talks to the plugin's own API, and OBS Link stores nothing.
+
+```js
+(window.HexLayout = window.HexLayout || {}).my_plugin = {
+  tab: "/my-plugin",                              // the plugin's own tab
+  overlays: [{ url: "/my-plugin/overlay" }],       // offered as Add to OBS
+  load: function (scene) {                        // scene is "" for All scenes
+    return fetch("/my-plugin/api/config?scene=" + encodeURIComponent(scene)).then(r => r.json()).then(c => ({
+      items: [{ id: "box", label: "Scoreboard", kind: "box", x: c.x, y: c.y, w: c.w, h: c.h,   // % of the screen, top-left
+                own: c.own, canHide: true, hidden: c.hidden }]
+    }));
+  },
+  move: function (scene, id, box) { /* save {x, y, w, h} */ },
+  hide: function (scene, id, on) { /* hide or show it there */ },
+  reset: function (scene) { /* the scene goes back to the shared place */ }
+};
+```
+
+An item is a `box` (x, y, w, h; `resize: false` for one that only moves, `angle` in degrees, `off: true` drawn dashed), a `point` (x, y), or a `preset` with `fields` (`{key, label, value, options | type: "number"}`), saved through `set(scene, id, key, value)`. `own` says the scene has a place of its own, `note` is shown beside the name. Each call answers a promise. `GET /obs-link/api/layouts` lists the running plugins that have one.
 
 ## Troubleshooting
 

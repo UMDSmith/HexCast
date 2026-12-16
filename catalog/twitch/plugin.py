@@ -6,6 +6,11 @@ from hexcast_plugins.twitch_core import core as tc
 from . import twitch
 
 
+async def scene_changed(scene):
+    """OBS switched scene: the OBS Link plugin calls this in every plugin that has it."""
+    await twitch.scene_changed(scene)
+
+
 def setup(ctx):
     twitch.attach_twitch(ctx.app, ctx.port)
     # what the shared connection (twitch_core) reports - each hook goes again when this plugin stops

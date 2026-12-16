@@ -7,38 +7,146 @@
   #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0}
   /* --u is 1% of the box's height in px (set by the script), so the badge scales with its box. */
   #box{position:absolute;--u:1.2px}
-  .badge{--a:#37e6ff;--b:#ffffff;--bg:rgba(18,18,26,.88);
+  .badge{--a:#37e6ff;--b:#ffffff;--t:#ffffff;--bg:rgba(18,18,26,.88);--bg2:#1a1a2e;--ang:135deg;--rad:16;--bw:2;
+    --blur:8px;--dim:.35;--img:none;--font:'Segoe UI';--weight:700;
     position:absolute;inset:0;box-sizing:border-box;display:flex;align-items:center;gap:calc(var(--u)*13);
-    padding:0 calc(var(--u)*16);background:var(--bg);border-radius:calc(var(--u)*16);overflow:hidden;
-    font-family:'Segoe UI',system-ui,-apple-system,sans-serif;color:#fff;
-    opacity:0;transform:translateY(calc(var(--u)*8));visibility:hidden;
-    transition:opacity .3s ease,transform .3s ease,visibility 0s linear .3s}
-  .badge.in{opacity:1;transform:none;visibility:visible;transition:opacity .3s ease,transform .3s ease}
-  .ring{flex:none;width:calc(var(--u)*46);height:calc(var(--u)*46);border-radius:50%;box-sizing:border-box;
-    border:calc(var(--u)*6) solid rgba(255,255,255,.16);border-top-color:var(--a);animation:spin .9s linear infinite}
-  @keyframes spin{to{transform:rotate(360deg)}}
-  .text{min-width:0;display:flex;flex-direction:column;gap:calc(var(--u)*5)}
-  .title{font-weight:700;font-size:calc(var(--u)*25);line-height:1.1;letter-spacing:.06em;white-space:nowrap;
+    padding:0 calc(var(--u)*16);background:var(--bg);border-radius:calc(var(--u)*var(--rad));overflow:hidden;
+    font-family:var(--font),'Segoe UI',system-ui,-apple-system,sans-serif;color:var(--t);
+    opacity:0;visibility:hidden}
+  .badge.on{opacity:1;visibility:visible}
+
+  /* ---- backgrounds ---- */
+  .bg-gradient{background:linear-gradient(var(--ang),var(--bg),var(--bg2))}
+  .bg-animated{background:linear-gradient(var(--ang),var(--bg),var(--bg2),var(--bg));background-size:300% 300%;
+    animation:nd-flow 6s ease infinite}
+  @keyframes nd-flow{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+  .bg-glass{-webkit-backdrop-filter:blur(var(--blur));backdrop-filter:blur(var(--blur));
+    border:calc(var(--u)*1.2) solid rgba(255,255,255,.2)}
+  .bg-frame{border:calc(var(--u)*var(--bw)) solid var(--a)}
+  .bg-glow{border:calc(var(--u)*var(--bw)) solid var(--a);
+    box-shadow:0 0 calc(var(--u)*16) var(--a),inset 0 0 calc(var(--u)*12) rgba(255,255,255,.08)}
+  .bg-glow .halo{display:block}
+  .bg-image{background:linear-gradient(rgba(0,0,0,var(--dim)),rgba(0,0,0,var(--dim))),var(--img) center/cover no-repeat,var(--bg)}
+  .bg-none{background:transparent;text-shadow:0 calc(var(--u)*1.5) calc(var(--u)*5) rgba(0,0,0,.9),0 0 calc(var(--u)*2) #000}
+  /* the neon glow breathes */
+  .halo{display:none;position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+    box-shadow:inset 0 0 calc(var(--u)*22) var(--a);opacity:.25;animation:nd-breathe 1.8s ease-in-out infinite}
+  @keyframes nd-breathe{0%,100%{opacity:.12}50%{opacity:.5}}
+
+  /* ---- the animation while it is up ---- */
+  .work{flex:none;position:relative;width:calc(var(--u)*46);height:calc(var(--u)*46)}
+  .work i{position:absolute;display:none;box-sizing:border-box}
+  .work i::before,.work i::after{position:absolute;box-sizing:border-box}
+  .w-none{display:none}
+  @keyframes nd-spin{to{transform:rotate(360deg)}}
+
+  .w-ring i:nth-child(1){display:block;inset:0;border-radius:50%;border:calc(var(--u)*6) solid rgba(255,255,255,.16);
+    border-top-color:var(--a);animation:nd-spin .9s linear infinite}
+
+  .w-dots i:nth-child(-n+3){display:block;top:calc(var(--u)*18);width:calc(var(--u)*10);height:calc(var(--u)*10);
+    border-radius:50%;background:var(--a);animation:nd-bounce 1s ease-in-out infinite}
+  .w-dots i:nth-child(1){left:calc(var(--u)*2)}
+  .w-dots i:nth-child(2){left:calc(var(--u)*18);animation-delay:.15s}
+  .w-dots i:nth-child(3){left:calc(var(--u)*34);animation-delay:.3s}
+  @keyframes nd-bounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(calc(var(--u)*-12));opacity:1}}
+
+  .w-bars i{display:block;bottom:calc(var(--u)*5);width:calc(var(--u)*7);height:calc(var(--u)*36);border-radius:calc(var(--u)*2);
+    background:var(--a);transform-origin:50% 100%;animation:nd-eq .9s ease-in-out infinite}
+  .w-bars i:nth-child(1){left:calc(var(--u)*3)}
+  .w-bars i:nth-child(2){left:calc(var(--u)*14);animation-delay:-.6s}
+  .w-bars i:nth-child(3){left:calc(var(--u)*25);animation-delay:-.3s}
+  .w-bars i:nth-child(4){left:calc(var(--u)*36);animation-delay:-.75s}
+  @keyframes nd-eq{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
+
+  .w-radar i:nth-child(1){display:block;inset:0;border-radius:50%;border:calc(var(--u)*3) solid rgba(255,255,255,.2)}
+  .w-radar i:nth-child(2){display:block;inset:calc(var(--u)*3);border-radius:50%;
+    background:conic-gradient(from 0deg,transparent 0 65%,var(--a));animation:nd-spin 1.4s linear infinite}
+  .w-radar i:nth-child(3){display:block;left:calc(var(--u)*20);top:calc(var(--u)*20);width:calc(var(--u)*6);height:calc(var(--u)*6);
+    border-radius:50%;background:var(--t)}
+
+  .w-pulse i:nth-child(1){display:block;left:calc(var(--u)*17);top:calc(var(--u)*17);width:calc(var(--u)*12);height:calc(var(--u)*12);
+    border-radius:50%;background:var(--a)}
+  .w-pulse i:nth-child(2),.w-pulse i:nth-child(3){display:block;inset:0;border-radius:50%;
+    border:calc(var(--u)*3) solid var(--a);animation:nd-ping 1.6s ease-out infinite}
+  .w-pulse i:nth-child(3){animation-delay:-.8s}
+  @keyframes nd-ping{from{transform:scale(.25);opacity:1}to{transform:scale(1);opacity:0}}
+
+  .w-orbit i:nth-child(1){display:block;inset:calc(var(--u)*5);border-radius:50%;border:calc(var(--u)*3) solid rgba(255,255,255,.2)}
+  .w-orbit i:nth-child(2){display:block;inset:0;animation:nd-spin 1.2s linear infinite}
+  .w-orbit i:nth-child(2)::before{content:"";left:calc(var(--u)*18);top:0;width:calc(var(--u)*11);height:calc(var(--u)*11);
+    border-radius:50%;background:var(--a)}
+  .w-orbit i:nth-child(3){display:block;inset:0;animation:nd-spin 2s linear infinite reverse}
+  .w-orbit i:nth-child(3)::before{content:"";left:calc(var(--u)*20);bottom:calc(var(--u)*1);width:calc(var(--u)*7);height:calc(var(--u)*7);
+    border-radius:50%;background:var(--t);opacity:.8}
+  .w-orbit i:nth-child(4){display:block;left:calc(var(--u)*17);top:calc(var(--u)*17);width:calc(var(--u)*12);height:calc(var(--u)*12);
+    border-radius:50%;background:var(--a);opacity:.55}
+
+  /* a magnifying glass going round in small circles */
+  .w-search i:nth-child(1){display:block;inset:0;animation:nd-look 1.6s linear infinite}
+  .w-search i:nth-child(1)::before{content:"";left:calc(var(--u)*5);top:calc(var(--u)*4);width:calc(var(--u)*26);height:calc(var(--u)*26);
+    border-radius:50%;border:calc(var(--u)*5) solid var(--a)}
+  .w-search i:nth-child(1)::after{content:"";left:calc(var(--u)*29);top:calc(var(--u)*24);width:calc(var(--u)*6);height:calc(var(--u)*17);
+    border-radius:calc(var(--u)*3);background:var(--a);transform:rotate(-45deg)}
+  @keyframes nd-look{from{transform:rotate(0) translateX(calc(var(--u)*4)) rotate(0)}
+    to{transform:rotate(360deg) translateX(calc(var(--u)*4)) rotate(-360deg)}}
+
+  /* ---- the words ---- */
+  .text{position:relative;min-width:0;display:flex;flex-direction:column;gap:calc(var(--u)*5)}
+  .title{font-weight:var(--weight);font-size:calc(var(--u)*25);line-height:1.1;letter-spacing:.06em;white-space:nowrap;
     overflow:hidden;text-overflow:ellipsis}
-  .dots::after{content:"";animation:dots 1.2s steps(4) infinite}
-  @keyframes dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+  .dots::after{content:"";animation:nd-dots 1.2s steps(4) infinite}
+  .dots.off::after{content:none;animation:none}
+  @keyframes nd-dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
   .sub{font-weight:600;font-size:calc(var(--u)*17);line-height:1.15;color:var(--a);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .sub:empty{display:none}
   .sub .q{color:var(--b)}
+
+  /* ---- the line along the bottom ---- */
   .bar{position:absolute;left:0;right:0;bottom:0;height:calc(var(--u)*4);overflow:hidden;background:rgba(255,255,255,.08)}
-  .bar::before{content:"";position:absolute;top:0;bottom:0;width:35%;
-    background:linear-gradient(90deg,transparent,var(--a),transparent);animation:scan 1.3s ease-in-out infinite}
-  @keyframes scan{0%{left:-35%}100%{left:100%}}
+  .bar::before{content:"";position:absolute;top:0;bottom:0}
+  .b-none{display:none}
+  .b-scan::before{width:35%;background:linear-gradient(90deg,transparent,var(--a),transparent);animation:nd-scan 1.3s ease-in-out infinite}
+  @keyframes nd-scan{0%{left:-35%}100%{left:100%}}
+  .b-fill::before{left:0;width:100%;background:var(--a);transform-origin:0 50%;animation:nd-fill 2.6s ease-in-out infinite}
+  @keyframes nd-fill{0%{transform:scaleX(0);opacity:1}80%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}
+  .b-pulse::before{left:0;width:100%;background:var(--a);animation:nd-barpulse 1.4s ease-in-out infinite}
+  @keyframes nd-barpulse{0%,100%{opacity:.15}50%{opacity:1}}
+
+  /* ---- coming (played backwards for the exit "same") ---- */
+  @keyframes nd-in-fade{from{opacity:0}}
+  @keyframes nd-in-rise{from{opacity:0;transform:translateY(calc(var(--u)*10))}}
+  @keyframes nd-in-drop{from{opacity:0;transform:translateY(calc(var(--u)*-10))}}
+  @keyframes nd-in-left{from{opacity:0;transform:translateX(calc(var(--u)*-60))}}
+  @keyframes nd-in-right{from{opacity:0;transform:translateX(calc(var(--u)*60))}}
+  @keyframes nd-in-pop{0%{opacity:0;transform:scale(.6)}70%{opacity:1;transform:scale(1.06)}100%{transform:scale(1)}}
+  @keyframes nd-in-zoom{from{opacity:0;transform:scale(1.35)}}
+  @keyframes nd-in-unfold{from{clip-path:inset(0 100% 0 0 round calc(var(--u)*var(--rad)))}to{clip-path:inset(0 0 0 0 round calc(var(--u)*var(--rad)))}}
+  @keyframes nd-in-flip{from{opacity:0;transform:perspective(800px) rotateX(-85deg)}to{transform:perspective(800px) rotateX(0)}}
+  @keyframes nd-in-blur{from{opacity:0;filter:blur(calc(var(--u)*10))}to{filter:blur(0)}}
+  @keyframes nd-in-glitch{
+    0%{opacity:0;transform:translateX(calc(var(--u)*-14)) skewX(-12deg);clip-path:inset(0 0 70% 0)}
+    15%{opacity:1;transform:translateX(calc(var(--u)*10)) skewX(8deg);clip-path:inset(55% 0 10% 0)}
+    30%{opacity:.4;transform:translateX(calc(var(--u)*-6));clip-path:inset(20% 0 45% 0)}
+    45%{opacity:1;transform:translateX(calc(var(--u)*5)) skewX(-4deg);clip-path:inset(0 0 25% 0)}
+    60%{opacity:.6;transform:translateX(calc(var(--u)*-3));clip-path:inset(35% 0 0 0)}
+    80%{opacity:1;transform:translateX(calc(var(--u)*2));clip-path:inset(0 0 0 0)}
+    100%{transform:none;clip-path:inset(0 0 0 0)}}
+  /* ---- going ---- */
+  @keyframes nd-out-fade{to{opacity:0}}
+  @keyframes nd-out-zoom{to{opacity:0;transform:scale(.7)}}
+  @keyframes nd-out-up{to{opacity:0;transform:translateY(calc(var(--u)*-12))}}
+  @keyframes nd-out-down{to{opacity:0;transform:translateY(calc(var(--u)*12))}}
 </style></head>
 <body>
 <div id="stage"><div id="box"><div class="badge" id="badge">
-  <div class="ring"></div>
+  <div class="halo"></div>
+  <div class="work" id="work"><i></i><i></i><i></i><i></i></div>
   <div class="text">
-    <div class="title"><span id="title"></span><span class="dots"></span></div>
+    <div class="title"><span id="title"></span><span class="dots" id="dots"></span></div>
     <div class="sub" id="sub"></div>
   </div>
-  <div class="bar"></div>
+  <div class="bar" id="bar"></div>
 </div></div></div>
 <script>
 const qs = new URLSearchParams(location.search);
@@ -47,19 +155,81 @@ const stage = document.getElementById('stage'), box = document.getElementById('b
 function fit(){ const s = Math.min(innerWidth/1920, innerHeight/1080); stage.style.transform = `scale(${s})`; }
 addEventListener('resize', fit); fit();
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let shown = false, lastBox = '';
+
+/* ---- fonts: one that was uploaded is served by Hexcast; any other name is a Google font. Nothing is
+        fetched from the internet while no font is picked. ---- */
+const cleanFont = n => String(n || '').replace(/["'\\<>{};]/g, '').trim();
+let uploaded = null; const asked = {};
+function loadFont(name){
+  if (!name || asked[name]) return; asked[name] = true;
+  (uploaded = uploaded || fetch('/net-dive/api/fonts', {cache:'no-store'}).then(r => r.json()).then(d => d.fonts || []).catch(() => []))
+    .then(list => {
+      const up = list.find(f => f.name === name); let el;
+      if (up){ el = document.createElement('style');
+        el.textContent = '@font-face{font-family:"' + cleanFont(up.name) + '";src:url("' + up.url + '") format("' + up.format + '");font-weight:100 900;font-display:swap}'; }
+      else { el = document.createElement('link'); el.rel = 'stylesheet';
+        const fam = encodeURIComponent(name).replace(/%20/g, '+');
+        el.href = 'https://fonts.googleapis.com/css2?family=' + fam + ':wght@400;500;600;700;800;900&display=swap';
+        el.onerror = () => { const again = document.createElement('link'); again.rel = 'stylesheet';   // a font with fewer weights
+          again.href = 'https://fonts.googleapis.com/css2?family=' + fam + '&display=swap'; document.head.appendChild(again); }; }
+      document.head.appendChild(el);
+    });
+}
+
+/* ---- the look ---- */
+let ST = {}, lastStyle = '';
+function applyStyle(st, colors){
+  const key = JSON.stringify([st, colors]); if (key === lastStyle) return; lastStyle = key; ST = st || {};
+  const set = (k, v) => badge.style.setProperty(k, v), c = colors || {};
+  if (c.a) set('--a', c.a); if (c.b) set('--b', c.b); if (c.bg) set('--bg', c.bg);
+  set('--t', ST.title_color || '#ffffff'); set('--bg2', ST.bg2 || '#1a1a2e'); set('--ang', (+ST.angle || 0) + 'deg');
+  set('--rad', +ST.radius >= 0 ? +ST.radius : 16); set('--bw', +ST.border >= 0 ? +ST.border : 2);
+  set('--blur', (+ST.blur || 0) + 'px'); set('--dim', +ST.dim || 0); set('--weight', +ST.weight || 700);
+  set('--img', ST.image ? 'url("' + String(ST.image).replace(/["\\\n\r]/g, '') + '")' : 'none');
+  const font = cleanFont(ST.font); loadFont(font); set('--font', font ? '"' + font + '"' : "'Segoe UI'");
+  const on = badge.classList.contains('on');
+  badge.className = 'badge bg-' + (ST.bg || 'solid') + (on ? ' on' : '');
+  document.getElementById('work').className = 'work w-' + (ST.working || 'ring');
+  document.getElementById('bar').className = 'bar b-' + (ST.bar || 'scan');
+  document.getElementById('dots').className = 'dots' + (ST.dots === false ? ' off' : '');
+}
+
+/* ---- coming and going ---- */
+let shown = false, lastBox = '', timer = 0, replaying = false;
+const secs = () => Math.min(3, Math.max(0.05, +ST.anim_seconds || 0.3));
+function play(anim){ badge.style.animation = 'none'; void badge.offsetWidth; badge.style.animation = anim; }
+function show(){
+  clearTimeout(timer); shown = true; badge.classList.add('on');
+  const e = ST.enter || 'rise';
+  play(e === 'none' ? 'none' : 'nd-in-' + e + ' ' + secs() + 's cubic-bezier(.2,.8,.2,1) both');
+}
+function hide(){
+  clearTimeout(timer); shown = false;
+  const x = ST.exit || 'fade', e = ST.enter || 'rise';
+  const done = () => { badge.classList.remove('on'); badge.style.animation = 'none'; };
+  if (x === 'none' || (x === 'same' && e === 'none')) return done();
+  play(x === 'same' ? 'nd-in-' + e + ' ' + secs() + 's cubic-bezier(.2,.8,.2,1) reverse both' : 'nd-out-' + x + ' ' + secs() + 's ease both');
+  timer = setTimeout(done, secs() * 1000 + 30);
+}
+// the panel's "Play it" button: go, then come back
+addEventListener('message', e => {
+  if (e.data !== 'nd-replay' || replaying) return;
+  replaying = true; if (shown) hide();
+  setTimeout(() => { show(); replaying = false; }, secs() * 1000 + 450);
+});
+
 async function tick(){
   let s; try { s = await (await fetch('/net-dive/api/state' + (extra ? '?' + extra : ''), {cache:'no-store'})).json(); } catch(e){ return; }
   const b = s.box || {}, key = [b.x,b.y,b.w,b.h].join();
   if (key !== lastBox){ lastBox = key;
     Object.assign(box.style, {left:b.x+'%', top:b.y+'%', width:b.w+'%', height:b.h+'%'});
     box.style.setProperty('--u', ((+b.h || 11) * 10.8 / 100) + 'px'); }
-  const c = s.colors || {};
-  if (c.a) badge.style.setProperty('--a', c.a); if (c.b) badge.style.setProperty('--b', c.b); if (c.bg) badge.style.setProperty('--bg', c.bg);
+  applyStyle(s.style || {}, s.colors || {});
   document.getElementById('title').textContent = s.title || '';
   document.getElementById('sub').innerHTML = esc(s.sub) + (s.query ? (s.sub ? ' · ' : '') + '<span class="q">' + esc(s.query) + '</span>' : '');
-  if (s.visible && !shown){ shown = true; badge.classList.add('in'); }
-  else if (!s.visible && shown){ shown = false; badge.classList.remove('in'); }
+  if (replaying) return;
+  if (s.visible && !shown) show();
+  else if (!s.visible && shown) hide();
 }
 tick(); setInterval(tick, 250);
 </script>

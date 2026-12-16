@@ -555,10 +555,81 @@ def status() -> dict:
             "history": hist, "overlays": len(HUB.overlay), "channels": [r["login"] for r in tc.configured_channels()]}
 
 
+# A place per OBS scene (with the OBS Link plugin): in a scene the card can sit somewhere else, be another size,
+# or stay hidden. {scene name: {"position"?, "scale"?, "hidden"?}} in config/giveaways_scenes.json; what a scene
+# does not have is the Look's. An overlay shows the place of the scene that is live; one opened with ?scene=Name
+# always shows that scene's.
+SCENES_PATH = CONFIG_PATH.with_name("giveaways_scenes.json")
+SCENE_KEYS = ("position", "scale", "hidden")
+POSITIONS = ("center", "top", "bottom", "left", "right")
+MAX_SCENES = 100
+LIVE_SCENE = ""                                      # the scene that is live in OBS, as OBS Link last said
+
+
+def clean_scenes(raw: Any) -> dict:
+    out: dict[str, dict] = {}
+    for name, over in (raw.items() if isinstance(raw, dict) else ()):
+        name = str(name)[:200]
+        if not name or not isinstance(over, dict) or len(out) >= MAX_SCENES:
+            continue
+        keep: dict[str, Any] = {}
+        if over.get("position") in POSITIONS:
+            keep["position"] = over["position"]
+        if over.get("scale") is not None:
+            try:
+                lo, hi = NUMBERS["scale"]
+                keep["scale"] = int(max(lo, min(hi, float(over["scale"]))))
+            except (TypeError, ValueError):
+                pass
+        if over.get("hidden"):
+            keep["hidden"] = True
+        if keep:
+            out[name] = keep
+    return out
+
+
+def load_scenes() -> dict:
+    try:
+        return clean_scenes(json.loads(SCENES_PATH.read_text(encoding="utf-8")))
+    except Exception:
+        return {}
+
+
+def save_scenes(scenes: Any) -> dict:
+    clean = clean_scenes(scenes)
+    if clean or SCENES_PATH.exists():
+        SCENES_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+SCENES = load_scenes()
+
+
+def look_for(scene: str | None) -> dict:
+    """The look as it is in `scene` (None or "": the shared one)."""
+    own = SCENES.get(scene or "")
+    return {**CONFIG["look"], **own} if own else CONFIG["look"]
+
+
+def _obs_scene() -> str:
+    """The scene that is live in OBS, when the OBS Link plugin is running and connected."""
+    try:
+        from hexcast_core import running_plugin
+        link = running_plugin("obs_link")
+        return str(link.scene() or "") if link and hasattr(link, "scene") else ""
+    except Exception:
+        return ""
+
+
 class Hub:
     def __init__(self) -> None:
         self.overlay: dict[WebSocket, bool] = {}     # overlay socket -> is it the tab's preview?
         self.panels: set[WebSocket] = set()
+        self.fixed: dict[WebSocket, str] = {}        # overlays opened with ?scene=: they do not follow OBS
+
+    def look_of(self, ws: WebSocket) -> dict:
+        """The look an overlay gets: its scene's (the tab's preview: the shared one, the tab sends it the rest)."""
+        return CONFIG["look"] if self.overlay.get(ws) else look_for(self.fixed.get(ws, LIVE_SCENE))
 
     @staticmethod
     async def _send(ws: WebSocket, text: str) -> bool:
@@ -569,16 +640,15 @@ class Hub:
             return False
 
     async def overlays(self, show: dict | None = None, preview_only: bool = False) -> None:
-        text = json.dumps({"type": "show", "show": overlay_view(SHOW if show is None else show), "look": CONFIG["look"],
-                           "preview_only": preview_only})
+        view = overlay_view(SHOW if show is None else show)
         for ws, preview in list(self.overlay.items()):
+            text = json.dumps({"type": "show", "show": view, "look": self.look_of(ws), "preview_only": preview_only})
             if (preview or not preview_only) and not await self._send(ws, text):
                 self.overlay.pop(ws, None)
 
     async def look(self) -> None:
-        text = json.dumps({"type": "look", "look": CONFIG["look"]})
         for ws in list(self.overlay):
-            if not await self._send(ws, text):
+            if not await self._send(ws, json.dumps({"type": "look", "look": self.look_of(ws)})):
                 self.overlay.pop(ws, None)
 
     async def _panels(self, payload: dict) -> None:
@@ -596,6 +666,17 @@ class Hub:
 
 
 HUB = Hub()
+
+
+async def scene_changed(scene: str) -> None:
+    """OBS switched scene (the OBS Link plugin says so): the overlay moves to that scene's place."""
+    global LIVE_SCENE
+    scene = str(scene or "")
+    if scene == LIVE_SCENE:
+        return
+    before, LIVE_SCENE = look_for(LIVE_SCENE), scene
+    if look_for(scene) != before:
+        await HUB.look()
 
 
 # --------------------------------------------------------------------------
@@ -653,9 +734,19 @@ async def api_config():
 async def api_set_config(request: Request):
     """Any settings ({channel, eligible, exclude, exclude_winners, countdown, hold, announce, announce_delay, message,
     sound_start, sound_win, look, prizes}); what is left out stays. The winners list is not set here."""
-    global CONFIG
+    global CONFIG, SCENES
     try:
         body = await _body(request)
+        if body.get("scene"):
+            # one scene's own place: {"scene": "Gaming", "position": "top", "scale": 80, "hidden": true}. A key sent
+            # as null goes back to the Look's; "reset": true gives the scene the Look's place back.
+            scene = str(body["scene"])[:200]
+            own = {} if body.get("reset") else {**SCENES.get(scene, {}), **{k: body[k] for k in SCENE_KEYS if k in body}}
+            if own.get("position") is not None and own["position"] not in POSITIONS:
+                raise Problem(f"position is one of {', '.join(POSITIONS)}")
+            SCENES = save_scenes({**{k: v for k, v in SCENES.items() if k != scene}, scene: {k: v for k, v in own.items() if v is not None}})
+            await HUB.look()
+            return {"ok": True, "scene": scene, "own": SCENES.get(scene, {}), "look": look_for(scene), "scenes": SCENES}
         merged = {**CONFIG, **{k: v for k, v in body.items() if k in DEFAULT_CONFIG and k != "history"}}
         if isinstance(body.get("eligible"), dict):
             merged["eligible"] = {**CONFIG["eligible"], **body["eligible"]}
@@ -667,6 +758,12 @@ async def api_set_config(request: Request):
     await HUB.look()
     await HUB.status()
     return {"ok": True, "config": CONFIG}
+
+
+@router.get("/api/scenes")
+async def api_scenes():
+    """The place per OBS scene: {scene: {position?, scale?, hidden?}}, and the scene that is live."""
+    return {"ok": True, "scenes": SCENES, "scene_keys": list(SCENE_KEYS), "scene": LIVE_SCENE}
 
 
 @router.post("/api/prizes")
@@ -919,14 +1016,17 @@ async def ws_overlay(ws: WebSocket, preview: str = ""):
     """The overlay's socket (?preview=1: the tab's preview, which also gets the tab's preview-only tests)."""
     await ws.accept()
     HUB.overlay[ws] = preview in ("1", "true", "yes")
+    if "scene" in ws.query_params:                   # ?scene=Name: that scene's place, whatever is live in OBS
+        HUB.fixed[ws] = ws.query_params["scene"]
     try:
-        await ws.send_text(json.dumps({"type": "show", "show": overlay_view(SHOW), "look": CONFIG["look"]}))
+        await ws.send_text(json.dumps({"type": "show", "show": overlay_view(SHOW), "look": HUB.look_of(ws)}))
         while True:
             await ws.receive_text()
     except (WebSocketDisconnect, Exception):
         pass
     finally:
         HUB.overlay.pop(ws, None)
+        HUB.fixed.pop(ws, None)
 
 
 @router.websocket("/ws")
@@ -969,8 +1069,9 @@ async def shutdown() -> None:
 
 
 def attach(app, port: int = 4747) -> None:
-    global APP
+    global APP, LIVE_SCENE
     APP = app
+    LIVE_SCENE = _obs_scene()
     app.include_router(router)
     print(f"  Giveaways:           http://localhost:{port}/giveaways", flush=True)
     print(f"  Giveaway source:     http://localhost:{port}/giveaways/overlay", flush=True)

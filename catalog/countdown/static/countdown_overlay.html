@@ -119,6 +119,7 @@ function hexToRgba(hex, alpha){
 
 function applyConfig(cfg){
   CFG = cfg;
+  document.body.style.visibility = cfg.hidden ? 'hidden' : '';       // hidden in this OBS scene
   var r = document.documentElement.style;
   loadFont(cfg.font_family);
   r.setProperty('--font', '"' + cfg.font_family + '"');
@@ -212,7 +213,9 @@ setInterval(render, 100);
 
 function connect(){
   var proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  var ws = new WebSocket(proto + '://' + location.host + '/countdown/ws/overlay');
+  // ?scene=Name shows that OBS scene's place, whatever is live in OBS (the place per scene needs the OBS Link plugin)
+  var qs = new URLSearchParams(location.search);
+  var ws = new WebSocket(proto + '://' + location.host + '/countdown/ws/overlay' + (qs.has('scene') ? '?scene=' + encodeURIComponent(qs.get('scene')) : ''));
   ws.onmessage = function(e){
     var m; try { m = JSON.parse(e.data); } catch(err){ return; }
     if(m.type === 'config') applyConfig(m.config);

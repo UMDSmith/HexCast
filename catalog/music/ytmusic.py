@@ -337,10 +337,86 @@ STATE = State()
 # broadcast hub
 # --------------------------------------------------------------------------
 
+# A place per OBS scene (with the OBS Link plugin): in a scene the now-playing card can sit somewhere else, be
+# another width, or stay hidden. {scene name: {"align"?, "valign"?, "width"?, "hidden"?}} in
+# config/ytmusic_scenes.json; what a scene does not have is the Layout card's. An overlay shows the place of the
+# scene that is live; one opened with ?scene=Name always shows that scene's. Only the card is hidden: the music
+# plays on.
+SCENES_PATH = CONFIG_PATH.with_name("ytmusic_scenes.json")
+SCENE_CHOICES = {"align": ("left", "center", "right"), "valign": ("top", "middle", "bottom")}
+SCENE_KEYS = ("align", "valign", "width", "hidden")
+MAX_SCENES = 100
+LIVE_SCENE = ""                                      # the scene that is live in OBS, as OBS Link last said
+
+
+def clean_scenes(raw: Any) -> dict:
+    out: dict[str, dict] = {}
+    for name, over in (raw.items() if isinstance(raw, dict) else ()):
+        name = str(name)[:200]
+        if not name or not isinstance(over, dict) or len(out) >= MAX_SCENES:
+            continue
+        keep: dict[str, Any] = {k: over[k] for k, ok in SCENE_CHOICES.items() if over.get(k) in ok}
+        if over.get("width") is not None:
+            try:
+                keep["width"] = int(max(200, min(1600, float(over["width"]))))
+            except (TypeError, ValueError):
+                pass
+        if over.get("hidden"):
+            keep["hidden"] = True
+        if keep:
+            out[name] = keep
+    return out
+
+
+def load_scenes() -> dict:
+    try:
+        return clean_scenes(json.loads(SCENES_PATH.read_text(encoding="utf-8")))
+    except Exception:
+        return {}
+
+
+def save_scenes(scenes: Any) -> dict:
+    clean = clean_scenes(scenes)
+    if clean or SCENES_PATH.exists():
+        SCENES_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+SCENES = load_scenes()
+
+
+def config_for(scene: str | None) -> dict:
+    """The settings as they are in `scene` (None or "": the shared ones)."""
+    own = SCENES.get(scene or "")
+    return {**CONFIG, "overlay": {**CONFIG["overlay"], **own}} if own else CONFIG
+
+
+def _obs_scene() -> str:
+    """The scene that is live in OBS, when the OBS Link plugin is running and connected."""
+    try:
+        from hexcast_core import running_plugin
+        link = running_plugin("obs_link")
+        return str(link.scene() or "") if link and hasattr(link, "scene") else ""
+    except Exception:
+        return ""
+
+
+async def scene_changed(scene: str) -> None:
+    """OBS switched scene (the OBS Link plugin says so): the card moves to that scene's place."""
+    global LIVE_SCENE
+    scene = str(scene or "")
+    if scene == LIVE_SCENE:
+        return
+    before, LIVE_SCENE = config_for(LIVE_SCENE), scene
+    if config_for(scene) != before:
+        await HUB.broadcast_config()
+
+
 class Hub:
     def __init__(self) -> None:
         self.overlay: set[WebSocket] = set()
         self.panel: set[WebSocket] = set()
+        self.fixed: dict[WebSocket, str] = {}     # overlays opened with ?scene=: they do not follow OBS
         self.player_ws: WebSocket | None = None   # the one overlay that owns local audio playback
 
     async def _send(self, group: set[WebSocket], payload: dict) -> None:
@@ -361,7 +437,12 @@ class Hub:
         await self._send(self.panel, payload)
 
     async def broadcast_config(self) -> None:
-        await self.to_overlay({"type": "config", "config": CONFIG})
+        """Every overlay gets the settings of its scene."""
+        for ws in list(self.overlay):
+            try:
+                await ws_send(ws, json.dumps({"type": "config", "config": config_for(self.fixed.get(ws, LIVE_SCENE))}))
+            except Exception:
+                self.overlay.discard(ws)
 
     async def broadcast_status(self) -> None:
         await self.to_panel({"type": "status", "status": STATE.snapshot()})
@@ -1294,11 +1375,28 @@ async def api_get_config():
     return CONFIG
 
 
+@router.get("/api/scenes")
+async def api_scenes():
+    """The place per OBS scene: {scene: {align?, valign?, width?, hidden?}}, and the scene that is live."""
+    return {"ok": True, "scenes": SCENES, "scene_keys": list(SCENE_KEYS), "scene": LIVE_SCENE}
+
+
 @router.post("/api/config")
 async def api_set_config(request: Request):
-    global CONFIG
+    global CONFIG, SCENES
     from . import localmusic
     incoming = await request.json()
+    if isinstance(incoming, dict) and incoming.get("scene"):
+        # one scene's own place: {"scene": "Gaming", "align": "right", "valign": "top", "width": 420, "hidden": true}.
+        # A key sent as null goes back to the Layout card's; "reset": true gives the scene the shared place back.
+        scene = str(incoming["scene"])[:200]
+        own = {} if incoming.get("reset") else {**SCENES.get(scene, {}), **{k: incoming[k] for k in SCENE_KEYS if k in incoming}}
+        for k, ok in SCENE_CHOICES.items():
+            if own.get(k) is not None and own[k] not in ok:
+                return JSONResponse({"ok": False, "error": f"{k} is one of {', '.join(ok)}"}, status_code=400)
+        SCENES = save_scenes({**{k: v for k, v in SCENES.items() if k != scene}, scene: {k: v for k, v in own.items() if v is not None}})
+        await HUB.broadcast_config()
+        return {"ok": True, "scene": scene, "own": SCENES.get(scene, {}), "overlay": config_for(scene)["overlay"], "scenes": SCENES}
     if isinstance(incoming, dict):
         incoming.pop("youtube_login", None)      # only the Link/Unlink buttons change it
     old = (CONFIG["host"], CONFIG["port"])
@@ -1404,6 +1502,8 @@ async def ws_overlay(ws: WebSocket):
     from . import localmusic
     await ws.accept()
     HUB.overlay.add(ws)
+    if "scene" in ws.query_params:                # ?scene=Name: that scene's place, whatever is live in OBS
+        HUB.fixed[ws] = ws.query_params["scene"]
     await FEED.ensure_started()
     _sync_audio()
     # The first live overlay becomes the "player" (owns local audio + reports
@@ -1414,7 +1514,7 @@ async def ws_overlay(ws: WebSocket):
     role = "player" if HUB.player_ws is ws else "viewer"
     try:
         await ws.send_text(json.dumps({"type": "role", "role": role}))
-        await ws.send_text(json.dumps({"type": "config", "config": CONFIG}))
+        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE))}))
         if STATE.now:
             await ws.send_text(json.dumps(STATE.now))
         while True:
@@ -1440,6 +1540,7 @@ async def ws_overlay(ws: WebSocket):
         pass
     finally:
         HUB.overlay.discard(ws)
+        HUB.fixed.pop(ws, None)
         if HUB.player_ws is ws:              # promote another overlay to player
             HUB.player_ws = next(iter(HUB.overlay), None)
             if HUB.player_ws is not None:
@@ -1492,6 +1593,8 @@ def attach_ytm(app, port: int = 4747) -> None:
     panel or overlay request. Call start_ytm()/stop_ytm() from that lifespan to
     connect at boot instead.
     """
+    global LIVE_SCENE
+    LIVE_SCENE = _obs_scene()
     app.include_router(router)
     print(f"  Music panel:         http://localhost:{port}/ytm", flush=True)
     print(f"  Music overlay:       http://localhost:{port}/ytm/overlay", flush=True)

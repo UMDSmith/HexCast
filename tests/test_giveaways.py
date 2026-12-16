@@ -405,3 +405,35 @@ def test_the_overlay_lands_the_reel_on_the_winner():
     import json
     r = json.loads(out.stdout)
     assert r["n"] == 35 and r["last"] == "Winner</div>" and r["foot"] == "@Winner wins!" and "revealed" in r["cls"]
+
+
+def test_a_place_per_obs_scene(world, tw):
+    """With the OBS Link plugin the card can sit somewhere else in a scene, be another size, or stay hidden."""
+    gv = importlib.import_module("hexcast_plugins.giveaways.giveaways")
+    c = TestClient(world.app)
+    try:
+        assert c.get("/giveaways/api/scenes").json()["scenes"] == {}
+        assert c.post("/giveaways/api/config", json={"scene": "Gaming", "position": "sideways"}).status_code == 400
+        r = c.post("/giveaways/api/config", json={"scene": "Gaming", "position": "top", "scale": 500, "hidden": True, "title": "X"}).json()
+        assert r["own"] == {"position": "top", "scale": 200, "hidden": True}
+        assert r["look"]["position"] == "top" and r["look"]["title"] == gv.CONFIG["look"]["title"]
+        assert gv.CONFIG["look"]["position"] == "center" and "hidden" not in gv.CONFIG["look"]
+        assert gv.load_scenes() == {"Gaming": r["own"]}
+        with c.websocket_connect("/giveaways/ws/overlay") as live, c.websocket_connect("/giveaways/ws/overlay?scene=Gaming") as fixed, \
+                c.websocket_connect("/giveaways/ws/overlay?preview=1") as preview:
+            assert live.receive_json()["look"]["position"] == "center"
+            assert fixed.receive_json()["look"]["hidden"] is True
+            assert "hidden" not in preview.receive_json()["look"]
+            asyncio.run(gv.scene_changed("Gaming"))
+            assert live.receive_json()["look"]["position"] == "top"
+            assert fixed.receive_json()["look"]["position"] == "top"
+            assert preview.receive_json()["look"]["position"] == "center"          # the tab's preview is sent its look by the tab
+        # a key sent as null goes back to the Look's; reset drops the scene's own
+        r = c.post("/giveaways/api/config", json={"scene": "Gaming", "position": None, "hidden": None}).json()
+        assert r["own"] == {"scale": 200}
+        assert c.post("/giveaways/api/config", json={"scene": "Gaming", "reset": True}).json()["scenes"] == {}
+        plugin = importlib.import_module("hexcast_plugins.giveaways.plugin")
+        assert asyncio.iscoroutinefunction(plugin.scene_changed)
+    finally:
+        gv.SCENES, gv.LIVE_SCENE = {}, ""
+        gv.SCENES_PATH.unlink(missing_ok=True)

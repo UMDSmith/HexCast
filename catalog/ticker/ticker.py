@@ -997,8 +997,11 @@ async def api_set_config(request: Request):
 
 
 @router.get("/api/tickers")
-async def api_tickers():
+async def api_tickers(scene: str | None = None):
+    """Every ticker. With ?scene=Name: as they are in that OBS scene, and `own` (what that scene sets itself)."""
     ensure_started()
+    if scene is not None:
+        return {"ok": True, "scene": scene, "tickers": tickers_in(scene), "own": SCENES.get(scene, {})}
     return {"ok": True, "tickers": TICKERS}
 
 

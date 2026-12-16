@@ -3,6 +3,11 @@
 from . import countdown
 
 
+async def scene_changed(scene):
+    """OBS switched scene: the OBS Link plugin calls this in every plugin that has it."""
+    await countdown.scene_changed(scene)
+
+
 def setup(ctx):
     countdown.attach_countdown(ctx.app, ctx.port)
 

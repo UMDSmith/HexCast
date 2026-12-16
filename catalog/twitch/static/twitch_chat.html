@@ -122,6 +122,7 @@ function paintMsgBg(el){
 function applyConfig(cfg){
   CFG = cfg;
   var c = cfg.chat, r = document.documentElement.style;
+  document.body.style.visibility = c.hidden ? 'hidden' : '';       // hidden in this OBS scene
   loadFont(c.font_family);
   if(c.name_font_family) loadFont(c.name_font_family);
   r.setProperty('--font', fontVar(c.font_family));

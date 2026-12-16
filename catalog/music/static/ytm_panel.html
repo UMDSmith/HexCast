@@ -270,6 +270,18 @@
   <div class="card">
     <h2>Layout</h2>
     <div class="grid" id="g-layout"></div>
+    <div id="scene-tabs" style="display:none;margin-top:14px"></div>
+    <div id="scene-row" hidden>
+      <p class="hint" style="margin:0 0 10px">While <b id="scene-name"></b> is live in OBS the card can sit somewhere else, be another width, or stay hidden (the music plays on). These are saved as you change them; everything else is the same in every scene.</p>
+      <div class="grid">
+        <label class="f">Horizontal position, in this scene<select id="sc-align">
+          <option value="">same as all scenes</option><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
+        <label class="f">Vertical position, in this scene<select id="sc-valign">
+          <option value="">same as all scenes</option><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></label>
+        <label class="f">Card width, in this scene<input type="number" id="sc-width" min="200" max="1600" placeholder="same as all scenes"></label>
+      </div>
+      <label class="f" style="flex-direction:row;align-items:center;gap:9px;margin-top:12px;text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink)"><input type="checkbox" id="sc-hidden" style="width:auto"> Hide the card in this scene</label>
+    </div>
   </div>
   <div class="card">
     <h2>Type and colour</h2>
@@ -370,6 +382,31 @@ function toast(m){
   var t=$('toast'); t.textContent=m; t.classList.add('up');
   clearTimeout(t._t); t._t=setTimeout(function(){ t.classList.remove('up'); }, 2600);
 }
+/* ---------- a place per OBS scene (with the OBS Link plugin; without it there is one place) ---------- */
+var SCN={cur:'', all:{}, tabs:null};
+function scFill(){
+  var own=SCN.all[SCN.cur]||{};
+  $('scene-row').hidden=!SCN.cur; $('scene-name').textContent=SCN.cur;
+  $('sc-align').value=own.align||''; $('sc-valign').value=own.valign||''; $('sc-width').value=own.width||''; $('sc-hidden').checked=!!own.hidden;
+}
+function scSave(){
+  if(!SCN.cur) return;
+  fetch('/ytm/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scene:SCN.cur,
+      align:$('sc-align').value||null, valign:$('sc-valign').value||null,
+      width:$('sc-width').value===''?null:+$('sc-width').value, hidden:$('sc-hidden').checked||null})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ if(!d.ok){ toast(d.error||'Not saved'); return; } SCN.all=d.scenes||{}; scFill(); if(SCN.tabs) SCN.tabs.redraw(); toast('Saved for '+SCN.cur); })
+    .catch(function(){ toast('Not saved'); });
+}
+addEventListener('DOMContentLoaded',function(){
+  ['sc-align','sc-valign','sc-width','sc-hidden'].forEach(function(id){ $(id).addEventListener('change',scSave); });
+});
+(function(fn){ window.HexObs?fn():addEventListener('hexobs-ready',fn,{once:true}); })(function(){
+  fetch('/ytm/api/scenes').then(function(r){ return r.json(); }).then(function(d){
+    SCN.all=d.scenes||{};
+    SCN.tabs=HexObs.sceneTabs($('scene-tabs'),{has:function(n){ return !!SCN.all[n]; }, onPick:function(n){ SCN.cur=n; scFill(); }});
+  });
+});
 function copyText(s){
   // navigator.clipboard only exists on https or localhost; over a LAN IP the
   // hidden-textarea trick is the only thing that works.

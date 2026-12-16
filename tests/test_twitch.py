@@ -1022,3 +1022,57 @@ def test_a_chat_overlay_that_stopped_reading_is_dropped_and_chat_goes_on(tw, mon
     first, again = asyncio.run(main())
     assert first == (1, 1) and again == (1, 1)                  # the stuck one is gone after the first line
     assert len(reading.sent) == 2 and stuck.sent == [] and stuck.closed
+
+
+def test_a_place_per_obs_scene(api, tw, world):
+    """With the OBS Link plugin the chat and the alerts can sit somewhere else in a scene, or be hidden there.
+    Only the place is a scene's own: the rest is the shared settings."""
+    try:
+        base = api.get("/twitch/api/config").json()
+        assert base["scenes"] == {} and "hidden" in base["scene_keys"] and "box_x" in base["scene_keys"]
+        r = api.post("/twitch/api/config", json={"scene": "Gaming", "chat": {"box_enabled": True, "box_x": 150, "box_w": "wide",
+                                                                             "font_size": 99},
+                                                 "events": {"hidden": 1}}).json()
+        assert r["own"] == {"chat": {"box_enabled": True, "box_x": 100.0}, "events": {"hidden": True}}     # only the place
+        assert r["chat"]["box_x"] == 100.0 and r["chat"]["font_size"] == base["chat"]["font_size"] and r["events"]["hidden"] is True
+        assert tw.CONFIG["chat"]["box_x"] == base["chat"]["box_x"] and "hidden" not in tw.CONFIG["events"]   # the shared ones are untouched
+        assert tw.load_scenes() == {"Gaming": r["own"]}                                                      # kept in config/twitch_scenes.json
+        got = api.get("/twitch/api/config", params={"scene": "Gaming"}).json()
+        assert got["own"] == r["own"] and got["chat"]["box_x"] == 100.0
+        assert api.get("/twitch/api/config", params={"scene": "Other"}).json()["chat"]["box_x"] == base["chat"]["box_x"]
+
+        # an overlay shows the live scene's place; one opened with ?scene= keeps to its scene
+        with api.websocket_connect("/twitch/ws/chat") as live, api.websocket_connect("/twitch/ws/events?scene=Gaming") as fixed:
+            assert live.receive_json()["config"]["chat"]["box_x"] == base["chat"]["box_x"]
+            assert fixed.receive_json()["config"]["events"]["hidden"] is True
+            asyncio.run(tw.scene_changed("Gaming"))
+            assert live.receive_json()["config"]["chat"]["box_x"] == 100.0
+            assert fixed.receive_json()["config"]["events"]["hidden"] is True
+            assert api.get("/twitch/api/status").json()["scene"] == "Gaming"
+            asyncio.run(tw.scene_changed("Other"))
+            assert live.receive_json()["config"]["chat"]["box_x"] == base["chat"]["box_x"]
+            fixed.receive_json()
+            # a shared setting changes in every scene
+            api.post("/twitch/api/config", json={"chat": {"font_size": 31}})
+            assert live.receive_json()["config"]["chat"]["font_size"] == 31
+            assert fixed.receive_json()["config"]["chat"]["font_size"] == 31
+
+        # one part back to the shared place, then the whole scene
+        r = api.post("/twitch/api/config", json={"scene": "Gaming", "reset": "events"}).json()
+        assert r["own"] == {"chat": {"box_enabled": True, "box_x": 100.0}}
+        # the panel's Save sends the shared settings and every scene's place at once
+        r = api.post("/twitch/api/config", json={"chat": {"font_size": 28}, "scenes": {"Talk": {"events": {"box_y": 12}}, "Junk": {"chat": {"font_size": 3}}}}).json()
+        assert r["config"]["scenes"] == {"Talk": {"events": {"box_y": 12.0}}} and "scenes" not in tw.CONFIG
+        assert api.post("/twitch/api/config", json={"scene": "Talk", "reset": True}).json()["own"] == {}
+        assert tw.SCENES == {}
+    finally:
+        tw.SCENES = {}
+        tw.LIVE_SCENE = ""
+        tw.SCENES_PATH.unlink(missing_ok=True)
+    # the overlays pass ?scene= on and hide where a scene hides them; the plugin hears OBS Link
+    boot = (STATIC / "twitch_boot.js").read_text(encoding="utf-8")
+    assert "qs.has('scene')" in boot
+    for page, scope in (("twitch_chat.html", "c.hidden"), ("twitch_events.html", "e.hidden")):
+        assert scope in (STATIC / page).read_text(encoding="utf-8")
+    plugin = importlib.import_module("hexcast_plugins.twitch.plugin")
+    assert asyncio.iscoroutinefunction(plugin.scene_changed)

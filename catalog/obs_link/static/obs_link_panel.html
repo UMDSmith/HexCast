@@ -62,13 +62,52 @@
   .scene:hover{border-color:var(--accent)}
   .scene.live{border-color:var(--good);color:var(--good)} .scene.sel{background:var(--accent);border-color:var(--accent);color:#fff}
   #shot{display:block;width:100%;max-width:960px;border-radius:8px;border:1px solid var(--line);margin-top:12px;background:#000;min-height:60px}
+
+  /* ---- scene layout: every plugin's pieces on one picture of a scene ---- */
+  #lay-stage{position:relative;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:8px;overflow:hidden;
+    touch-action:none;user-select:none;background:
+      repeating-linear-gradient(0deg,#0c0c11 0 39px,#141420 39px 40px),
+      repeating-linear-gradient(90deg,#0c0c11 0 39px,#141420 39px 40px),#0a0a0e}
+  #lay-shot{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.8}
+  .lbox{position:absolute;box-sizing:border-box;border:2px solid var(--c);border-radius:4px;cursor:move;
+    background:color-mix(in srgb,var(--c) 14%,transparent);color:var(--c)}
+  .lbox .tag{position:absolute;left:4px;top:3px;font:700 11px/1.2 'Segoe UI',system-ui,sans-serif;white-space:nowrap;
+    background:rgba(8,8,12,.78);padding:1px 5px;border-radius:4px;pointer-events:none;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis}
+  .lbox .h{position:absolute;width:12px;height:12px;background:#fff;border:1px solid #222;border-radius:3px}
+  .lbox .nw{left:-7px;top:-7px;cursor:nwse-resize}.lbox .ne{right:-7px;top:-7px;cursor:nesw-resize}
+  .lbox .sw{left:-7px;bottom:-7px;cursor:nesw-resize}.lbox .se{right:-7px;bottom:-7px;cursor:nwse-resize}
+  .lbox.off{border-style:dashed;opacity:.5}
+  .lbox.gone{border-style:dotted;opacity:.35;background:transparent}
+  .lbox.sel{box-shadow:0 0 0 2px #fff;z-index:5}
+  .lpin{position:absolute;width:0;height:0;cursor:move;color:var(--c)}
+  .lpin::before{content:"";position:absolute;left:-8px;top:-8px;width:16px;height:16px;border-radius:50%;background:var(--c);border:2px solid #fff;box-sizing:border-box}
+  .lpin .tag{position:absolute;left:12px;top:-9px;font:700 11px/1.2 'Segoe UI',system-ui,sans-serif;white-space:nowrap;
+    background:rgba(8,8,12,.78);padding:2px 6px;border-radius:4px;pointer-events:none}
+  .lpin.gone{opacity:.35}
+  .lpin.sel{z-index:5}
+  .lpin.sel::before{box-shadow:0 0 0 2px var(--c)}
+  .lrow .nm{cursor:pointer}
+  .lgroup{border-top:1px solid var(--line);padding:12px 0 4px}
+  .lgroup .head{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+  .lgroup .head .dot{width:12px;height:12px;border-radius:3px;background:var(--c);flex:none}
+  .lgroup .head a{color:var(--ink);font-weight:700;text-decoration:none}
+  .lgroup .head a:hover{text-decoration:underline}
+  .lgroup .head button,.lrow button{padding:5px 10px;font-size:12px}
+  .lrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 0 5px 21px;font-size:14px}
+  .lrow .nm{flex:0 0 190px}
+  .lrow .st{flex:0 0 150px;color:var(--dim);font-size:12px}
+  .lrow label{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--ink)}
+  .lrow label input[type=checkbox]{width:auto}
+  .lrow select,.lrow input[type=number]{width:auto;padding:5px 8px;font-size:13px}
+  .lrow input[type=number]{width:84px}
+  .lrow.sel .nm{color:var(--accent);font-weight:700}
 </style></head>
 <body>
 <div id="hexbar" data-section="OBS Link" data-key="obs_link"></div>
 <main>
   <div class="card">
     <h2>Connection</h2>
-    <p class="hint">One connection from Hexcast to OBS. Plugins that place things per scene (Pictures, Net Dive) use it to see which scene is live, so the OBS password is set here only.</p>
+    <p class="hint">One connection from Hexcast to OBS. Plugins that place things per scene use it to see which scene is live, so the OBS password is set here only.</p>
     <div class="state"><span class="pill" id="dot">checking</span><span id="state"></span></div>
     <div class="err" id="err"></div>
     <div class="row" style="align-items:flex-end">
@@ -93,6 +132,19 @@
     <p class="hint">While OBS Link runs, every plugin's tab has an <b>Add to OBS</b> button next to its OBS address: it makes the Browser source in OBS (1920×1080, on top of the scene, kept running when hidden) and puts it in the scenes you pick. Nothing is ever removed from OBS. This one is the Soundboard's own source, which plays your clips:</p>
     <div class="url"><a id="u-sb" target="_blank" rel="noopener"></a><button id="copy-sb">Copy</button></div>
     <div id="more-sources"></div>
+  </div>
+
+  <div class="card" id="lay-card">
+    <h2>Scene layout</h2>
+    <p class="hint">Every Hexcast overlay piece on one picture of a scene. Drag a box to move it, drag a corner to resize it. With a scene picked, what you set is for that scene only; <b>All scenes</b> is the place every other scene uses. Where pieces overlap, click a name in the list to bring that piece to the front. The same places show on each plugin's own tab, and the plugins work the same without this view.</p>
+    <div id="lay-tabs" style="display:none"></div>
+    <div id="lay-stage"><img id="lay-shot" alt="" hidden><div id="lay-boxes"></div></div>
+    <div class="row">
+      <button onclick="layShot()">Refresh the picture</button>
+      <label style="display:flex;gap:7px;align-items:center;font-size:14px"><input type="checkbox" id="lay-pic" checked style="width:auto"> Show the scene from OBS</label>
+      <span class="muted" id="lay-note"></span>
+    </div>
+    <div id="lay-list"><p class="muted">Looking for plugins that can be placed.</p></div>
   </div>
 
   <div class="card">
@@ -162,5 +214,161 @@ fetch('/api/plugins/nav', {cache:'no-store'}).then(r => r.json()).then(d => {   
   $('more-sources').innerHTML = '<p class="hint" style="margin:10px 0 0">And the Games overlay:</p><div class="url"><a target="_blank" rel="noopener" href="' + u + '">' + u + '</a></div>';
 }).catch(() => {});
 refresh(); scenes(); setInterval(refresh, 4000); setInterval(scenes, 8000);
+
+/* ======================================================================
+   Scene layout. Each plugin that ships static/scene_layout.js puts an adapter in window.HexLayout[id]:
+     load(scene) -> {items: [{id, label, kind: 'box' | 'point' | 'preset', x, y, w, h, ...}], note}
+     move(scene, id, {x, y, w, h}), hide(scene, id, on), set(scene, id, key, value), reset(scene)
+   scene is '' for "All scenes". Everything is saved by the plugin itself, through its own API.
+   ====================================================================== */
+const COLORS = ['#4ea1ff', '#ff6b6b', '#3ddc84', '#ffb020', '#c084fc', '#22d3ee', '#f472b6', '#a3e635', '#fb923c', '#94a3b8'];
+const LAY = {scene: '', live: '', plugins: [], busy: false, sel: '', tabs: null};
+const layNote = t => { $('lay-note').textContent = t || ''; };
+function layShot(){
+  const sc = LAY.scene || LAY.live, img = $('lay-shot');
+  if (!sc || !window.HexObs || !$('lay-pic').checked){ img.hidden = true; return; }
+  img.onload = () => { img.hidden = false; }; img.onerror = () => { img.hidden = true; };
+  img.src = HexObs.shotUrl(sc, 1280);
+}
+$('lay-pic').addEventListener('change', layShot);
+function loadScript(src){ return new Promise(res => { const s = document.createElement('script'); s.src = src; s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s); }); }
+async function layInit(){
+  let found = [];
+  try { found = (await (await fetch('/obs-link/api/layouts', {cache:'no-store'})).json()).layouts || []; } catch(e){}
+  await Promise.all(found.map(p => loadScript(p.src)));
+  LAY.plugins = found.filter(p => (window.HexLayout || {})[p.id]).map((p, i) => ({...p, ad: window.HexLayout[p.id], color: COLORS[i % COLORS.length], items: [], note: ''}));
+  if (!LAY.plugins.length){ $('lay-list').innerHTML = '<p class="muted">No installed plugin has pieces to place yet. Captions, Chips, Ticker, Twitch, Countdown, Pictures, Net Dive, Giveaways and Music show here once they are installed.</p>'; return; }
+  await layLoadAll();
+  setInterval(() => { if (!LAY.busy && !document.hidden && !document.activeElement.closest('#lay-list')) layLoadAll(); }, 5000);   // a change made on a plugin's own tab shows here
+}
+async function layLoad(p){
+  const scene = LAY.scene;
+  try { const d = await p.ad.load(scene); if (scene !== LAY.scene) return; p.items = d.items || []; p.note = d.note || ''; p.failed = false; }
+  catch(e){ p.items = []; p.note = 'This plugin did not answer.'; p.failed = true; }
+}
+async function layLoadAll(){ await Promise.all(LAY.plugins.map(layLoad)); layDraw(); }
+const layKey = (p, it) => p.id + '/' + it.id;
+function layDraw(){
+  if (LAY.busy) return;
+  const boxes = $('lay-boxes'); boxes.textContent = '';
+  // big pieces first, so a small one is never buried under a big one; the picked piece is on top of them all
+  const all = [];
+  LAY.plugins.forEach(p => p.items.forEach(it => { if (it.kind === 'box' || it.kind === 'point') all.push([p, it]); }));
+  all.sort((a, b) => (b[1].kind === 'point' ? 0 : b[1].w * b[1].h) - (a[1].kind === 'point' ? 0 : a[1].w * a[1].h));
+  all.forEach(([p, it]) => {
+    const el = document.createElement('div'), key = layKey(p, it);
+    el.className = (it.kind === 'box' ? 'lbox' : 'lpin') + (it.off ? ' off' : '') + (it.hidden ? ' gone' : '') + (LAY.sel === key ? ' sel' : '');
+    el.style.setProperty('--c', p.color);
+    el.title = p.name + ': ' + it.label + (it.hidden ? ' (hidden here)' : '') + (it.note ? ' - ' + it.note : '');
+    el.innerHTML = '<span class="tag">' + esc(p.name + ' · ' + it.label) + '</span>' + (it.kind === 'box' && it.resize !== false ? '<i class="h nw"></i><i class="h ne"></i><i class="h sw"></i><i class="h se"></i>' : '');
+    layPlace(el, it);
+    layDrag(el, p, it);
+    boxes.appendChild(el);
+  });
+  layList();
+}
+function layPlace(el, it){
+  if (it.kind === 'point'){ el.style.left = it.x + '%'; el.style.top = it.y + '%'; return; }
+  Object.assign(el.style, {left: it.x + '%', top: it.y + '%', width: it.w + '%', height: it.h + '%'});
+  el.style.transform = it.angle ? 'rotate(' + it.angle + 'deg)' : '';
+}
+function layDrag(el, p, it){
+  let mode = null, start = null, b0 = null, moved = false;
+  const stage = $('lay-stage');
+  const pct = e => { const r = stage.getBoundingClientRect(); return {x: (e.clientX - r.left) / r.width * 100, y: (e.clientY - r.top) / r.height * 100}; };
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId);
+    mode = e.target.classList.contains('h') ? e.target.classList[1] : 'move';
+    start = pct(e); b0 = {x: it.x, y: it.y, w: it.w || 0, h: it.h || 0}; moved = false; LAY.busy = true;
+    LAY.sel = layKey(p, it); document.querySelectorAll('#lay-boxes .sel').forEach(x => x.classList.remove('sel')); el.classList.add('sel');
+  });
+  el.addEventListener('pointermove', e => {
+    if (!mode) return;
+    const q = pct(e), dx = q.x - start.x, dy = q.y - start.y, b = {...b0}, maxW = it.max_w || 100;
+    if (Math.abs(dx) + Math.abs(dy) > 0.15) moved = true;
+    if (mode === 'move'){ b.x = b0.x + dx; b.y = b0.y + dy; }
+    else {
+      if (mode.includes('w')){ b.x = b0.x + dx; b.w = b0.w - dx; }
+      if (mode.includes('e')) b.w = b0.w + dx;
+      if (mode.includes('n')){ b.y = b0.y + dy; b.h = b0.h - dy; }
+      if (mode.includes('s')) b.h = b0.h + dy;
+      b.w = Math.max(3, Math.min(maxW, b.w)); b.h = Math.max(2, Math.min(100, b.h));
+    }
+    if (it.kind === 'point' || it.free){ b.x = Math.max(-b.w, Math.min(100, b.x)); b.y = Math.max(-b.h, Math.min(100, b.y)); }
+    else { b.x = Math.max(Math.min(0, 100 - b.w), Math.min(Math.max(0, 100 - b.w), b.x)); b.y = Math.max(0, Math.min(100 - b.h, b.y)); }
+    if (it.kind === 'point'){ b.x = Math.max(0, Math.min(100, b.x)); b.y = Math.max(0, Math.min(100, b.y)); }
+    Object.assign(it, b); layPlace(el, it);
+  });
+  const up = async () => {
+    if (!mode) return; mode = null;
+    if (moved){
+      const r = v => Math.round(v * 100) / 100;
+      try { const d = await p.ad.move(LAY.scene, it.id, {x: r(it.x), y: r(it.y), w: r(it.w || 0), h: r(it.h || 0)});
+        layNote(d && (d.ok === false || d.error) ? 'Not saved: ' + (d.error || d.detail || 'the plugin refused it') : 'Saved: ' + p.name + ' · ' + it.label + (LAY.scene ? ' in ' + LAY.scene : ' for all scenes')); }
+      catch(e){ layNote('Not saved: ' + p.name + ' did not answer'); }
+    }
+    LAY.busy = false; await layLoad(p); layDraw();
+  };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+}
+async function layDo(p, what, fn){
+  try { const d = await fn(); layNote(d && (d.ok === false || (d.error && !d.config)) ? 'Not saved: ' + (d.error || d.detail || 'the plugin refused it') : what); }
+  catch(e){ layNote('Not saved: ' + p.name + ' did not answer'); }
+  await layLoad(p); layDraw();
+}
+function layList(){
+  const list = $('lay-list'); list.textContent = '';
+  const where = LAY.scene ? 'in ' + LAY.scene : 'for all scenes';
+  LAY.plugins.forEach(p => {
+    const g = document.createElement('div'); g.className = 'lgroup'; g.style.setProperty('--c', p.color);
+    const head = document.createElement('div'); head.className = 'head';
+    head.innerHTML = '<span class="dot"></span><a href="' + esc(p.ad.tab || '#') + '">' + esc(p.name) + '</a><span class="grow" style="flex:1"></span>';
+    if (LAY.scene && p.ad.reset && p.items.some(it => it.own)){
+      const b = document.createElement('button'); b.textContent = 'Same as all scenes';
+      b.onclick = () => layDo(p, p.name + ' uses the place of all scenes in ' + LAY.scene, () => p.ad.reset(LAY.scene));
+      head.appendChild(b);
+    }
+    (p.ad.overlays || []).forEach(o => {
+      if (!window.HexObs) return;
+      const b = document.createElement('button'), many = (p.ad.overlays || []).length > 1;
+      b.textContent = 'Add to OBS' + (many ? ': ' + o.url.split('/').pop() : '');
+      b.onclick = () => HexObs.add(b, o.url, o.name);
+      head.appendChild(b);
+    });
+    g.appendChild(head);
+    if (!p.items.length && !p.note){ const n = document.createElement('div'); n.className = 'lrow muted'; n.textContent = 'Nothing to place right now.'; g.appendChild(n); }
+    p.items.forEach(it => {
+      const row = document.createElement('div'), key = layKey(p, it); row.className = 'lrow' + (LAY.sel === key ? ' sel' : '');
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = it.label; row.appendChild(nm);
+      if (it.kind !== 'preset'){ nm.title = 'Bring this piece to the front of the picture'; nm.onclick = () => { LAY.sel = key; layDraw(); }; }
+      const st = document.createElement('span'); st.className = 'st';
+      st.textContent = it.note || (LAY.scene ? (it.own ? 'own place in this scene' : 'same as all scenes') : 'the place for all scenes');
+      row.appendChild(st);
+      (it.fields || []).forEach(f => {
+        const l = document.createElement('label'); l.appendChild(document.createTextNode(f.label + ' '));
+        let inp;
+        if (f.options){ inp = document.createElement('select');
+          inp.innerHTML = f.options.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === f.value ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join(''); }
+        else { inp = document.createElement('input'); inp.type = f.type || 'text'; ['min', 'max', 'step'].forEach(k => { if (f[k] != null) inp[k] = f[k]; }); inp.value = f.value ?? ''; }
+        inp.onchange = () => layDo(p, 'Saved: ' + p.name + ' · ' + f.label + ' ' + where, () => p.ad.set(LAY.scene, it.id, f.key, f.type === 'number' ? +inp.value : inp.value));
+        l.appendChild(inp); row.appendChild(l);
+      });
+      if (it.canHide && p.ad.hide){
+        const l = document.createElement('label'), cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!it.hidden;
+        cb.onchange = () => layDo(p, (cb.checked ? 'Hidden: ' : 'Shown: ') + p.name + ' · ' + it.label + ' ' + where, () => p.ad.hide(LAY.scene, it.id, cb.checked));
+        l.appendChild(cb); l.appendChild(document.createTextNode(LAY.scene ? 'Hide in this scene' : 'Hide')); row.appendChild(l);
+      }
+      g.appendChild(row);
+    });
+    if (p.note){ const n = document.createElement('div'); n.className = 'lrow muted'; n.textContent = p.note; g.appendChild(n); }
+    list.appendChild(g);
+  });
+}
+(function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once: true}); })(function(){
+  LAY.tabs = HexObs.sceneTabs($('lay-tabs'), {label: 'Layout for', onPick: sc => { LAY.scene = sc; layShot(); layLoadAll(); }});
+  const live = () => HexObs.status().then(st => { const was = LAY.live; LAY.live = (st && st.scene) || ''; if (LAY.live !== was && !LAY.scene) layShot(); }).catch(() => {});
+  live(); setInterval(live, 4000);
+});
+layInit();
 </script>
 </body></html>

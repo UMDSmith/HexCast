@@ -105,6 +105,7 @@ function edgeClasses(e, style){
 function applyConfig(cfg){
   CFG = cfg;
   var e = cfg.events, r = document.documentElement.style;
+  document.body.style.visibility = e.hidden ? 'hidden' : '';       // hidden in this OBS scene
   loadFont(e.font_family);
   if(e.title_font_family) loadFont(e.title_font_family);
   if(e.note_font_family) loadFont(e.note_font_family);

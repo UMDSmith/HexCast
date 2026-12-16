@@ -1,14 +1,14 @@
 {
   "id": "twitch",
   "name": "Twitch",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Chat and alert overlays for follows, subs, gift subs, bits, raids, channel-point redeems and hype trains, with a FIFO alert queue, alerts that fire soundboard clips with them (a sound, a video, or several), and a !so shoutout command.",
   "icon": "💬",
   "color": "#a970ff",
   "category": "Integrations",
   "author": "UMDSmith",
   "requires": ["twitch_core"],
-  "recommends": ["clips"],
+  "recommends": ["clips", "obs_link"],
   "nav": {
     "label": "Twitch",
     "href": "/twitch",

@@ -196,6 +196,75 @@ def save_config(cfg: dict) -> dict:
 
 CONFIG = load_config()
 
+# A place per OBS scene (with the OBS Link plugin): in a scene the timer can sit somewhere else, or be hidden.
+# {scene name: {key: value}} in config/countdown_scenes.json; the keys a scene does not have are the shared
+# ones above. An overlay shows the place of the scene that is live; one opened with ?scene=Name always shows
+# that scene's. Fonts, colours and the timer itself are the same everywhere.
+SCENES_PATH = CONFIG_PATH.with_name("countdown_scenes.json")
+SCENE_BOXES = ("box_x", "box_y", "box_w", "box_h", "bg_box_x", "bg_box_y", "bg_box_w", "bg_box_h")   # % of the screen
+SCENE_FLAGS = ("bg_full", "hidden")
+SCENE_KEYS = SCENE_FLAGS + SCENE_BOXES
+MAX_SCENES = 100
+LIVE_SCENE = ""                                      # the scene that is live in OBS, as OBS Link last said
+
+
+def clean_scenes(raw: Any) -> dict:
+    out: dict[str, dict] = {}
+    for name, over in (raw.items() if isinstance(raw, dict) else ()):
+        name = str(name)[:200]
+        if not name or not isinstance(over, dict) or len(out) >= MAX_SCENES:
+            continue
+        keep: dict[str, Any] = {}
+        for k, v in over.items():
+            if k in SCENE_FLAGS:
+                keep[k] = bool(v)
+            elif k in SCENE_BOXES:
+                try:
+                    keep[k] = round(max(0.0, min(100.0, float(v))), 2)
+                except (TypeError, ValueError):
+                    pass
+        if keep:
+            out[name] = keep
+    return out
+
+
+def load_scenes() -> dict:
+    try:
+        return clean_scenes(json.loads(SCENES_PATH.read_text(encoding="utf-8")))
+    except Exception:
+        return {}
+
+
+def save_scenes(scenes: Any) -> dict:
+    clean = clean_scenes(scenes)
+    if clean or SCENES_PATH.exists():
+        SCENES_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+SCENES = load_scenes()
+
+
+def config_for(scene: str | None) -> dict:
+    """The settings as they are in `scene` (None or "": the shared ones)."""
+    own = SCENES.get(scene or "")
+    return {**CONFIG, **own} if own else CONFIG
+
+
+def panel_config() -> dict:
+    """The settings as the API and the panel get them: the shared ones, and `scenes` (each scene's own place)."""
+    return {**CONFIG, "scenes": SCENES, "scene_keys": list(SCENE_KEYS)}
+
+
+def _obs_scene() -> str:
+    """The scene that is live in OBS, when the OBS Link plugin is running and connected."""
+    try:
+        from hexcast_core import running_plugin
+        link = running_plugin("obs_link")
+        return str(link.scene() or "") if link and hasattr(link, "scene") else ""
+    except Exception:
+        return ""
+
 
 # --------------------------------------------------------------------------
 # timer state (in-memory; resets on restart)
@@ -407,6 +476,7 @@ class Hub:
     def __init__(self) -> None:
         self.overlay: set[WebSocket] = set()
         self.panel: set[WebSocket] = set()
+        self.fixed: dict[WebSocket, str] = {}        # overlays opened with ?scene=: they do not follow OBS
 
     async def _send(self, group: set[WebSocket], payload: dict) -> None:
         dead = []
@@ -419,9 +489,17 @@ class Hub:
         for ws in dead:
             group.discard(ws)
 
+    async def broadcast_overlays(self) -> None:
+        """Every overlay gets the settings of its scene."""
+        for ws in list(self.overlay):
+            try:
+                await ws_send(ws, json.dumps({"type": "config", "config": config_for(self.fixed.get(ws, LIVE_SCENE))}))
+            except Exception:
+                self.overlay.discard(ws)
+
     async def broadcast_config(self) -> None:
-        await self._send(self.overlay, {"type": "config", "config": CONFIG})
-        await self._send(self.panel, {"type": "config", "config": CONFIG})
+        await self.broadcast_overlays()
+        await self._send(self.panel, {"type": "config", "config": panel_config()})
 
     async def broadcast_timer(self) -> None:
         snap = {"type": "timer", **timer_snapshot()}
@@ -456,23 +534,51 @@ async def api_status():
     return {"connected": True, "overlays": len(HUB.overlay), "timer": timer_snapshot()}
 
 
+async def scene_changed(scene: str) -> None:
+    """OBS switched scene (the OBS Link plugin says so): the overlay moves to that scene's place."""
+    global LIVE_SCENE
+    scene = str(scene or "")
+    if scene == LIVE_SCENE:
+        return
+    before, LIVE_SCENE = config_for(LIVE_SCENE), scene
+    if config_for(scene) != before:
+        await HUB.broadcast_overlays()
+
+
 @router.get("/api/config")
-async def api_get_config():
-    return CONFIG
+async def api_get_config(scene: str | None = None):
+    if scene is not None:                            # the settings as they are in that scene
+        return {"ok": True, "scene": scene, "config": config_for(scene), "own": SCENES.get(scene, {})}
+    return panel_config()
 
 
 @router.post("/api/config")
 async def api_set_config(request: Request):
-    global CONFIG
+    global CONFIG, SCENES
     incoming = await request.json()
+    if not isinstance(incoming, dict):
+        return JSONResponse({"error": "send a JSON object"}, status_code=400)
+    incoming.pop("scene_keys", None)
+    scene = incoming.pop("scene", None)
+    if scene:
+        # one scene's own place: {"scene": "Gaming", "box_x": 60, "hidden": false}; "reset": true gives it the shared one back
+        scene = str(scene)[:200]
+        own = {} if incoming.get("reset") else {**SCENES.get(scene, {}), **{k: v for k, v in incoming.items() if k in SCENE_KEYS}}
+        SCENES = save_scenes({**{k: v for k, v in SCENES.items() if k != scene}, scene: own})
+        await HUB.broadcast_config()
+        return {"ok": True, "scene": scene, "config": config_for(scene), "own": SCENES.get(scene, {})}
+    scenes = incoming.pop("scenes", None)            # every scene's place at once (the panel's Save)
+    incoming.pop("hidden", None)                     # hiding is a scene's, never the shared setting
     CONFIG = save_config(_deep_merge(CONFIG, incoming))
+    if isinstance(scenes, dict):
+        SCENES = save_scenes(scenes)
     await HUB.broadcast_config()
     # An idle timer's displayed remaining follows the config (duration/target),
     # so refresh it too - but never disturb a running countdown.
     if not TIMER["running"]:
         TIMER["remaining"] = None
         await HUB.broadcast_timer()
-    return {"ok": True, "config": CONFIG}
+    return {"ok": True, "config": CONFIG, "scenes": SCENES}
 
 
 @router.post("/api/timer")
@@ -498,8 +604,10 @@ async def api_timer(request: Request):
 async def ws_overlay(ws: WebSocket):
     await ws.accept()
     HUB.overlay.add(ws)
+    if "scene" in ws.query_params:                   # ?scene=Name: that scene's place, whatever is live in OBS
+        HUB.fixed[ws] = ws.query_params["scene"]
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": CONFIG}))
+        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE))}))
         # Optionally kick off the countdown the moment the overlay appears.
         if CONFIG.get("autostart") and not TIMER["running"]:
             _apply_action("start", {})
@@ -511,6 +619,7 @@ async def ws_overlay(ws: WebSocket):
         pass
     finally:
         HUB.overlay.discard(ws)
+        HUB.fixed.pop(ws, None)
 
 
 @router.websocket("/ws/panel")
@@ -518,7 +627,7 @@ async def ws_panel(ws: WebSocket):
     await ws.accept()
     HUB.panel.add(ws)
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": CONFIG}))
+        await ws.send_text(json.dumps({"type": "config", "config": panel_config()}))
         await ws.send_text(json.dumps({"type": "timer", **timer_snapshot()}))
         while True:
             await ws.receive_text()
@@ -534,7 +643,8 @@ async def ws_panel(ws: WebSocket):
 
 def attach_countdown(app, port: int = 4747) -> None:
     """Mount the Countdown routes onto an existing FastAPI app."""
-    global _PORT, _APP
+    global _PORT, _APP, LIVE_SCENE
+    LIVE_SCENE = _obs_scene()
     _PORT = port
     _APP = app
     app.include_router(router)

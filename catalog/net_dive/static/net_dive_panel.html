@@ -67,6 +67,10 @@
   .pl .h{position:absolute;width:12px;height:12px;background:#4ea1ff;border-radius:2px}
   .pl .nw{left:-7px;top:-7px;cursor:nwse-resize}.pl .ne{right:-7px;top:-7px;cursor:nesw-resize}
   .pl .sw{left:-7px;bottom:-7px;cursor:nesw-resize}.pl .se{right:-7px;bottom:-7px;cursor:nwse-resize}
+  h3{margin:18px 0 10px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+  label.f .with{display:flex;gap:6px}
+  label.f .with button{flex:none;padding:8px 10px}
+  input[type=range]{padding:0;height:38px}
 </style></head>
 <body>
 <div id="hexbar" data-section="Net Dive" data-key="net_dive"></div>
@@ -96,20 +100,74 @@
 
   <div class="card">
     <h2>Look</h2>
-    <p class="hint">The words on the badge and its colours. The second line depends on what the bot says it is doing (<code>kind</code>).</p>
+    <p class="hint">The words on the badge, its font, its background and how it moves. Every change is saved as you make it and shows in the picture above. The second line depends on what the bot says it is doing (<code>kind</code>).</p>
     <div class="grid">
       <label class="f">Title<input type="text" id="title" maxlength="60"></label>
       <label class="f">Second line: a web search<input type="text" id="k_web" maxlength="60"></label>
       <label class="f">Second line: reading a page<input type="text" id="k_page" maxlength="60"></label>
       <label class="f">Second line: a video<input type="text" id="k_video" maxlength="60"></label>
       <label class="f">Shortest time on screen (seconds)<input type="number" id="min" min="0" step="0.5"></label>
-      <label class="f">Accent colour<input type="color" id="ca"></label>
-      <label class="f">Colour of what is looked up<input type="color" id="cb"></label>
     </div>
     <div class="row">
       <label class="sw"><input type="checkbox" id="showq"> Show what is being looked up</label>
       <label class="sw"><input type="checkbox" id="enabled"> Enabled</label>
-      <span class="grow"></span><span class="muted" id="saved"></span><button class="act" onclick="saveLook()">Save</button>
+      <span class="grow"></span><span class="muted" id="saved"></span>
+    </div>
+
+    <h3>Font and colours</h3>
+    <div class="grid">
+      <label class="f" title="Empty: the system font. Pick one from the list, type any Google Fonts name, or upload a font file.">Font
+        <span class="with"><input type="text" id="s_font" list="fonts" maxlength="60" placeholder="System font"><button type="button" onclick="$('fontFile').click()">Upload</button></span></label>
+      <label class="f">Weight of the title<select id="s_weight">
+        <option value="400">Regular</option><option value="500">Medium</option><option value="600">Semibold</option>
+        <option value="700">Bold</option><option value="800">Extra bold</option><option value="900">Black</option></select></label>
+      <label class="f">Colour of the title<input type="color" id="s_title_color"></label>
+      <label class="f">Accent colour<input type="color" id="ca"></label>
+      <label class="f">Colour of what is looked up<input type="color" id="cb"></label>
+    </div>
+    <datalist id="fonts"></datalist>
+    <input type="file" id="fontFile" accept=".ttf,.otf,.woff,.woff2" style="display:none">
+    <p class="hint" style="margin:10px 0 0">A Google font is fetched from the internet by OBS. An uploaded font (ttf, otf, woff, woff2) works with no internet; fonts uploaded on the Twitch tab are in the list too.</p>
+
+    <h3>Background</h3>
+    <div class="grid">
+      <label class="f">Style<select id="s_bg">
+        <option value="solid">Solid</option><option value="gradient">Gradient</option><option value="animated">Animated gradient</option>
+        <option value="glass">Glass / frosted</option><option value="frame">Outlined frame</option><option value="glow">Neon glow</option>
+        <option value="image">Picture</option><option value="none">None (words only)</option></select></label>
+      <label class="f" data-for="solid gradient animated glass frame glow image">Colour<input type="color" id="bgc"></label>
+      <label class="f" data-for="solid gradient animated glass frame glow image">See-through<input type="range" id="bga" min="0" max="1" step="0.01"></label>
+      <label class="f" data-for="gradient animated">Second colour<input type="color" id="s_bg2"></label>
+      <label class="f" data-for="gradient animated">Angle (degrees)<input type="number" id="s_angle" min="0" max="360" step="5"></label>
+      <label class="f" data-for="glass">Blur (px)<input type="number" id="s_blur" min="0" max="40" step="1"></label>
+      <label class="f" data-for="frame glow">Line thickness<input type="number" id="s_border" min="0" max="12" step="0.5"></label>
+      <label class="f" data-for="image">Picture
+        <span class="with"><select id="s_image"></select><button type="button" onclick="$('picFile').click()">Upload</button></span></label>
+      <label class="f" data-for="image">Darken the picture<input type="range" id="s_dim" min="0" max="1" step="0.01"></label>
+      <label class="f" data-for="solid gradient animated glass frame glow image">Rounded corners<input type="number" id="s_radius" min="0" max="50" step="1"></label>
+    </div>
+    <input type="file" id="picFile" accept=".png,.jpg,.jpeg,.gif,.webp,.apng" style="display:none">
+
+    <h3>Animation</h3>
+    <div class="grid">
+      <label class="f">While it is looking<select id="s_working">
+        <option value="ring">Spinning ring</option><option value="dots">Bouncing dots</option><option value="bars">Sound bars</option>
+        <option value="radar">Radar sweep</option><option value="pulse">Sonar pulse</option><option value="orbit">Orbit</option>
+        <option value="search">Magnifying glass</option><option value="none">Nothing</option></select></label>
+      <label class="f">Line along the bottom<select id="s_bar">
+        <option value="scan">Scanning</option><option value="fill">Filling up</option><option value="pulse">Pulsing</option><option value="none">No line</option></select></label>
+      <label class="f">How it comes in<select id="s_enter">
+        <option value="rise">Rise</option><option value="drop">Drop</option><option value="left">From the left</option><option value="right">From the right</option>
+        <option value="pop">Pop</option><option value="zoom">Zoom in</option><option value="unfold">Unfold</option><option value="flip">Flip up</option>
+        <option value="blur">Blur in</option><option value="glitch">Glitch</option><option value="fade">Fade</option><option value="none">None</option></select></label>
+      <label class="f">How it leaves<select id="s_exit">
+        <option value="fade">Fade</option><option value="same">The way it came</option><option value="zoom">Shrink</option>
+        <option value="up">Float up</option><option value="down">Sink</option><option value="none">Vanish</option></select></label>
+      <label class="f">Coming and going take (seconds)<input type="number" id="s_anim_seconds" min="0.05" max="3" step="0.05"></label>
+    </div>
+    <div class="row">
+      <label class="sw"><input type="checkbox" id="s_dots"> Dots that count after the title</label>
+      <span class="grow"></span><button onclick="replay()">Play it coming and going</button>
     </div>
   </div>
 
@@ -184,17 +242,70 @@ async function test(){ await api('/api/test', {}); }
   el.addEventListener('pointerup', () => { if (!mode) return; mode = null; savePlacement(CFG.placements[sel]); });
 })();
 
+// ---- the look: every field is saved as it changes ----
+const STYLE_KEYS = ['font','weight','title_color','bg','bg2','angle','blur','border','image','dim','radius','working','bar','enter','exit','anim_seconds'];
+const POPULAR_FONTS = ['Inter','Roboto','Montserrat','Poppins','Oswald','Bebas Neue','Orbitron','Rajdhani','Exo 2','Audiowide',
+  'Share Tech Mono','Press Start 2P','VT323','Bangers','Fredoka','Nunito','Russo One','Chakra Petch','Space Grotesk','JetBrains Mono'];
+// the panel colour is kept as one CSS colour (rgba); the form has it as a colour and a see-through slider
+function splitColor(c){
+  const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s\/]+([\d.]+))?/.exec(c || '');
+  if (m) return {hex:'#' + [1,2,3].map(i => Math.round(+m[i]).toString(16).padStart(2,'0')).join(''), a: m[4] === undefined ? 1 : +m[4]};
+  return {hex: /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#12121a', a: 1};
+}
+function joinColor(hex, a){ const n = parseInt(hex.slice(1), 16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${+(+a).toFixed(2)})`; }
+function showFor(){
+  const bg = $('s_bg').value;
+  document.querySelectorAll('[data-for]').forEach(el => { el.style.display = el.dataset.for.split(' ').includes(bg) ? '' : 'none'; });
+}
+async function loadLists(){
+  const [f, p] = await Promise.all([api('/api/fonts').catch(() => ({})), api('/api/pictures').catch(() => ({}))]);
+  const up = (f.fonts || []).map(x => x.name);
+  $('fonts').innerHTML = up.concat(POPULAR_FONTS.filter(n => !up.includes(n))).map(n => '<option value="' + esc(n) + '">' + (up.includes(n) ? 'uploaded' : '') + '</option>').join('');
+  const pics = p.pictures || [], cur = (CFG.style || {}).image || '';
+  $('s_image').innerHTML = '<option value="">No picture</option>' + pics.map(x => '<option value="' + esc(x.url) + '">' + esc(x.name) + '</option>').join('')
+    + (cur && !pics.some(x => x.url === cur) ? '<option value="' + esc(cur) + '">' + esc(cur) + '</option>' : '');
+  $('s_image').value = cur;
+}
 function fillLook(){
   $('title').value = CFG.title; $('k_web').value = CFG.kinds.web; $('k_page').value = CFG.kinds.page; $('k_video').value = CFG.kinds.video;
   $('min').value = CFG.min_seconds; $('showq').checked = !!CFG.show_query; $('enabled').checked = !!CFG.enabled;
   $('ca').value = CFG.colors.a || '#37e6ff'; $('cb').value = CFG.colors.b || '#ffffff';
+  const bg = splitColor(CFG.colors.bg); $('bgc').value = bg.hex; $('bga').value = bg.a;
+  const st = CFG.style || {};
+  STYLE_KEYS.forEach(k => { if (k !== 'image') $('s_' + k).value = st[k] ?? ''; });
+  $('s_dots').checked = st.dots !== false;
+  showFor();
 }
+let saveTimer = 0;
+function queueSave(){ showFor(); clearTimeout(saveTimer); saveTimer = setTimeout(saveLook, 250); }
 async function saveLook(){
+  const style = {dots: $('s_dots').checked};
+  STYLE_KEYS.forEach(k => { const v = $('s_' + k).value; if (v !== '' || k === 'font' || k === 'image') style[k] = v; });
   const r = await api('/api/config', {title:$('title').value, min_seconds:+$('min').value, show_query:$('showq').checked,
     enabled:$('enabled').checked, kinds:{web:$('k_web').value, page:$('k_page').value, video:$('k_video').value},
-    colors:{...CFG.colors, a:$('ca').value, b:$('cb').value}});
-  CFG = r.config; $('saved').textContent = 'Saved'; setTimeout(() => $('saved').textContent = '', 2000);
+    colors:{...CFG.colors, a:$('ca').value, b:$('cb').value, bg:joinColor($('bgc').value, $('bga').value)}, style});
+  if (!r.ok){ toast(r.error || 'Not saved'); return; }
+  CFG = r.config; $('saved').textContent = 'Saved'; clearTimeout(saveLook.t); saveLook.t = setTimeout(() => $('saved').textContent = '', 2000);
 }
+function toast(msg){
+  let t = $('toast'); if (!t){ t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add('up'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('up'), 2600);
+}
+function replay(){ $('pv').contentWindow.postMessage('nd-replay', '*'); }
+async function upload(path, input){
+  const file = input.files[0]; input.value = ''; if (!file) return null;
+  const fd = new FormData(); fd.append('file', file);
+  const r = await (await fetch('/net-dive' + path, {method:'POST', body:fd})).json();
+  if (!r.ok){ toast(r.error || 'That did not upload'); return null; }
+  return r;
+}
+$('fontFile').onchange = async e => { const r = await upload('/api/fonts', e.target); if (!r) return;
+  await loadLists(); $('s_font').value = r.name; saveLook(); toast('Font added: ' + r.name); };
+$('picFile').onchange = async e => { const r = await upload('/api/pictures', e.target); if (!r) return;
+  CFG.style.image = r.url; await loadLists(); $('s_bg').value = 'image'; showFor(); saveLook(); toast('Picture added'); };
+['title','k_web','k_page','k_video','min','showq','enabled','ca','cb','bgc','bga','s_dots'].concat(STYLE_KEYS.map(k => 's_' + k))
+  .forEach(id => { if (id !== 's_font') $(id).addEventListener('input', queueSave);     // a font is asked for once its name is whole
+    $(id).addEventListener('change', queueSave); });
 const OVERLAY_URL = location.origin + '/net-dive/overlay';
 $('u-overlay').textContent = OVERLAY_URL; $('u-overlay').href = OVERLAY_URL;
 $('api').textContent = [
@@ -210,7 +321,7 @@ $('copy-overlay').onclick = () => {
     try { document.execCommand('copy'); done(); } catch(e){} t.remove(); }
 };
 async function init(){
-  CFG = await api('/api/config'); fillLook();
+  CFG = await api('/api/config'); fillLook(); loadLists();
   select('_default');
 }
 init();

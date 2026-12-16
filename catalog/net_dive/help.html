@@ -8,12 +8,16 @@
     1920×1080, and add that same source to every scene (Add Existing). On the <b>Net Dive</b> tab press
     <b>Show it for 4 seconds</b>, then drag the box to where the badge goes. With the <b>OBS Link</b> plugin installed you can place
     it per scene, or hide it in a scene; without OBS Link one placement is used everywhere.</p>
+  <p class="hint"><b>Look:</b> the font (the system font, any Google Fonts name, or a font file you upload), the background
+    (solid, gradient, animated gradient, glass, frame, neon glow, a picture, none), what moves while it is looking
+    (ring, dots, sound bars, radar, sonar, orbit, magnifying glass), the line along the bottom, and how the badge
+    comes in and leaves. Changes are saved as you make them.</p>
   <table class="api">
     <tr><td>GET|POST /net-dive/api/start</td><td><code>kind</code> = <code>web</code> | <code>page</code> | <code>video</code> (picks the sub-line), <code>query</code> = what is being looked up (shown when <code>show_query</code> is on). Answers an <code>id</code>.</td></tr>
     <tr><td>GET|POST /net-dive/api/stop</td><td><code>id</code> from <code>start</code></td></tr>
     <tr><td>GET|POST /net-dive/api/test</td><td>show the badge for a few seconds (<code>seconds</code>, <code>kind</code>, <code>query</code>)</td></tr>
     <tr><td>GET /net-dive/api/status</td><td>on or off, lookups running, how many so far, whether OBS is reachable</td></tr>
-    <tr><td>GET|POST /net-dive/api/config</td><td><code>title</code>, the sub-line per kind (<code>kinds</code>), <code>show_query</code>, <code>min_seconds</code>, <code>colors</code>; one box at a time: <code>{"placement": {"scene": "Talk", "box": {"x": 3, "y": 78, "w": 30, "h": 11}}}</code> in % of the stage (<code>"hidden": true</code> hides it in that scene, <code>"box": null</code> resets it)</td></tr>
+    <tr><td>GET|POST /net-dive/api/config</td><td><code>title</code>, the sub-line per kind (<code>kinds</code>), <code>show_query</code>, <code>min_seconds</code>, <code>colors</code>, <code>style</code> (<code>font</code>, <code>bg</code>, <code>working</code>, <code>bar</code>, <code>enter</code>, <code>exit</code> and more: the tab's <b>Look</b> card); one box at a time: <code>{"placement": {"scene": "Talk", "box": {"x": 3, "y": 78, "w": 30, "h": 11}}}</code> in % of the stage (<code>"hidden": true</code> hides it in that scene, <code>"box": null</code> resets it)</td></tr>
   </table>
   <pre>curl -X POST http://localhost:4747/net-dive/api/start -H "Content-Type: application/json" -d "{\"kind\":\"web\",\"query\":\"tonight's weather\"}"
 curl "http://localhost:4747/net-dive/api/stop?id=THE_ID"</pre>

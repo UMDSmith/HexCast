@@ -461,12 +461,83 @@ def save_config(cfg: dict) -> dict:
 
 CONFIG = load_config()
 
+# A place per OBS scene (with the OBS Link plugin): in a scene the chat and the alerts can sit somewhere else,
+# or be hidden. {scene name: {"chat": {key: value}, "events": {key: value}}} in config/twitch_scenes.json; the
+# keys a scene does not have are the shared ones above. An overlay shows the place of the scene that is live;
+# one opened with ?scene=Name always shows that scene's. Fonts, colours and the rest are the same everywhere.
+SCENES_PATH = CONFIG_DIR / "twitch_scenes.json"
+SCENE_SCOPES = ("chat", "events")
+SCENE_BOXES = ("box_x", "box_y", "box_w", "box_h", "bg_box_x", "bg_box_y", "bg_box_w", "bg_box_h")   # % of the screen
+SCENE_FLAGS = ("box_enabled", "bg_full", "hidden")
+SCENE_KEYS = SCENE_FLAGS + SCENE_BOXES
+MAX_SCENES = 100
+LIVE_SCENE = ""                                      # the scene that is live in OBS, as OBS Link last said
+
+
+def clean_scenes(raw: Any) -> dict:
+    out: dict[str, dict] = {}
+    for name, over in (raw.items() if isinstance(raw, dict) else ()):
+        name = str(name)[:200]
+        if not name or not isinstance(over, dict) or len(out) >= MAX_SCENES:
+            continue
+        own: dict[str, dict] = {}
+        for scope in SCENE_SCOPES:
+            keep: dict[str, Any] = {}
+            for k, v in (over[scope].items() if isinstance(over.get(scope), dict) else ()):
+                if k in SCENE_FLAGS:
+                    keep[k] = bool(v)
+                elif k in SCENE_BOXES:
+                    try:
+                        keep[k] = round(max(0.0, min(100.0, float(v))), 2)
+                    except (TypeError, ValueError):
+                        pass
+            if keep:
+                own[scope] = keep
+        if own:
+            out[name] = own
+    return out
+
+
+def load_scenes() -> dict:
+    try:
+        return clean_scenes(json.loads(SCENES_PATH.read_text(encoding="utf-8")))
+    except Exception:
+        return {}
+
+
+def save_scenes(scenes: Any) -> dict:
+    clean = clean_scenes(scenes)
+    if clean or SCENES_PATH.exists():
+        SCENES_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+SCENES = load_scenes()
+
+
+def config_for(scene: str | None) -> dict:
+    """The settings as they are in `scene` (None or "", or a scene with no place of its own: the shared ones)."""
+    own = SCENES.get(scene or "")
+    if not own:
+        return CONFIG
+    return {**CONFIG, **{scope: {**CONFIG[scope], **own[scope]} for scope in SCENE_SCOPES if scope in own}}
+
+
+def _obs_scene() -> str:
+    """The scene that is live in OBS, when the OBS Link plugin is running and connected."""
+    try:
+        link = running_plugin("obs_link")
+        return str(link.scene() or "") if link and hasattr(link, "scene") else ""
+    except Exception:
+        return ""
+
 
 def public_config() -> dict:
     """The settings as the API shows them, with the channels (the shared connection's): `channels` is the list,
-    `channel` the primary's login - what older panels and bots read and write."""
+    `channel` the primary's login - what older panels and bots read and write. `scenes` is the place per OBS scene."""
     rows = [dict(r) for r in tc.CONFIG.get("channels") or []]
-    return {**CONFIG, "channel": rows[0]["login"] if rows else "", "channels": rows}
+    return {**CONFIG, "channel": rows[0]["login"] if rows else "", "channels": rows,
+            "scenes": SCENES, "scene_keys": list(SCENE_KEYS)}
 
 
 def status() -> dict:
@@ -492,6 +563,7 @@ def status() -> dict:
         "channels": rows,
         "accounts": [{"login": a["login"], "scopes": a["scopes"]} for a in conn["accounts"]],
         "overlay_channels": CONFIG.get("overlay_channels", "primary"),
+        "scene": LIVE_SCENE,
         "log": conn["log"],
     }
 
@@ -580,6 +652,7 @@ class Hub:
         self.chat: dict[WebSocket, str] = {}
         self.events: dict[WebSocket, str] = {}
         self.panel: set[WebSocket] = set()
+        self.fixed: dict[WebSocket, str] = {}        # overlays opened with ?scene=: they do not follow OBS
 
     @staticmethod
     def wants(flt: str, channel: str | None) -> bool:
@@ -633,14 +706,34 @@ class Hub:
         await self._send(self.panel, payload)
 
     async def broadcast_config(self) -> None:
-        await self.to_chat({"type": "config", "config": CONFIG})
-        await self.to_events({"type": "config", "config": CONFIG})
+        """Every overlay gets the settings of its scene."""
+        texts: dict[str, str] = {}
+        for group in (self.chat, self.events):
+            for ws in list(group):
+                scene = self.fixed.get(ws, LIVE_SCENE)
+                if scene not in texts:
+                    texts[scene] = json.dumps({"type": "config", "config": config_for(scene)})
+                try:
+                    await ws_send(ws, texts[scene])
+                except Exception:
+                    group.pop(ws, None)
 
     async def broadcast_status(self) -> None:
         await self.to_panel({"type": "status", "status": status()})
 
 
 HUB = Hub()
+
+
+async def scene_changed(scene: str) -> None:
+    """OBS switched scene (the OBS Link plugin says so): the overlays move to that scene's place."""
+    global LIVE_SCENE
+    scene = str(scene or "")
+    if scene == LIVE_SCENE:
+        return
+    before, LIVE_SCENE = config_for(LIVE_SCENE), scene
+    if config_for(scene) != before:
+        await HUB.broadcast_config()
 
 
 # --------------------------------------------------------------------------
@@ -1473,7 +1566,10 @@ async def api_status():
 
 
 @router.get("/api/config")
-async def api_get_config():
+async def api_get_config(scene: str | None = None):
+    if scene is not None:                            # the chat and alert settings as they are in that scene
+        cfg = config_for(scene)
+        return {"ok": True, "scene": scene, "chat": cfg["chat"], "events": cfg["events"], "own": SCENES.get(scene, {})}
     return public_config()
 
 
@@ -1506,10 +1602,32 @@ def _style_problem(incoming: dict) -> str:
 @router.post("/api/config")
 async def api_set_config(request: Request):
     """The overlay settings; `channels` (or the old `channel`) goes on to the shared connection."""
-    global CONFIG
+    global CONFIG, SCENES
     incoming = await request.json()
     if not isinstance(incoming, dict):
         return JSONResponse({"error": "send a JSON object"}, status_code=400)
+    for key in ("scene_keys",):                      # what GET adds; a bot that sends the answer back means nothing by it
+        incoming.pop(key, None)
+    scene = incoming.pop("scene", None)
+    if scene:
+        # one scene's own place: {"scene": "Gaming", "chat": {"box_x": 60, ...}, "events": {"hidden": true}}.
+        # "reset": true gives the scene the shared place back ("chat" or "events": only that one).
+        scene = str(scene)[:200]
+        own = {s: dict(v) for s, v in SCENES.get(scene, {}).items()}
+        reset = incoming.get("reset")
+        if reset in SCENE_SCOPES:
+            own.pop(reset, None)
+        elif reset:
+            own = {}
+        for scope in SCENE_SCOPES:
+            if isinstance(incoming.get(scope), dict) and reset in (None, False, "", 0):
+                own[scope] = {**own.get(scope, {}), **{k: v for k, v in incoming[scope].items() if k in SCENE_KEYS}}
+        SCENES = save_scenes({**{k: v for k, v in SCENES.items() if k != scene}, scene: own})
+        await HUB.broadcast_config()
+        cfg = config_for(scene)
+        return {"ok": True, "scene": scene, "own": SCENES.get(scene, {}), "chat": cfg["chat"], "events": cfg["events"],
+                "config": public_config()}
+    scenes = incoming.pop("scenes", None)            # every scene's place at once (the panel's Save)
     if "channel" in incoming and "channels" not in incoming:
         # the old single-channel way of asking: it changes the primary
         incoming = {**incoming, "channels": _with_primary(tc.CONFIG["channels"], incoming["channel"])}
@@ -1519,6 +1637,8 @@ async def api_set_config(request: Request):
     if problem:
         return JSONResponse({"error": problem}, status_code=400)
     CONFIG = save_config(_deep_merge(CONFIG, _upgrade_clips(incoming)))
+    if isinstance(scenes, dict):
+        SCENES = save_scenes(scenes)
     await HUB.broadcast_config()
     if rows is not None:
         await tc.set_channels(rows)                  # only the channels that changed reconnect
@@ -1661,15 +1781,18 @@ async def ws_chat(ws: WebSocket, channel: str = ""):
     it the panel's "overlays show" setting decides."""
     await ws.accept()
     HUB.chat[ws] = tc.clean_login(channel)[:25]
+    if "scene" in ws.query_params:                   # ?scene=Name: that scene's place, whatever is live in OBS
+        HUB.fixed[ws] = ws.query_params["scene"]
     await ensure_started()
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": CONFIG}))
+        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE))}))
         while True:
             await ws.receive_text()
     except (WebSocketDisconnect, Exception):
         pass
     finally:
         HUB.chat.pop(ws, None)
+        HUB.fixed.pop(ws, None)
 
 
 @router.websocket("/ws/events")
@@ -1677,9 +1800,11 @@ async def ws_events(ws: WebSocket, channel: str = ""):
     """The alert overlay's socket; ?channel= works as on the chat overlay's."""
     await ws.accept()
     HUB.events[ws] = tc.clean_login(channel)[:25]
+    if "scene" in ws.query_params:
+        HUB.fixed[ws] = ws.query_params["scene"]
     await ensure_started()
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": CONFIG}))
+        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE))}))
         while True:
             text = await ws.receive_text()
             try:
@@ -1694,6 +1819,7 @@ async def ws_events(ws: WebSocket, channel: str = ""):
         pass
     finally:
         HUB.events.pop(ws, None)
+        HUB.fixed.pop(ws, None)
 
 
 @router.websocket("/ws/panel")
@@ -1727,6 +1853,8 @@ async def stop_twitch() -> None:
 
 def attach_twitch(app, port: int = 4747) -> None:
     """Mount the Twitch routes onto an existing FastAPI app."""
+    global LIVE_SCENE
+    LIVE_SCENE = _obs_scene()
     app.include_router(router)
     print(f"  Twitch panel:        http://localhost:{port}/twitch", flush=True)
     print(f"  Twitch chat source:  http://localhost:{port}/twitch/chat", flush=True)

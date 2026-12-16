@@ -143,6 +143,7 @@ function darken(hex){ var c = rgb(hex); return 'rgb(' + c.map(function(x){ retur
 
 function applyLook(look){
   LOOK = look || {};
+  stage.style.visibility = LOOK.hidden && !PREVIEW ? 'hidden' : '';     // hidden in this OBS scene
   var st = stage.style;
   st.setProperty('--accent', LOOK.accent || '#ff3b30');
   st.setProperty('--accent2', LOOK.accent2 || '#a970ff');
@@ -281,7 +282,9 @@ function burst(now){
 
 /* ---- the socket ---- */
 function connect(){
-  var ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/giveaways/ws/overlay' + (PREVIEW ? '?preview=1' : ''));
+  var ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/giveaways/ws/overlay' + (PREVIEW ? '?preview=1' : '')
+    // ?scene=Name shows that OBS scene's place, whatever is live in OBS (the place per scene needs the OBS Link plugin)
+    + (/[?&]scene=/.test(location.search) ? (PREVIEW ? '&' : '?') + 'scene=' + encodeURIComponent(new URLSearchParams(location.search).get('scene')) : ''));
   ws.onmessage = function(e){
     var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
     if(m.look) applyLook(PARENT_LOOK || m.look);

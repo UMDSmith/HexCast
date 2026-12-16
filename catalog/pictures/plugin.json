@@ -1,7 +1,7 @@
 {
   "id": "pictures",
   "name": "Pictures",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "api": 1,
   "description": "Drag and drop pictures onto the stream, into a box you place per OBS scene (a TV on your set, a corner of the screen), instead of showing a whole monitor. A bot can show and hide pictures too. Per-scene placement uses the OBS Link plugin.",
   "icon": "🖼️",

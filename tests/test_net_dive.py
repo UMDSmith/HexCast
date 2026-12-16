@@ -86,4 +86,58 @@ def test_settings(c, mod):
     mod.load_config()
     assert mod.CONFIG["title"] == "ONE MOMENT" and mod.CONFIG["enabled"] is False
     assert c.get("/net-dive").status_code == 200 and c.get("/net-dive/overlay").status_code == 200
-    assert "fonts.googleapis" not in c.get("/net-dive/overlay").text         # nothing is fetched from the internet
+
+
+def test_the_look(c, mod, world):
+    st = c.get("/net-dive/api/state").json()["style"]
+    assert st == mod.DEFAULTS["style"] and st["font"] == ""                   # no font picked: nothing is fetched from the internet
+    assert (st["bg"], st["working"], st["bar"], st["enter"], st["exit"]) == ("solid", "ring", "scan", "rise", "fade")
+    r = c.post("/net-dive/api/config", json={"style": {"font": 'Orbitron";}', "bg": "Glow", "working": "radar", "enter": "glitch",
+                                                       "exit": "same", "anim_seconds": 99, "weight": "900", "dots": False,
+                                                       "radius": -4, "nonsense": 1}}).json()
+    st = r["config"]["style"]
+    assert st["font"] == "Orbitron" and (st["bg"], st["working"], st["enter"], st["exit"]) == ("glow", "radar", "glitch", "same")
+    assert (st["anim_seconds"], st["weight"], st["dots"], st["radius"]) == (3, 900, False, 0) and "nonsense" not in st
+    assert st["bar"] == "scan"                                                # the ones not sent are kept
+    for bad in ({"bg": "plaid"}, {"working": "spinny"}, {"angle": "steep"}):
+        r = c.post("/net-dive/api/config", json={"style": bad})
+        assert r.status_code == 400 and r.json()["ok"] is False
+    assert c.get("/net-dive/api/state").json()["style"]["bg"] == "glow"
+    mod.load_config()
+    assert mod.CONFIG["style"]["working"] == "radar"
+    # a settings file edited by hand: what cannot be used is left at what it was out of the box
+    cfg = dict(mod.CONFIG, style={"bg": "plaid", "bar": "fill"})
+    mod.CONFIG_PATH.write_text(__import__("json").dumps(cfg), encoding="utf-8")
+    mod.load_config()
+    assert (mod.CONFIG["style"]["bg"], mod.CONFIG["style"]["bar"], mod.CONFIG["style"]["enter"]) == ("solid", "fill", "rise")
+    page = c.get("/net-dive/overlay").text
+    for group, names in mod.STYLE_CHOICES.items():                            # every choice is drawn by the overlay
+        prefix = {"bg": ".bg-", "working": ".w-", "bar": ".b-", "enter": "nd-in-", "exit": "nd-out-"}[group]
+        for n in names:
+            if n in ("solid", "same") or (n == "none" and group in ("enter", "exit")):
+                continue
+            assert prefix + n in page, (group, n)
+    panel = c.get("/net-dive").text
+    for group, names in mod.STYLE_CHOICES.items():
+        for n in names:
+            assert f'<option value="{n}">' in panel, (group, n)
+
+
+def test_fonts_and_pictures(c, mod, world):
+    font_dir = mod.OVERLAY_DIR / "fonts"
+    try:
+        assert c.post("/net-dive/api/fonts", files={"file": ("notes.txt", b"hello")}).status_code == 400
+        assert c.post("/net-dive/api/fonts", files={"file": ("fake.ttf", b"not a font")}).status_code == 400
+        r = c.post("/net-dive/api/fonts", files={"file": ("My_Cool-Font.woff2", b"wOF2" + b"\0" * 20)}).json()
+        assert r["ok"] and r["name"] == "My Cool Font" and r["file"] == "My_Cool-Font.woff2"
+        f = [x for x in c.get("/net-dive/api/fonts").json()["fonts"] if x["name"] == "My Cool Font"][0]
+        assert f["url"] == "/media/overlays/fonts/My_Cool-Font.woff2" and f["format"] == "woff2"
+        assert c.post("/net-dive/api/pictures", files={"file": ("a.exe", b"MZ")}).status_code == 400
+        r = c.post("/net-dive/api/pictures", files={"file": ("../my panel.png", b"\x89PNG")}).json()
+        assert r["ok"] and r["url"] == "/media/overlays/my_panel.png"
+        assert (mod.OVERLAY_DIR / "my_panel.png").is_file()
+        assert "my_panel.png" in [p["name"] for p in c.get("/net-dive/api/pictures").json()["pictures"]]
+        assert "My_Cool-Font.woff2" not in [p["name"] for p in c.get("/net-dive/api/pictures").json()["pictures"]]
+    finally:
+        (font_dir / "My_Cool-Font.woff2").unlink(missing_ok=True)
+        (mod.OVERLAY_DIR / "my_panel.png").unlink(missing_ok=True)

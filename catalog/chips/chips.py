@@ -681,8 +681,12 @@ async def api_hide():
 
 
 @router.get("/api/chips")
-async def api_get_chips():
-    """The chips on screen right now, and this server's clock (`now`) to count down against."""
+async def api_get_chips(scene: str | None = None):
+    """The chips on screen right now, and this server's clock (`now`) to count down against. With ?scene=Name:
+    as they are in that OBS scene, and `own` (the chips that scene places or hides itself)."""
+    if scene is not None:
+        out = _listing()
+        return {**out, "scene": scene, "chips": chips_in(out["chips"], scene), "own": SCENE_PLACES.get(scene, {})}
     return _listing()
 
 

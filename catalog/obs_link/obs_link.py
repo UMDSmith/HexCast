@@ -19,6 +19,9 @@ It also does two things for every other plugin, with no code in them:
                     (POST /obs-link/api/source) and puts it in the scenes you pick.
     scene changes   when OBS switches scene, every running plugin whose entry module has a
                     scene_changed(scene) function is told. link.scene() is the live scene.
+    scene layout    the tab draws every plugin's pieces on one picture of a scene. A plugin joins by
+                    shipping static/scene_layout.js (see docs/obs_link.md); GET /obs-link/api/layouts
+                    lists the ones that are running.
 
 A plugin finds the connection like this, and works without it when it is not installed:
 
@@ -297,6 +300,7 @@ async def source_add(name: str, url: str, scenes: Any = None, width: int = 1920,
 LIVE_SCENE = ""
 _WATCH: asyncio.Task | None = None
 _PLUGINS = lambda: []                 # the entry modules of the running plugins (set in attach)
+_LAYOUTS = lambda: []                 # [{id, name, src}]: the running plugins that ship static/scene_layout.js
 
 
 def scene() -> str:
@@ -370,6 +374,17 @@ async def panel():
 @router.get("/api/status")
 async def api_status():
     return JSONResponse(await _status(), headers=_NOCACHE)
+
+
+@router.get("/api/layouts")
+async def api_layouts():
+    """The running plugins that can be placed on the tab's scene layout: [{id, name, src}]; `src` is the script
+    that puts the plugin's adapter in window.HexLayout[id]."""
+    try:
+        found = list(_LAYOUTS())
+    except Exception:
+        found = []
+    return JSONResponse({"ok": True, "layouts": found}, headers=_NOCACHE)
 
 
 @router.get("/api/scenes")

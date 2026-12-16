@@ -171,6 +171,18 @@
           <option value="left">left</option><option value="right">right</option></select></label>
         <label class="f">Size (%)<input type="number" data-k="look.scale" min="40" max="200" step="5"></label>
       </div>
+      <div id="scene-tabs" style="display:none;margin-top:14px"></div>
+      <div id="scene-row" hidden>
+        <p class="hint" style="margin:0 0 10px">While <b id="scene-name"></b> is live in OBS the card can sit somewhere else, be another size, or stay hidden. These three are saved as you change them; everything else is the same in every scene.</p>
+        <div class="grid">
+          <label class="f">Where, in this scene<select id="sc-position">
+            <option value="">same as all scenes</option>
+            <option value="center">centre</option><option value="top">top</option><option value="bottom">bottom</option>
+            <option value="left">left</option><option value="right">right</option></select></label>
+          <label class="f">Size (%), in this scene<input type="number" id="sc-scale" min="40" max="200" step="5" placeholder="same as all scenes"></label>
+        </div>
+        <div class="row"><label class="sw"><input type="checkbox" id="sc-hidden"> Hide the giveaway in this scene</label></div>
+      </div>
       <div class="row">
         <label class="sw"><input type="checkbox" data-k="look.confetti"> Confetti when the winner shows</label>
         <label class="sw"><input type="checkbox" data-k="look.show_description"> Show the description</label>
@@ -302,8 +314,33 @@ function readFollow(){
   DRAFT.eligible.follow_seconds = Math.max(0, Math.round((+$('follow-n').value || 0) * +$('follow-unit').value));
 }
 function pushLook(){
-  try{ $('pv').contentWindow.postMessage({hexcast: 'giveaway-look', look: DRAFT.look}, location.origin); }catch(e){}
+  // the preview shows the place of the scene that is picked (and shows the card even where that scene hides it)
+  var own = Object.assign({}, SCN.cur ? SCN.all[SCN.cur] : null); delete own.hidden;
+  try{ $('pv').contentWindow.postMessage({hexcast: 'giveaway-look', look: Object.assign({}, DRAFT.look, own)}, location.origin); }catch(e){}
 }
+
+/* ---------- a place per OBS scene (with the OBS Link plugin; without it there is one place) ---------- */
+var SCN = {cur: '', all: {}, tabs: null};
+function scFill(){
+  var own = SCN.all[SCN.cur] || {};
+  $('scene-row').hidden = !SCN.cur; $('scene-name').textContent = SCN.cur;
+  $('sc-position').value = own.position || ''; $('sc-scale').value = own.scale || ''; $('sc-hidden').checked = !!own.hidden;
+  if(DRAFT) pushLook();
+}
+function scSave(){
+  if(!SCN.cur) return;
+  api('POST', '/giveaways/api/config', {scene: SCN.cur, position: $('sc-position').value || null,
+      scale: $('sc-scale').value === '' ? null : +$('sc-scale').value, hidden: $('sc-hidden').checked || null})
+    .then(function(d){ SCN.all = d.scenes || {}; scFill(); if(SCN.tabs) SCN.tabs.redraw(); toast('Saved for ' + SCN.cur); })
+    .catch(function(e){ toast(e.message); });
+}
+['sc-position', 'sc-scale', 'sc-hidden'].forEach(function(id){ $(id).addEventListener('change', scSave); });
+(function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once: true}); })(function(){
+  api('GET', '/giveaways/api/scenes').then(function(d){
+    SCN.all = d.scenes || {};
+    SCN.tabs = HexObs.sceneTabs($('scene-tabs'), {has: function(n){ return !!SCN.all[n]; }, onPick: function(n){ SCN.cur = n; scFill(); }});
+  });
+});
 
 /* ---------- prizes ---------- */
 function renderPrizes(){

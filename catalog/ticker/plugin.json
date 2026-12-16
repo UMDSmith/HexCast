@@ -1,7 +1,7 @@
 {
   "id": "ticker",
   "name": "Ticker",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "News-style scrolling tickers you place, turn and style anywhere on the 1920x1080 stage: one bar or several, each fed by named feeds that you edit in the panel, that a bot writes over HTTP, or that poll a JSON URL. Lines can be hidden without being removed.",
   "icon": "📰",
   "color": "#ff7a3d",

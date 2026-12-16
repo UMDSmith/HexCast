@@ -1,13 +1,14 @@
 {
   "id": "music",
   "name": "Music",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "A now-playing overlay with album art, live progress, an accent colour from the artwork and an audio visualiser - fed by the YouTube Music Desktop app (optionally with its music video) or by a folder of your own files, with a searchable library, queue and playlists. Includes a plain-text !song endpoint for chat bots.",
   "icon": "🎵",
   "color": "#ff0033",
   "category": "Integrations",
   "author": "UMDSmith",
   "requires": ["ytdlp"],
+  "recommends": ["obs_link"],
   "nav": {
     "label": "Music",
     "href": "/ytm",

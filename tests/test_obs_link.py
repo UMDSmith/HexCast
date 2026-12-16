@@ -8,6 +8,8 @@ import importlib
 import json
 import shutil
 import socket
+import subprocess
+from pathlib import Path
 
 import httpx
 import pytest
@@ -340,3 +342,62 @@ def test_the_other_plugins_are_told_when_the_scene_changes(world):
         await L.detach()
 
     asyncio.run(main())
+
+
+LAYOUT_PLUGINS = ("captions", "chips", "countdown", "giveaways", "music", "net_dive", "pictures", "ticker", "twitch")
+
+
+def test_the_scene_layout_lists_the_running_plugins_that_can_be_placed(world):
+    """The tab's scene layout draws every plugin's pieces on one picture. A plugin joins by shipping
+    static/scene_layout.js; OBS Link lists the ones that are running and serves nothing itself."""
+    start(world, "obs_link", "net_dive", "ticker", "chips")
+    from fastapi.testclient import TestClient
+    c = TestClient(world.app)
+    try:
+        found = {x["id"]: x for x in c.get("/obs-link/api/layouts").json()["layouts"]}
+        assert {"net_dive", "ticker", "chips"} <= set(found) and "obs_link" not in found
+        assert found["net_dive"]["name"] == "Net Dive" and found["net_dive"]["src"].startswith("/plugins/net_dive/static/scene_layout.js?v=")
+        for x in found.values():
+            js = c.get(x["src"])
+            assert js.status_code == 200 and f"L.{x['id']} = " in js.text
+        # what the adapters read: the pieces as they are in a scene, and what the scene sets itself
+        c.post("/ticker/api/config", json={"scene": "Gaming", "ticker": "main", "box_y": 5})
+        t = c.get("/ticker/api/tickers", params={"scene": "Gaming"}).json()
+        assert t["own"] == {"main": {"box_y": 5.0}} and t["tickers"][0]["box_y"] == 5.0
+        assert c.get("/ticker/api/tickers", params={"scene": ""}).json()["own"] == {}
+        assert "own" not in c.get("/ticker/api/tickers").json()
+        c.post("/chips/api/set", json={"label": "Deaths", "x": 10, "y": 10})
+        c.post("/chips/api/place", json={"id": "deaths", "x": 60, "y": 40, "scene": "Gaming"})
+        ch = c.get("/chips/api/chips", params={"scene": "Gaming"}).json()
+        assert ch["own"] == {"deaths": [60.0, 40.0, "top-left"]} and ch["chips"][0]["x"] == 60.0
+        assert c.get("/chips/api/chips").json()["chips"][0]["x"] == 10.0
+    finally:
+        c.post("/chips/api/clear")
+        for name in ("ticker.json", "chips_list.json", "chips.json"):
+            (world.config / name).unlink(missing_ok=True)
+
+
+def test_every_layout_adapter_has_the_same_shape():
+    """Each plugin's scene_layout.js puts {tab, overlays, load, reset, and move or set} in HexLayout under its own id."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    catalog = Path(__file__).resolve().parent.parent / "catalog"
+    files = {pid: catalog / pid / "static" / "scene_layout.js" for pid in LAYOUT_PLUGINS}
+    assert all(f.is_file() for f in files.values()), [p for p, f in files.items() if not f.is_file()]
+    script = """
+      const fs = require('fs'), vm = require('vm'); const files = %s; const out = {};
+      const sb = { window: {}, fetch: () => Promise.resolve({ json: () => Promise.resolve({}) }), encodeURIComponent, JSON, Object, Math, Promise };
+      vm.createContext(sb);
+      for (const [id, f] of Object.entries(files)) vm.runInContext(fs.readFileSync(f, 'utf8'), sb);
+      for (const [id, a] of Object.entries(sb.window.HexLayout)) out[id] = { tab: a.tab, overlays: (a.overlays || []).map(o => o.url),
+        fns: ['load', 'move', 'set', 'hide', 'reset'].filter(k => typeof a[k] === 'function') };
+      console.log(JSON.stringify(out));
+    """ % json.dumps({k: str(v) for k, v in files.items()})
+    r = subprocess.run([node, "-e", script], capture_output=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert set(got) == set(LAYOUT_PLUGINS)
+    for pid, a in got.items():
+        assert a["tab"].startswith("/") and a["overlays"], pid
+        assert {"load", "hide", "reset"} <= set(a["fns"]) and ({"move", "set"} & set(a["fns"])), (pid, a["fns"])
