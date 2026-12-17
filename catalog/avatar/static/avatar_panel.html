@@ -236,6 +236,7 @@
   <!-- the Live2D runtime: needed once, after accepting Live2D's license -->
   <div class="card" id="gate" style="display:none">
     <h2>Set up Live2D</h2>
+    <p class="hint">For procedural avatars, install PixiJS and the local renderer as described in docs/avatar.md. Only Live2D models need Cubism Core.</p>
     <p class="hint">Avatars draws Live2D models with Live2D's own <b>Cubism Core</b> and an open-source renderer built on Live2D's Cubism Framework. They are Live2D Inc.'s software, so they don't ship with Hexcast: read and accept Live2D's terms, and Hexcast downloads them once (about 1.3 MB) into <span class="mono" id="gate-dir">config/avatar_runtime</span>.</p>
     <div class="lic">
       <b>What you agree to</b> - Live2D's licenses, not Hexcast's:
@@ -799,7 +800,7 @@
   /* ---------------------------------------------------------------- the preview */
   var stage = null, rws = null, rready = false, rqueue = [];
   function startPreview() {
-    if (!window.HexAvatar || !window.PIXI || !window.Live2DCubismCore) { $('pv-msg').textContent = 'Set up Live2D above to see the preview.'; return; }
+    if (!window.HexAvatar || !window.PIXI) { $('pv-msg').textContent = 'Install PixiJS or set up Live2D above to see the preview.'; return; }
     stage = new HexAvatar.Stage({ mount: $('pv'), role: 'preview', editable: true, audio: false, overlay: S.ov });
     stage.on('select', function (name) { if (name) selectAvatar(name); });
     stage.on('transform', function (e) { onTransform(e); });
@@ -1028,7 +1029,11 @@
     var isPng = !!(m && m.type === 'png');
     $('tab-png').style.display = isPng ? '' : 'none';
     document.querySelectorAll('#insp .l2d-only').forEach(function (e) { e.style.display = isPng ? 'none' : ''; });
-    $('map-edit').style.display = isPng ? 'none' : '';
+    var procedural = m && m.type === 'procedural';
+    $('map-edit').style.display = isPng || procedural ? 'none' : '';
+    if (procedural) {
+      document.querySelectorAll('#insp .l2d-only:has([data-k="idle.physics"]), #insp .l2d-only:has([data-k="idle.idle_motion"])').forEach(function (e) { e.style.display = 'none'; });
+    }
     $('m-exprs-h').firstChild.textContent = isPng ? ((m.expression_pictures || []).length ? 'States & pictures ' : 'States ') : 'Expressions ';
     $('m-exprs-h').querySelector('span').textContent = isPng ? ((m.expression_pictures || []).length ? '(one state at a time, and one expression picture over it)' : '(one at a time)')
       : "(the model's own - several can be on)";
@@ -1321,7 +1326,7 @@
   setInterval(function () {
     if (paneSel !== 'params' || !stage || !S.sel) return;
     var avp = stage.avatars[S.sel];
-    if (avp && avp.model && $('parts-edit').open) {
+    if (avp && avp.model && avp.model.internalModel && $('parts-edit').open) {
       var pcm = avp.model.internalModel.coreModel;
       $('partlist').querySelectorAll('.prow').forEach(function (row) {
         var pi = avp.Parts.index[row.dataset.part]; if (pi === undefined) return;
@@ -2712,7 +2717,7 @@
       var m = S.models[id];
       return '<div class="lib' + (m.ok ? '' : ' bad') + '"><div class="thumb" style="background-image:url(\'' + esc(m.icon || '') + '\')"></div>' +
         '<div class="t" title="' + esc(m.name) + '">' + esc(m.name) + '</div>' +
-        '<div class="s">' + esc(id) + (m.editor && m.type !== 'png' ? ' \u00b7 Cubism ' + m.editor : '') + ' \u00b7 ' + size(m.size || 0) + '</div>' +
+        '<div class="s">' + esc(id) + (m.type === 'procedural' ? ' · Procedural' : '') + (m.editor && m.type !== 'png' ? ' \u00b7 Cubism ' + m.editor : '') + ' \u00b7 ' + size(m.size || 0) + '</div>' +
         (m.type === 'png' ? '<div class="s">PNGtuber \u00b7 ' + (m.style === 'layered' ? m.layers + ' layers' : (m.pictures || []).length + ' pictures') + ' \u00b7 ' + (m.states || []).length + ' state' + ((m.states || []).length === 1 ? '' : 's') + (m.source ? ' \u00b7 ' + esc(m.source) : '') + '</div>'
           : '<div class="s">' + (m.expressions || []).length + ' expressions \u00b7 ' + (m.motions || []).length + ' motions' + (m.mappings_from === 'vts' ? ' \u00b7 VTS' : '') + '</div>') +
         (m.ok ? '' : '<div class="s" style="color:var(--bad);white-space:normal">' + esc(m.problem) + '</div>') +

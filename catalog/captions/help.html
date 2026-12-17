@@ -4,8 +4,11 @@
   <p class="hint">Three things for an AI's stream, on one OBS source (<code>/captions/overlay</code>, 1920&times;1080,
     above your avatar): <b>captions</b> of what the AI is saying, <b>the prompt</b> that is being answered right now,
     and <b>the queue</b>: how many messages are waiting. Whatever runs the AI sends them; Hexcast only shows them.
-    Each part can be switched off, placed anywhere (pick it in the tab, then drag in the picture) and given its own
-    size, font and colors.</p>
+    Each part can be switched off, placed anywhere (pick it in the tab, then drag in the picture) and styled on its
+    own: font (a list that shows every font in its own letters, any Google font by name, or a font file you upload),
+    size, weight, italic, capitals, spacing, an edge around the letters, a shadow, and the box. The headings
+    (<b>who is talking</b> on a caption, the prompt's <b>heading</b> and <b>who asked</b>) each have their own font,
+    size, weight and color.</p>
   <p class="hint">A long caption is shown a few lines at a time. If the bot says how long the audio is
     (<code>duration</code>), the lines keep step with it; if not, they go by at the tab's reading speed.
     With the <b>Avatars</b> plugin, a bot that sends <code>text</code> with an avatar's <code>speak</code> gets
@@ -20,6 +23,7 @@
     <tr><td>GET|POST /captions/api/queue</td><td><code>count=4</code> sets how many are waiting, <code>add=1</code> / <code>sub=1</code> move it</td></tr>
     <tr><td>GET|POST /captions/api/reset</td><td>everything off: no caption, no prompt, a queue of 0</td></tr>
     <tr><td>GET|POST /captions/api/config</td><td>the settings: merge-and-save any subset of keys</td></tr>
+    <tr><td>GET|POST /captions/api/fonts</td><td>the font files uploaded (POST a ttf, otf, woff or woff2 to add one; <code>/fonts/delete</code> with <code>file</code> removes it)</td></tr>
     <tr><td>GET /captions/api/status</td><td>overlays connected, the prompt that is up, the queue, the caption</td></tr>
   </table>
   <p class="hint"><b>A place per OBS scene.</b> With the <b>OBS Link</b> plugin connected, scene tabs appear above the preview: pick a scene and what you place is for that scene only (where each part sits, its size, and whether it is shown). The overlay follows OBS when you switch scenes.</p>

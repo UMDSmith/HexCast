@@ -505,14 +505,70 @@ def _png_meta(mid: str, folder: Path) -> dict:
     }
 
 
+# Procedural renderers are trusted operator installs. Never execute HTML, scripts,
+# or URLs from an imported model. Only the library id selects the installed file.
+PROCEDURAL = "procedural.json"
+
+
+def renderer_path(mid: str) -> Path | None:
+    folder = model_dir(mid)
+    if not (folder / PROCEDURAL).is_file():
+        return None
+    root = (paths.CONFIG_DIR / "avatar_renderers").resolve()
+    file = root / (mid + ".html")
+    return file if file.is_file() and file.resolve().parent == root else None
+
+
+def _procedural_meta(mid: str, folder: Path) -> dict:
+    manifest = _read_json(folder / PROCEDURAL)
+    renderer = renderer_path(mid)
+    error = None
+    if not isinstance(manifest, dict) or manifest.get("version") != 1:
+        manifest = {}
+        error = "expected a version 1 procedural.json"
+    elif not renderer:
+        error = f"install the trusted renderer in config/avatar_renderers/{mid}.html"
+
+    def names(key: str) -> list[str]:
+        values = manifest.get(key)
+        if not isinstance(values, list):
+            return []
+        return list(dict.fromkeys(v for v in values[:128] if isinstance(v, str)
+                                  and re.fullmatch(r"[A-Za-z][A-Za-z0-9_ -]{0,47}", v)
+                                  and v not in ("constructor", "prototype")))
+
+    inputs = names("inputs")
+    ranges = {}
+    declared = manifest.get("ranges")
+    for key in inputs:
+        row = declared.get(key) if isinstance(declared, dict) else None
+        if (isinstance(row, list) and len(row) == 3
+                and all(type(x) in (int, float) and -1e6 <= x <= 1e6 for x in row)
+                and row[0] < row[1] and row[0] <= row[2] <= row[1]):
+            ranges[key] = row
+
+    return {
+        "id": mid, "type": "procedural", "name": str(manifest.get("name") or mid)[:60],
+        "ok": error is None, "problem": error, "icon": "", "editor": "",
+        "size": renderer.stat().st_size if renderer else 0, "inputs": inputs, "ranges": ranges,
+        "expressions": [{"name": name, "file": ""} for name in names("expressions")],
+        "motions": [{"name": name, "group": name, "index": 0} for name in names("motions")],
+        "mappings_from": "", "hotkeys": [], "idle_motion": "", "use_physics": False,
+        "color_presets": sorted(color_presets(mid), key=str.lower),
+        "color_default": color_default(mid), "anchors": anchors(mid),
+    }
+
+
 def model_meta(mid: str) -> dict:
     folder = model_dir(mid)
     model3 = find_model3(folder)
     if not model3 and _rig_path(folder):
         return _png_meta(mid, folder)
+    if not model3 and (folder / PROCEDURAL).is_file():
+        return _procedural_meta(mid, folder)
     if not model3:
         return {"id": mid, "name": mid, "ok": False,
-                "problem": "no .model3.json (Live2D) or pngtuber.json (PNGtuber) in the folder"}
+                "problem": "missing .model3.json, pngtuber.json or procedural.json in the model folder"}
     spec = _read_json(model3) or {}
     refs = spec.get("FileReferences") or {}
     moc = model3.parent / str(refs.get("Moc") or "")
@@ -702,6 +758,8 @@ def model_settings(mid: str) -> dict:
     model3 = find_model3(folder)
     if not model3 and _rig_path(folder):
         return {"rig": png_rig(mid)}
+    if not model3 and (folder / PROCEDURAL).is_file():
+        return {"mappings": [], "physics": False}
     if not model3:
         raise LibraryError("no .model3.json in the folder", 404)
     return _model_settings(folder, model3)
@@ -709,6 +767,8 @@ def model_settings(mid: str) -> dict:
 
 def save_model_settings(mid: str, patch: dict) -> dict:
     folder = model_dir(mid)
+    if (folder / PROCEDURAL).is_file() and not find_model3(folder) and not _rig_path(folder):
+        raise LibraryError("configure the procedural renderer in its local manifest")
     if not find_model3(folder) and _rig_path(folder):           # a PNGtuber: the rig (and its name)
         rig = png_rig(mid)
         if isinstance(patch.get("rig"), dict):
@@ -751,6 +811,11 @@ def engine_settings(mid: str) -> dict:
     model3 = find_model3(folder)
     if not model3 and _rig_path(folder):
         return {**png_rig(mid), "url": _url("models", mid, pngtuber.RIG), "base": _url("models", mid) + "/"}
+    if not model3 and (folder / PROCEDURAL).is_file():
+        meta = _procedural_meta(mid, folder)
+        if not meta["ok"]:
+            raise LibraryError(meta["problem"])
+        return {"type": "procedural", "inputs": meta["inputs"], "ranges": meta["ranges"]}
     if not model3:
         raise LibraryError("no .model3.json in the folder", 404)
     spec = _read_json(model3)

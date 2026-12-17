@@ -81,6 +81,50 @@ def _upload(c, data=None, name="model.zip"):
     return r.json()["model"]
 
 
+def test_local_procedural_renderer(av, tmp_path, monkeypatch):
+    from hexcast_core import paths
+    from hexcast_plugins.avatar import runtime
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(runtime, "DIR", tmp_path / "runtime")
+    runtime.DIR.mkdir()
+    (runtime.DIR / "pixi.min.js").write_text("// Pixi only")
+    panel = av.get("/avatar").text
+    assert "pixi.min.js?v=" in panel and "avatar_procedural.js" in panel
+    assert "/avatar/runtime/live2dcubismcore" not in panel
+    folder = av.lib.MODELS_DIR / "artist"
+    folder.mkdir()
+    manifest = {"version": 1, "name": "Example", "motions": ["Clap"], "inputs": ["Lift"],
+                "expressions": ["Happy"], "url": "https://invalid.example", "file": "custom.html",
+                "ranges": {"Lift": [-1, 1, 0], "Unexpected": [0, 1, 0]}}
+    (folder / "procedural.json").write_text(json.dumps(manifest))
+    (folder / "custom.html").write_text("untrusted")
+    url = "/avatar/api/models/artist"
+    assert not av.get(url).json()["ok"]
+    assert av.get(url + "/renderer").status_code == 404
+    assert av.get(url + "/engine").status_code == 400
+    trusted = tmp_path / "avatar_renderers"
+    trusted.mkdir()
+    (trusted / "artist.html").write_text("installed")
+    info = av.get(url).json()
+    assert info["ok"] and info["type"] == "procedural"
+    assert info["motions"][0]["name"] == "Clap"
+    assert av.get(url + "/engine").json() == {
+        "type": "procedural", "inputs": ["Lift"], "ranges": {"Lift": [-1, 1, 0]}}
+    av.post("/avatar/api/avatars", json={"name": "main", "model": "artist"}).raise_for_status()
+    base = "/avatar/api/avatars/main"
+    assert av.get(base + "/info").json()["custom_inputs"] == ["Lift"]
+    assert av.post(base + "/motion", json={"name": "Clap"}).status_code == 200
+    assert av.post(base + "/params", json={"values": {"Lift": 0.5}}).status_code == 200
+    assert av.post(base + "/expression", json={"name": "Happy"}).status_code == 200
+    served = av.get(url + "/renderer")
+    assert served.text == "installed"
+    assert "sandbox allow-scripts" in served.headers["content-security-policy"]
+    assert av.get("/avatar/api/models/unknown/renderer").status_code == 404
+    assert av.post(url + "/settings", json={"name": "bad"}).status_code == 400
+    (folder / "procedural.json").write_text('{"version":2}')
+    assert not av.get(url).json()["ok"]
+
+
 def test_status_and_pages(av):
     s = av.get("/avatar/api/status").json()
     assert s["connected"] is False and s["avatars"] == [] and s["runtime"] is False

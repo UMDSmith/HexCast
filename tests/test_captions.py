@@ -205,3 +205,44 @@ def test_the_overlay_follows_the_live_scene(c, mod):
     mod.LIVE_SCENE = "Talk"
     with c.websocket_connect("/captions/ws/overlay") as ws, c.websocket_connect("/captions/ws/overlay?scene=") as base:
         assert hello(ws)[0]["config"]["cap_y"] == 93.0 and hello(base)[0]["config"]["cap_y"] == 93.0
+
+
+def test_the_type_of_each_part_and_its_headings(c, mod):
+    r = c.post("/captions/api/config", json={"cap_weight": 740, "cap_italic": 1, "cap_spacing": 9, "cap_line": 1.5, "now_align": "right",
+                                             "cap_spk_color": "#FF0000", "now_user_color": "blue", "now_label_font": "Bebas Neue",
+                                             "now_label_size": 5, "q_outline": True, "q_outline_width": 99, "q_outline_color": "x",
+                                             "cap_spk_font": "a{b", "now_radius": 400, "q_weight": "bold"}).json()["config"]
+    assert (r["cap_weight"], r["cap_italic"], r["cap_spacing"], r["cap_line"], r["now_align"]) == (700, True, 1.0, 1.5, "right")
+    assert (r["cap_spk_color"], r["now_user_color"], r["now_label_font"], r["now_label_size"]) == ("#FF0000", "", "Bebas Neue", 20)
+    assert (r["q_outline"], r["q_outline_width"], r["q_outline_color"], r["cap_spk_font"]) == (True, 12.0, "#000000", "")
+    assert (r["now_radius"], r["q_weight"]) == (99, 700)
+    with c.websocket_connect("/captions/ws/overlay") as ws:              # the overlay gets them with the rest
+        assert hello(ws)[0]["config"]["now_label_font"] == "Bebas Neue"
+
+
+def test_settings_of_an_older_version_look_the_same(mod):
+    """1.0 / 1.1 drew the corners of a box by its text size, and the edge around the captions with a shadow."""
+    mod.CONFIG_PATH.write_text('{"cap_size": 80, "now_size": 20, "cap_outline": true}', encoding="utf-8")
+    cfg = mod.load_config()
+    assert (cfg["cap_radius"], cfg["now_radius"], cfg["cap_shadow"], cfg["q_radius"]) == (24, 8, True, 99)
+    mod.save_config({**cfg, "cap_shadow": False, "cap_radius": 0})        # once saved by 1.2, what was chosen stays
+    cfg = mod.load_config()
+    assert (cfg["cap_radius"], cfg["cap_shadow"]) == (0, False)
+    mod.CONFIG_PATH.unlink()
+    assert mod.load_config() == mod.DEFAULT_CONFIG and mod.DEFAULT_CONFIG["cap_shadow"] is False
+
+
+def test_font_files(c, mod, tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "FONT_DIR", tmp_path / "fonts")
+    assert c.get("/captions/api/fonts").json() == {"ok": True, "fonts": []}
+    font = b"wOF2" + b"\0" * 64
+    assert c.post("/captions/api/fonts", files={"file": ("notes.txt", font)}).status_code == 400
+    assert c.post("/captions/api/fonts", files={"file": ("fake.ttf", b"hello there")}).status_code == 400
+    r = c.post("/captions/api/fonts", files={"file": ("../My_Nice-Font!.woff2", font)}).json()
+    assert r["ok"] and r["name"] == "My Nice Font" and r["file"] == "My_Nice-Font.woff2"
+    assert r["fonts"] == [{"name": "My Nice Font", "file": "My_Nice-Font.woff2", "format": "woff2",
+                           "url": "/media/overlays/fonts/My_Nice-Font.woff2"}]
+    assert (tmp_path / "fonts" / "My_Nice-Font.woff2").read_bytes() == font
+    assert c.post("/captions/api/config", json={"cap_font": "My Nice Font"}).json()["config"]["cap_font"] == "My Nice Font"
+    assert c.post("/captions/api/fonts/delete", json={"file": "../../captions.json"}).status_code == 400
+    assert c.post("/captions/api/fonts/delete", json={"file": "My_Nice-Font.woff2"}).json()["fonts"] == []

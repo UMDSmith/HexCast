@@ -31,7 +31,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, File, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from hexcast_core import paths
@@ -48,10 +48,18 @@ CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = CONFIG_DIR / "captions.json"
 SCENES_PATH = CONFIG_DIR / "captions_scenes.json"
 
+# Fonts the streamer uploads (a font that is not on Google Fonts, or that must work with no internet). The folder
+# is the one the Twitch overlays use, so a font uploaded in either tab can be picked in both.
+FONT_DIR = paths.MEDIA_DIR / "overlays" / "fonts"
+FONT_FORMATS = {".ttf": "truetype", ".otf": "opentype", ".woff": "woff", ".woff2": "woff2"}
+FONT_MAGIC = {b"\x00\x01\x00\x00", b"true", b"OTTO", b"wOFF", b"wOF2"}      # first four bytes of a real font file
+MAX_FONT_BYTES = 10 * 1024 * 1024
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+
 PORT = 4747
 MAX_TEXT = 4000                                      # characters of one caption / one prompt
 MAX_QUEUE = 99999
-ALIGN = ("center", "left")
+ALIGN = ("center", "left", "right")
 
 # One flat settings file. cap_* = the captions, now_* = the prompt that is playing, q_* = the queue counter.
 # x, y: percent of the 1920x1080 stage. The captions hang from their bottom middle (they grow upwards), the prompt
@@ -72,13 +80,35 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "q_text": "{count} in queue", "q_one": "1 in queue", "q_empty": "",     # (empty: nothing is shown at 0)
     "follow_avatars": True,     # caption what an avatar of the Avatars plugin says (the `text` of its `speak`)
     "css": "",                  # extra CSS for the overlay
+
+    # 1.2: the type of each part. weight 100-900, spacing in em, line = line height, radius = the box's corners (px),
+    # outline = an edge around the letters (width px), shadow = a soft drop shadow under them.
+    "cap_weight": 600, "cap_italic": False, "cap_upper": False, "cap_spacing": 0.0, "cap_line": 1.28,
+    "cap_outline_width": 2.0, "cap_outline_color": "#000000", "cap_shadow": False, "cap_radius": 13,
+    "now_weight": 600, "now_italic": False, "now_upper": False, "now_spacing": 0.0, "now_line": 1.25, "now_align": "left",
+    "now_outline": False, "now_outline_width": 2.0, "now_outline_color": "#000000", "now_shadow": False, "now_radius": 14,
+    "q_weight": 700, "q_italic": False, "q_upper": False, "q_spacing": 0.0,
+    "q_outline": False, "q_outline_width": 2.0, "q_outline_color": "#000000", "q_shadow": False, "q_radius": 99,
+    # The headings, each with a look of its own. A font of "" is the part's font, a color of "" the color it had
+    # (the caption's for the speaker, the heading's for who asked). *_size: percent of the part's text size.
+    "cap_spk_above": False,     # the speaker on a line of its own, above the caption
+    "cap_spk_font": "", "cap_spk_size": 100, "cap_spk_weight": 800, "cap_spk_color": "", "cap_spk_upper": False,
+    "now_label_font": "", "now_label_size": 52, "now_label_weight": 800, "now_label_upper": True, "now_label_spacing": 0.14,
+    "now_edge": True,           # the colored edge down the left of the prompt
+    "now_user_font": "", "now_user_size": 52, "now_user_weight": 700, "now_user_color": "", "now_user_upper": False,
 }
 _RANGES = {"cap_x": (0, 100), "cap_y": (0, 100), "cap_width": (200, 1920), "cap_size": (12, 160), "cap_lines": (1, 6),
            "cap_bg_opacity": (0, 1), "cap_speed": (4, 60), "cap_linger": (0, 20),
            "now_x": (0, 100), "now_y": (0, 100), "now_width": (200, 1920), "now_size": (12, 160), "now_lines": (1, 12),
            "now_bg_opacity": (0, 1), "now_timeout": (0, 7200),
-           "q_x": (0, 100), "q_y": (0, 100), "q_size": (12, 160), "q_bg_opacity": (0, 1)}
-_CHOICES = {"cap_align": ALIGN}
+           "q_x": (0, 100), "q_y": (0, 100), "q_size": (12, 160), "q_bg_opacity": (0, 1),
+           "cap_line": (0.8, 2.5), "now_line": (0.8, 2.5),
+           "cap_spk_size": (30, 300), "now_label_size": (20, 300), "now_user_size": (20, 300), "now_label_spacing": (-0.1, 1)}
+for _p in ("cap", "now", "q"):
+    _RANGES.update({f"{_p}_weight": (100, 900), f"{_p}_spacing": (-0.1, 1), f"{_p}_outline_width": (0.5, 12),
+                    f"{_p}_radius": (0, 99)})
+_RANGES.update({k: (100, 900) for k in ("cap_spk_weight", "now_label_weight", "now_user_weight")})
+_CHOICES = {"cap_align": ALIGN, "now_align": ALIGN}
 _LENGTHS = {"css": 20000}
 _COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _FONT = re.compile(r"^[\w \-.']{0,80}$")
@@ -112,6 +142,8 @@ def clean_config(cfg: Any) -> dict:
             lo, hi = _RANGES[k]
             v = _num(v, lo, hi, dv)
             v = int(round(v)) if isinstance(dv, int) else round(v, 3)
+            if k.endswith("_weight"):
+                v = int(round(v / 100.0)) * 100
         elif k == "css":
             v = str(v if v is not None else "")[:_LENGTHS[k]]
         else:
@@ -131,7 +163,21 @@ def load_config() -> dict:
         raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = {}
-    return clean_config(raw)
+    return clean_config(_upgrade(raw))
+
+
+def _upgrade(raw: Any) -> Any:
+    """Settings saved by 1.0 / 1.1 look the same in 1.2: the corners of the boxes went with the text size, and the
+    dark edge around the captions came with a shadow."""
+    if not isinstance(raw, dict) or not raw:
+        return raw
+    raw = dict(raw)
+    for p, part in (("cap", 0.3), ("now", 0.4)):
+        if f"{p}_radius" not in raw and f"{p}_size" in raw:
+            raw[f"{p}_radius"] = round(_num(raw[f"{p}_size"], 12, 160, DEFAULT_CONFIG[f"{p}_size"]) * part)
+    if "cap_shadow" not in raw and _flag(raw.get("cap_outline")):
+        raw["cap_shadow"] = True
+    return raw
 
 
 def save_config(cfg: dict) -> dict:
@@ -141,6 +187,22 @@ def save_config(cfg: dict) -> dict:
 
 
 CONFIG = load_config()
+
+
+def font_family(file_name: str) -> str:
+    """The name a font is picked by: its file name without the extension, '_' and '-' read as spaces."""
+    return " ".join(re.split(r"[_\-\s]+", Path(file_name).stem)).strip() or Path(file_name).stem
+
+
+def list_fonts() -> list[dict]:
+    out = []
+    if FONT_DIR.is_dir():
+        for p in sorted(FONT_DIR.glob("*")):
+            fmt = FONT_FORMATS.get(p.suffix.lower())
+            if p.is_file() and fmt:
+                out.append({"name": font_family(p.name), "file": p.name, "format": fmt,
+                            "url": f"/media/overlays/fonts/{p.name}"})
+    return out
 
 # A place per OBS scene (with the OBS Link plugin): for a scene, any of these settings can differ from the
 # ones above. {scene name: {key: value}} in config/captions_scenes.json. An overlay shows the settings of the
@@ -468,6 +530,9 @@ API_DOC = {
     "GET|POST /captions/api/reset": "everything off: no caption, no prompt, a queue of 0",
     "GET /captions/api/status": "overlays connected, the prompt that is up, the queue, the caption, the Avatars link",
     "GET|POST /captions/api/config": "the settings (POST any of them): " + ", ".join(DEFAULT_CONFIG),
+    "GET /captions/api/fonts": "the font files uploaded to this Hexcast: [{name, file, format, url}] (name: what a "
+                               "*_font setting says). POST a file (ttf, otf, woff, woff2) to add one; "
+                               "POST /captions/api/fonts/delete {file} removes it",
     "POST /captions/api/config {scene}": "a place per OBS scene (OBS Link plugin): with scene=Gaming the on / x / y / width / "
                                          "size / lines keys sent are that scene's own; reset=true gives it the shared ones back",
 }
@@ -540,6 +605,38 @@ async def api_set_config(request: Request):
     await send_config()
     await tell_panels()
     return {"ok": True, "config": CONFIG}
+
+
+@router.get("/api/fonts")
+async def api_fonts():
+    return {"ok": True, "fonts": list_fonts()}
+
+
+@router.post("/api/fonts")
+async def api_font_upload(file: UploadFile = File(...)):
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in FONT_FORMATS:
+        return _err(Problem(f"use a ttf, otf, woff or woff2 file (got {ext or 'no extension'})"))
+    content = await file.read()
+    if len(content) > MAX_FONT_BYTES:
+        return _err(Problem("that file is too big (10 MB at most)"))
+    if content[:4] not in FONT_MAGIC:
+        return _err(Problem("that does not look like a font file"))
+    stem = _SAFE_NAME.sub("_", Path(file.filename or "font").stem).strip("._-") or "font"
+    name = stem[:60] + ext
+    FONT_DIR.mkdir(parents=True, exist_ok=True)
+    (FONT_DIR / name).write_bytes(content)
+    return {"ok": True, "name": font_family(name), "file": name, "fonts": list_fonts()}
+
+
+@router.post("/api/fonts/delete")
+async def api_font_delete(request: Request):
+    p = await _params(request)
+    name = Path(str(p.get("file") or p.get("name") or "")).name          # (.name: no path gets through)
+    if not name or Path(name).suffix.lower() not in FONT_FORMATS:
+        return _err(Problem("say which: file=..."))
+    (FONT_DIR / name).unlink(missing_ok=True)
+    return {"ok": True, "fonts": list_fonts()}
 
 
 @router.api_route("/api/say", methods=["GET", "POST"])

@@ -116,12 +116,12 @@
   Stage.prototype.on = function (ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); };
   Stage.prototype.emit = function (ev, data) { (this.listeners[ev] || []).forEach(function (fn) { try { fn(data); } catch (e) { console.error(e); } }); };
 
-  Stage.prototype.ready = function () { return !!(window.PIXI && PIXI.live2d && window.Live2DCubismCore); };
+  Stage.prototype.ready = function () { return !!window.PIXI; };
 
   Stage.prototype.init = async function () {
-    if (!this.ready()) throw new Error('the Live2D runtime is not installed');
-    L = PIXI.live2d;
-    if (!PLUGIN_ADDED) {
+    if (!this.ready()) throw new Error('PixiJS is not installed');
+    L = window.Live2DCubismCore ? PIXI.live2d : null;
+    if (L && !PLUGIN_ADDED) {
       PIXI.extensions.add(L.Live2DPlugin);
       try { L.configureCubismSDK({ memorySizeMB: 160 }); } catch (e) {}
       PLUGIN_ADDED = true;
@@ -827,12 +827,14 @@
   }
 
   Avatar.prototype.destroy = function () {
+    this.loadSeq++;
+    if (this.cancelProcedural) { this.cancelProcedural(); this.cancelProcedural = null; }
     this.stopSpeaking(true);
     this._clearItems();
     this._clearShots();
     this._dropLook();
     this._dropBg();
-    if (this.model) { try { this.model.destroy(); } catch (e) {} }
+    this._disposeModel();
     this.model = null;
     this.node.destroy({ children: true });
   };
@@ -873,9 +875,10 @@
   };
 
   Avatar.prototype.unload = function () {
+    if (this.cancelProcedural) { this.cancelProcedural(); this.cancelProcedural = null; }
     this.loadSeq++;
     this.png = null;
-    if (this.model) { try { this.model.destroy(); } catch (e) {} }
+    this._disposeModel();
     this.model = null;
     this.modelId = '';
     this._colTbl = null; this._tinted = {}; this._tintedN = 0;
@@ -891,7 +894,58 @@
     this.holder.addChild(t);
   };
 
+  Avatar.prototype._disposeModel = function () {
+    if (this.procedural) {
+      this.procedural.stop('stopped');
+      this.procedural.dispose();
+      this.procedural = null;
+    } else if (this.model) { try { this.model.destroy(); } catch (e) {} }
+    this.model = null;
+  };
+
+  Avatar.prototype._loadProcedural = async function (seq, mid, meta, spec) {
+    var rig;
+    try {
+      rig = await HA.loadProcedural(this, mid, spec);
+    } catch (e) {
+      if (seq !== this.loadSeq) return;
+      this._showProblem(e.message);
+      this.stage.emit('event', { event: 'error', avatar: this.name, message: e.message });
+      return;
+    } finally {
+      if (seq === this.loadSeq) this.cancelProcedural = null;
+    }
+    if (seq !== this.loadSeq) { rig.dispose(); return; }
+    this._disposeModel();
+    this._showProblem(null);
+    this.kind = 'procedural';
+    this.png = null;
+    this.procedural = rig;
+    this.model = rig.sprite;
+    this.modelId = mid;
+    this.meta = meta;
+    this.spec = spec;
+    this.mset = {};
+    this.P = { ids: [], index: Object.create(null), min: [], max: [], def: [] };
+    this.Parts = { ids: [], index: Object.create(null) };
+    this.maps = [];
+    this._setInputs(['Breath','BodyAngleX','BodyAngleY','BodyAngleZ'].concat(spec.inputs || []));
+    this.baseScale = H / rig.height;
+    this.model.scale.set(this.baseScale);
+    this.holder.addChildAt(this.model, 0);
+    var parameters = Object.keys(spec.ranges || {}).map(function (key) {
+      var r = spec.ranges[key];
+      return { id: key, name: '', min: r[0], max: r[1], default: r[2] };
+    });
+    this.info = { parameters: parameters, parts: [], drawables: [], hit_areas: [], size: [rig.width, rig.height] };
+    this.stage.emit('model_info', { model: mid, info: this.info });
+    this._syncItems();
+    this.stage.emit('loaded', { name: this.name, model: mid });
+    this.stage.emit('event', { event: 'loaded', avatar: this.name, model: mid });
+  };
+
   Avatar.prototype.load = async function (mid) {
+    if (this.cancelProcedural) { this.cancelProcedural(); this.cancelProcedural = null; }
     var seq = ++this.loadSeq, self = this;
     var meta = this.stage.models[mid];
     if (!meta) { this._showProblem('model "' + mid + '" is not in the library'); return; }
@@ -908,6 +962,8 @@
     } catch (e) { if (seq === this.loadSeq) this._showProblem('could not read the model: ' + e.message); return; }
     if (seq !== this.loadSeq) return;
     if (spec.type === 'png') return this._loadPng(seq, mid, meta, spec);
+    if (spec.type === 'procedural') return this._loadProcedural(seq, mid, meta, spec);
+    if (!L) { this._showProblem('install the Live2D runtime to use this model'); return; }
     var groups = (spec.FileReferences || {}).Motions || {};
     var idleGroup = '__hexcast_no_idle__';
     if (this.cfg.idle.idle_motion) {
@@ -927,7 +983,7 @@
       return;
     }
     if (seq !== this.loadSeq) { try { m.destroy(); } catch (e) {} return; }
-    if (this.model) { try { this.model.destroy(); } catch (e) {} }
+    this._disposeModel();
     this._showProblem(null);
     this.kind = 'live2d';
     this.png = null;
@@ -981,7 +1037,7 @@
       return;
     }
     if (seq !== this.loadSeq) { rig.destroy(); return; }
-    if (this.model) { try { this.model.destroy(); } catch (e) {} }
+    this._disposeModel();
     this._showProblem(null);
     this.kind = 'png';
     this.png = rig;
@@ -1069,13 +1125,14 @@
 
   /* the model's box width in avatar units (items are placed in % of it) */
   Avatar.prototype.boxWidth = function () {
+    if (this.procedural) return this.procedural.width * this.baseScale;
     if (this.png) return this.png.box.w * this.baseScale;
     var im = this.model && this.model.internalModel;
     return im ? im.originalWidth * this.baseScale : H * 0.6;
   };
 
   Avatar.prototype._applyIdleSettings = function () {
-    if (!this.model || this.png) return;
+    if (!this.model || this.png || this.procedural) return;
     var im = this.model.internalModel;
     im.physics = this.cfg.idle.physics ? this._physics : null;
   };
@@ -1170,7 +1227,8 @@
     this.acc = 0;
     this._drive(step, now);
     this._colorTick(step, now);
-    if (this.png) { var tp = performance.now(); this.png.update(step, this.frame, now); this.msAcc += performance.now() - tp; }
+    if (this.procedural) this.procedural.update(step);
+    else if (this.png) { var tp = performance.now(); this.png.update(step, this.frame, now); this.msAcc += performance.now() - tp; }
     else {
       this.model.update(step * 1000);                                      // (the model's own update runs when it is drawn: see _applyColors)
       if (this._wantsFreshPose()) this._poseNow();
@@ -1630,6 +1688,10 @@
   Avatar.prototype.hit = function (gx, gy) {
     var m = this.model;
     if (!m) return false;
+    if (this.procedural) {
+      var local = m.toLocal(new PIXI.Point(gx, gy)), rig = this.procedural;
+      return Math.abs(local.x) < rig.width / 2 && Math.abs(local.y) < rig.height / 2;
+    }
     if (this.png) return this.png.hit(gx, gy);
     var b = m.getBounds();
     if (gx < b.x || gy < b.y || gx > b.x + b.width || gy > b.y + b.height) return false;
@@ -1640,6 +1702,7 @@
   /* what is under a page point (renderer pixels): {mesh, part} - the topmost art mesh and its part - or, for a PNGtuber,
      {part: the topmost layer}; null if nothing */
   Avatar.prototype.partAt = function (gx, gy) {
+    if (this.procedural) return null;
     if (!this.model) return null;
     if (this.png) {
       var rp = this.png.draw.toLocal(new PIXI.Point(gx, gy)), layer = this.png.layerAt(rp.x, rp.y);
@@ -1655,6 +1718,7 @@
 
   /* the topmost visible art mesh under a model-space point: {index, id, tri, bary} or null (`skip`: drawable indexes to look through) */
   Avatar.prototype.meshAt = function (x, y, skip) {
+    if (this.procedural) return null;
     if (this.png) return null;
     var im = this.model.internalModel, cm = im.coreModel, n = cm.getDrawableCount();
     var orders = cm.getDrawableRenderOrders(), list = [];
@@ -1684,6 +1748,7 @@
   /* a pin for the spot under a page point (renderer pixels): the art mesh triangle there (a PNGtuber: the layer), or null.
      A model's invisible hit areas are looked through - the art under them is what moves. */
   Avatar.prototype.pinAtGlobal = function (g) {
+    if (this.procedural) return null;
     if (!this.model) return null;
     if (this.png) {                                        // a PNGtuber: pinned to the layer under the point
       var rp = this.png.draw.toLocal(g), hitL = this.png.layerAt(rp.x, rp.y);
@@ -1711,7 +1776,7 @@
   /* where a pin sits right now, in this avatar's node space: {x, y, rot} (rot: how far the part under it has turned since the pin
      was made, in radians), or null when the part is not there (another model, not loaded) */
   Avatar.prototype.pinFrame = function (pin) {
-    if (!pin) return null;
+    if (!pin || this.procedural) return null;
     if (this.png) {                                        // pinned to a PNGtuber layer: x, y in its own space
       if (!/^layer:/.test(pin.mesh)) return null;
       var gp = this.png.layerPoint(pin.mesh.slice(6), pin.bary[0], pin.bary[1]), ly = this.png.byId[pin.mesh.slice(6)];
@@ -1900,7 +1965,7 @@
         break;
       case 'clear_expressions': if (this.png) { this.png.setState(null); this.png.setPicture(null); } for (k in this.exprs) { this.exprs[k].to = 0; this.exprs[k].fadeOut = c.fade || this.exprs[k].fadeOut; } this.emo.exprs = []; break;
       case 'motion': this._motion(c); break;
-      case 'stop_motion': if (this.model && !this.png) { this.model.internalModel.motionManager.stopAllMotions(); this._motionEnded('stopped'); } break;
+      case 'stop_motion': if (this.procedural) this.procedural.stop('stopped'); else if (this.model && !this.png) { this.model.internalModel.motionManager.stopAllMotions(); this._motionEnded('stopped'); } break;
       case 'emotion': {
         var self = this;
         if (this.png) {                                   // its state (or the default), and an expression picture if it names one
@@ -1973,7 +2038,7 @@
     e.to = 1;
     e.until = until || 0;
     if (fade != null) { e.fadeIn = Math.max(0.01, fade); if (fade === 0) e.w = 1; }
-    this._loadExpr(name);
+    if (!this.procedural) this._loadExpr(name);
   };
 
   Avatar.prototype._loadExpr = function (name) {
@@ -1992,6 +2057,7 @@
   };
 
   Avatar.prototype._motion = function (c) {
+    if (this.procedural) return this.procedural.play(c);
     if (!this.model) return;
     if (this.png) { this.stage.emit('event', { event: 'error', avatar: this.name, message: 'a PNGtuber has no motions (use its states)' }); return; }
     var meta = this.meta || {}, group = c.group, index = c.index, self = this;
@@ -3626,6 +3692,7 @@
   /* -------------------------------------------- what the API can ask for */
 
   Avatar.prototype.paramValues = function () {
+    if (this.procedural) return Object.assign({}, this.procedural.values);
     if (!this.model) return {};
     if (this.png) {
       var pr = this.png;

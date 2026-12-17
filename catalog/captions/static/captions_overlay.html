@@ -12,15 +12,15 @@
   .capbox{transform:translate(-50%,-100%);padding:.28em .6em;border-radius:.3em;line-height:1.28;font-weight:600;
        overflow-wrap:break-word;width:max-content}
   .capbox .spk{font-weight:800;margin-right:.35em;opacity:.85}
-  .capbox.outline{text-shadow:-2px -2px 0 #000,2px -2px 0 #000,-2px 2px 0 #000,2px 2px 0 #000,0 3px 6px rgba(0,0,0,.7)}
+  .capbox .spk.above{display:block;margin-right:0}
   #measure{visibility:hidden !important;opacity:0 !important;transition:none}
 
   /* the prompt that is playing: hangs from its top middle */
   #now{transform:translate(-50%,0);padding:.5em .8em .55em;border-radius:.4em;border-left:.22em solid #a78bfa;line-height:1.25}
-  #now .lbl{font-size:.52em;font-weight:800;letter-spacing:.14em;text-transform:uppercase;margin-bottom:.25em;
-            display:flex;gap:.7em;align-items:baseline}
-  #now .usr{letter-spacing:.02em;text-transform:none;font-weight:700;opacity:.9}
-  #now .txt{font-weight:600;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;overflow-wrap:break-word}
+  #now .lbl{margin-bottom:.13em;display:flex;gap:.364em;align-items:baseline;line-height:1.25}
+  #now .what{font-size:.52em;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
+  #now .usr{font-size:.52em;letter-spacing:.02em;font-weight:700;opacity:.9}
+  #now .txt{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;overflow-wrap:break-word}
 
   /* the queue counter: sits on its middle */
   #queue{transform:translate(-50%,-50%);padding:.3em .8em;border-radius:99em;font-weight:700;white-space:nowrap}
@@ -31,6 +31,8 @@
   body.preview .part.off{opacity:.22}
   body.preview .part.pick{outline:3px dashed #ffd23f;outline-offset:4px}
 </style>
+<style id="faces"></style>
+<style id="gen"></style>
 <style id="custom"></style>
 </head>
 <body>
@@ -62,22 +64,83 @@ function fit(){ var s = Math.min(innerWidth / W, innerHeight / H); stage.style.t
 addEventListener('resize', fit); fit();
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function rgba(hex, a){ var n = parseInt(String(hex || '#000000').slice(1), 16) || 0; return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a + ')'; }
-function font(f){ return (f ? '"' + f.replace(/"/g, '') + '", ' : '') + "'Segoe UI', system-ui, -apple-system, sans-serif"; }
+function cleanFont(f){ return String(f == null ? '' : f).replace(/["'\\;{}<>()]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80); }
+function font(f){ f = cleanFont(f); return (f ? '"' + f + '", ' : '') + "'Segoe UI', system-ui, -apple-system, sans-serif"; }
+
+/* ---- fonts. A name is a font file uploaded to this Hexcast (/captions/api/fonts), a font of this PC, or else a
+   Google font, fetched by its name. */
+var SYSTEM = ['Segoe UI', 'Arial', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Georgia', 'Times New Roman', 'Courier New', 'Consolas', 'Impact', 'Comic Sans MS'];
+var _asked = {};
+function useFont(name){
+  name = cleanFont(name);
+  if(!name || _asked[name]) return;
+  _asked[name] = true;
+  fetch('/captions/api/fonts').then(function(r){ return r.json(); }).then(function(d){ return d.fonts || []; }, function(){ return []; }).then(function(list){
+    var up = list.filter(function(f){ return f.name === name; })[0];
+    if(up){        // (it claims every weight: a variable font gets its whole range, a single file is not faked bold)
+      document.getElementById('faces').textContent += '@font-face{font-family:"' + name + '";src:url("' + up.url + '") format("' + up.format + '");font-weight:100 900;font-display:swap}\n';
+      return;
+    }
+    if(SYSTEM.indexOf(name) >= 0) return;
+    var fam = encodeURIComponent(name).replace(/%20/g, '+'), el = document.createElement('link');
+    el.rel = 'stylesheet';
+    el.href = 'https://fonts.googleapis.com/css2?family=' + fam + ':wght@300;400;500;600;700;800;900&display=swap';
+    el.onerror = function(){      // a font with fewer weights is still fine asked for on its own (a font of this PC: no answer, and no harm)
+      var again = document.createElement('link'); again.rel = 'stylesheet';
+      again.href = 'https://fonts.googleapis.com/css2?family=' + fam + '&display=swap';
+      document.head.appendChild(again);
+    };
+    document.head.appendChild(el);
+  });
+}
+/* the type of a part: `p` is cap | now | q */
+function edge(c, p){
+  var sh = [], w = +c[p + '_outline_width'] || 2, col = c[p + '_outline_color'] || '#000000';
+  if(c[p + '_outline']){
+    if(w <= 2.5) [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function(d){ sh.push(d[0] * w + 'px ' + d[1] * w + 'px 0 ' + col); });
+    else for(var n = w > 5 ? 24 : 16, i = 0; i < n; i++){       // a thick edge: a ring of copies, or the corners show
+      var a = Math.PI * 2 * i / n;
+      sh.push((Math.cos(a) * w).toFixed(2) + 'px ' + (Math.sin(a) * w).toFixed(2) + 'px 0 ' + col);
+    }
+  }
+  if(c[p + '_shadow']) sh.push('0 .07em .14em rgba(0,0,0,.7)');
+  return sh.length ? sh.join(',') : 'none';
+}
+function type(c, p){
+  return 'font-weight:' + c[p + '_weight'] + ';font-style:' + (c[p + '_italic'] ? 'italic' : 'normal') + ';text-transform:' + (c[p + '_upper'] ? 'uppercase' : 'none')
+    + ';letter-spacing:' + c[p + '_spacing'] + 'em;border-radius:' + c[p + '_radius'] + 'px;text-shadow:' + edge(c, p)
+    + (c[p + '_line'] ? ';line-height:' + c[p + '_line'] : '');
+}
+function head(c, k, upper){        // a heading: its own font (or the part's), size, weight
+  return (c[k + '_font'] ? 'font-family:' + font(c[k + '_font']) + ';' : '') + 'font-size:' + c[k + '_size'] / 100 + 'em;font-weight:' + c[k + '_weight']
+    + ';text-transform:' + (upper ? 'uppercase' : 'none');
+}
 
 /* ---- the settings -> the three boxes */
 function style(){
   var c = CFG; if(!c) return;
   [capEl, meaEl].forEach(function(el){
     el.classList.toggle('outline', !!c.cap_outline);
+    el.classList.toggle('spk-above', !!c.cap_spk_above);
     el.style.cssText = 'left:' + c.cap_x + '%;top:' + c.cap_y + '%;max-width:' + c.cap_width + 'px;font-size:' + c.cap_size + 'px;color:' + c.cap_color
       + ';background:' + rgba(c.cap_bg, c.cap_bg_opacity) + ';font-family:' + font(c.cap_font) + ';text-align:' + c.cap_align;
   });
   nowEl.style.cssText = 'left:' + c.now_x + '%;top:' + c.now_y + '%;max-width:' + c.now_width + 'px;width:max-content;font-size:' + c.now_size + 'px;color:' + c.now_color
     + ';background:' + rgba(c.now_bg, c.now_bg_opacity) + ';font-family:' + font(c.now_font) + ';border-left-color:' + c.now_accent;
   nowEl.querySelector('.lbl').style.color = c.now_accent;
+  nowEl.querySelector('.lbl').style.justifyContent = c.now_align === 'center' ? 'center' : c.now_align === 'right' ? 'flex-end' : '';
   nowEl.querySelector('.txt').style.webkitLineClamp = c.now_lines;
   queEl.style.cssText = 'left:' + c.q_x + '%;top:' + c.q_y + '%;font-size:' + c.q_size + 'px;color:' + c.q_color
     + ';background:' + rgba(c.q_bg, c.q_bg_opacity) + ';font-family:' + font(c.q_font);
+  // the type: in a sheet of its own, ahead of the Custom CSS (which so has the last word)
+  ['cap_font', 'cap_spk_font', 'now_font', 'now_label_font', 'now_user_font', 'q_font'].forEach(function(k){ useFont(c[k]); });
+  document.getElementById('gen').textContent =
+    '#cap,#measure{' + type(c, 'cap') + '}\n'
+    + '#cap .spk,#measure .spk{' + head(c, 'cap_spk', c.cap_spk_upper) + (c.cap_spk_color ? ';color:' + c.cap_spk_color + ';opacity:1' : '') + '}\n'
+    + '#now{' + type(c, 'now') + ';text-align:' + c.now_align + (c.now_edge ? '' : ';border-left-width:0') + '}\n'
+    + '#now .what{' + head(c, 'now_label', c.now_label_upper) + ';font-style:normal;letter-spacing:' + c.now_label_spacing + 'em}\n'
+    + '#now .usr{' + head(c, 'now_user', c.now_user_upper) + ';font-style:normal' + (c.now_user_color ? ';color:' + c.now_user_color + ';opacity:1' : '') + '}\n'
+    + '#queue{' + type(c, 'q') + '}\n';
   document.getElementById('custom').textContent = c.css || '';
   drawNow(); drawQueue(); drawCap();
 }
@@ -114,11 +177,17 @@ function drawQueue(){
 
 /* ---- captions. A text is cut into pages of at most `cap_lines` lines (measured in a hidden copy of the box), and
    each page stays for its share of the speech: by its letters. */
+function speaker(name){
+  var c = CFG;
+  return c.cap_speaker && name ? '<span class="spk' + (c.cap_spk_above ? ' above' : '') + '">' + esc(name) + (c.cap_spk_above ? '' : ':') + '</span>' : '';
+}
 function paginate(m){
-  var c = CFG, words = m.text.split(/\s+/).filter(Boolean), out = [], spk = c.cap_speaker && m.speaker ? '<span class="spk">' + esc(m.speaker) + ':</span>' : '';
+  var c = CFG, words = m.text.split(/\s+/).filter(Boolean), out = [], spk = speaker(m.speaker);
   meaEl.innerHTML = 'X';
   var one = meaEl.offsetHeight, pad = parseFloat(getComputedStyle(meaEl).paddingTop) * 2 || 0;       // (offsetHeight: stage px, whatever the page's scale)
-  var lineH = (one - pad) || c.cap_size * 1.28, max = pad + lineH * c.cap_lines + 2;
+  var lineH = (one - pad) || c.cap_size * c.cap_line;
+  meaEl.innerHTML = spk + 'X';                             // (a speaker on its own line, or in bigger letters, makes the first line taller)
+  var max = Math.max(one, meaEl.offsetHeight) + lineH * (c.cap_lines - 1) + 2;
   var line = [], total = Math.max(1, m.text.length), secs = m.duration > 0 ? m.duration : Math.max(1.2, total / c.cap_speed);
   function tall(ws){ meaEl.innerHTML = spk + esc(ws.join(' ')); return meaEl.offsetHeight > max; }
   function push(ws){ out.push({ html: spk + esc(ws.join(' ')), chars: ws.join(' ').length + 1, id: m.id }); }
@@ -137,7 +206,7 @@ function drawCap(){
   capEl.classList.toggle('show', !!live);
   capEl.classList.toggle('sample', sample); capEl.classList.toggle('off', PREVIEW && !c.cap_on); capEl.classList.toggle('pick', PICK === 'cap');
   if(live) capEl.innerHTML = cur.html;
-  else if(sample) capEl.innerHTML = (c.cap_speaker ? '<span class="spk">AI:</span>' : '') + 'This is what a caption looks like while I am talking.';
+  else if(sample) capEl.innerHTML = speaker('AI') + 'This is what a caption looks like while I am talking.';
 }
 function nextPage(){
   clearTimeout(capTimer);

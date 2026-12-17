@@ -74,9 +74,30 @@ Only the avatar's OBS source counts, so nothing is captioned while no avatar sou
 
 ## How it looks
 
-Each part has its own tab under **Where they sit and how they look**: on or off, text size, font (any font installed on the PC), text color, box color and how solid the box is (0 = no box). Captions also have **A dark edge around the letters** for text with no box. A part with nothing to show is drawn with a sample in the tab only.
+Each part has its own tab under **Where they sit and how they look**, with its settings in groups. A part with nothing to show is drawn with a sample in the tab only, and every change shows in the picture at once.
 
-**Custom CSS** at the bottom covers the rest. The parts are `#cap`, `#now` (with `.lbl`, `.usr`, `.txt`) and `#queue`.
+- **Text** (for the prompt: **The prompt**): font, size, weight (light to black), color, space between letters and between lines, left / centered / right, italic, all capitals.
+- **The headings**, each with a look of its own:
+  - Captions, **Who is talking**: the `speaker` name. It can sit in front of the caption (`Hex: Hello chat`) or on a line of its own above it, with its own font, size, weight, color and capitals.
+  - The prompt, **Heading**: the line above it (`NOW ANSWERING`): what it says, font, size, weight, color, space between letters, capitals, and whether the box has the colored edge down its left.
+  - The prompt, **Who asked**: the `user` name beside the heading, with its own font, size, weight and color.
+  - The size of a heading is a percentage of the text it sits with, so it grows and shrinks with it.
+- **Edge and shadow**: an edge around the letters (any thickness and color) and a soft shadow under them, for text with little or no box behind it.
+- **Box**: color, how solid it is (0 = no box), round corners, and how wide the part may get.
+- **Timing**: lines at a time and reading speed (captions), when the prompt comes off by itself.
+
+### Fonts
+
+Click a **Font** to open the list: every font is shown in its own letters, in groups (sans-serif, display, gaming, handwriting, serif, pixel, themed), with a search box.
+
+- Most fonts in the list are Google Fonts. OBS fetches them when the overlay opens, which needs the internet.
+- **Any Google font** by its name: type it at the bottom of the list and press **Use**. A name Google does not have is refused there, not found out on stream.
+- **Upload a font file** (ttf, otf, woff, woff2, 10 MB at most) for a font that is not on Google Fonts or that must work without the internet. It is kept in Hexcast (`media/overlays/fonts`, the folder the Twitch overlays use, so a font uploaded in either tab can be picked in both). **delete** beside an uploaded font removes the file.
+- **On this PC**: the fonts Windows comes with. Any other installed font works too if a setting is given its exact name over the API.
+
+**Custom CSS** at the bottom covers the rest, and has the last word over the settings above. The parts are `#cap` (`.spk`: who is talking), `#now` (`.what`: the heading, `.usr`: who asked, `.txt`: the prompt) and `#queue`.
+
+Settings made with an older version look the same after the update.
 
 ## A place per OBS scene
 
@@ -103,6 +124,7 @@ GET|POST /captions/api/queue     how many are waiting
 GET|POST /captions/api/reset     everything off, a queue of 0
 GET      /captions/api/status    overlays connected, the prompt, the queue, the caption, the Avatars link
 GET|POST /captions/api/config    the settings (POST any of them; {"reset": true} puts all back)
+GET      /captions/api/fonts     the font files uploaded; POST a file to add one, POST /fonts/delete {"file": ...} removes it
 ```
 
 | Call | Values |
@@ -121,6 +143,13 @@ curl "http://localhost:4747/captions/api/done?sub=1"
 
 The settings are kept in `config/captions.json`: `cap_*` (captions), `now_*` (the prompt), `q_*` (the queue), `follow_avatars`, `css`. `GET /captions/api/config` lists them with what they came as.
 
+The type of a part `P` (`cap`, `now`, `q`): `P_font`, `P_size` (px), `P_weight` (100 to 900), `P_italic`, `P_upper`, `P_spacing` (em), `P_color`, `P_outline` / `P_outline_width` / `P_outline_color`, `P_shadow`, `P_bg` / `P_bg_opacity` / `P_radius`; `cap_line`, `now_line` (line height), `cap_align`, `now_align` (`left`, `center`, `right`). The headings: `cap_spk_*` (who is talking; `cap_spk_above` puts it on its own line), `now_label_*` (the heading; `now_edge` is the colored edge), `now_user_*` (who asked), each with `_font`, `_size` (percent of the part's text), `_weight`, `_upper`; `cap_spk_color` and `now_user_color` are a color or empty (the color of the text they sit with). A `_font` is the name of an uploaded font, of a Google font, or of a font installed on the PC; empty is the usual one.
+
+```bash
+curl -X POST http://localhost:4747/captions/api/config -H "Content-Type: application/json" \
+  -d '{"cap_font": "Fredoka", "cap_weight": 500, "now_label_font": "Bebas Neue", "now_label_size": 80}'
+```
+
 ## Troubleshooting
 
 - **Nothing shows in OBS.** The top of the tab says how many overlays are connected. With 0, check the source's address and that the source is visible.
@@ -129,3 +158,5 @@ The settings are kept in `config/captions.json`: `cap_*` (captions), `now_*` (th
 - **The caption runs ahead of or behind the voice.** Send `duration` with `/say`, or let the avatar do it (see [Avatars](#avatars)).
 - **The prompt disappears in the middle of a long answer.** Raise **Take it off by itself after**, or set it to 0.
 - **The counter is never shown.** It is hidden at 0 unless **With none** has text.
+- **The font is right in the tab but not in OBS.** A Google font needs the internet on the PC that runs OBS; upload the font file instead. After uploading, refresh the browser source once if it still shows the old letters.
+- **A weight does nothing.** The font does not come in that weight (many display fonts have one). It uses its nearest.

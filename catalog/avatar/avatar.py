@@ -2066,6 +2066,8 @@ def avatar_info(name: str) -> dict:
     emotions = sorted(set(a["emotions"]) | set(DEFAULT_EMOTIONS))
     mappings = library.model_settings(a["model"]).get("mappings", []) if meta else []
     custom = custom_inputs(mappings)
+    if meta.get("type") == "procedural":
+        custom = [key for key in meta["inputs"] if key not in INPUTS]
     return {
         "avatar": name, "model": a["model"], "model_name": meta.get("name", ""),
         "loaded": bool(info), "parameters": info.get("parameters", []), "parts": info.get("parts", []),
@@ -2094,7 +2096,7 @@ def build() -> str:
     an update reloads itself (OBS would otherwise keep the old renderer until refreshed by hand)."""
     try:
         return "-".join(str(int((STATIC_DIR / f).stat().st_mtime))
-                        for f in ("avatar_lipsync.js", "avatar_engine.js", "avatar_overlay.html", "avatar_panel.html"))
+                        for f in ("avatar_lipsync.js", "avatar_procedural.js", "avatar_engine.js", "avatar_overlay.html", "avatar_panel.html"))
     except OSError:
         return ""
 
@@ -2104,8 +2106,11 @@ def _page(name: str) -> str:
     scripts = "\n".join(f'<script src="{u}"></script>' for u in runtime.script_urls("/avatar/runtime"))
     if not runtime.status()["installed"]:
         scripts = "<!-- the Live2D runtime is not installed yet: see the Avatars tab -->"
+        if runtime.file_path("pixi.min.js"):
+            scripts += "\n".join(f'<script src="{u}"></script>' for u in runtime.script_urls("/avatar/runtime")
+                                 if "/pixi.min.js?" in u or ("/pixi-gif.js?" in u and runtime.file_path("pixi-gif.js")))
     own = "\n".join(f'<script src="{STATIC_URL}/{f}?v={int((STATIC_DIR / f).stat().st_mtime)}"></script>'
-                    for f in ("avatar_lipsync.js", "avatar_engine.js"))
+                    for f in ("avatar_lipsync.js", "avatar_procedural.js", "avatar_engine.js"))
     own += f'\n<script>window.HEXCAST_AVATAR_BUILD = {json.dumps(build())};</script>'
     return html.replace("<!--HEXCAST-RUNTIME-->", scripts + "\n" + own).replace("{{STATIC}}", STATIC_URL)
 
@@ -2238,6 +2243,22 @@ async def api_models():
 @guarded
 async def api_model(mid: str):
     return {**library.model_meta(mid), "settings": library.model_settings(mid), "info": model_info(mid)}
+
+
+@router.get("/api/models/{mid}/renderer")
+@guarded
+async def procedural_renderer(mid: str):
+    """The active renderer is isolated even though it was installed by the operator."""
+    f = library.renderer_path(mid)
+    if not f:
+        raise library.LibraryError("no installed procedural renderer", 404)
+    return FileResponse(f, media_type="text/html", headers={
+        **_NOCACHE,
+        "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+                                   "style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; "
+                                   "form-action 'none'; frame-ancestors 'self'",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/api/models/{mid}/engine")

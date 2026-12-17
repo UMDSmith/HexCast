@@ -1,6 +1,6 @@
 # Avatars
 
-Live2D avatars — and PNGtubers — that your AI drives through Hexcast's API — a lighter VTube Studio without face tracking. **The bot is the tracker**: it says what to do (speak this line, look at chat, be happy, nod, raise an arm), and Hexcast keeps the model alive in between — blinking, breathing, swaying, eyes that wander, the head moving with the voice.
+Hexcast lets your bot drive Live2D models, procedural avatars and PNGtubers. The bot can send speech, gaze, expressions and gestures through the API. Between commands, the tracker handles blinking, breathing and head motion.
 
 - [Set up](#set-up)
 - [The Avatars tab](#the-avatars-tab)
@@ -9,6 +9,7 @@ Live2D avatars — and PNGtubers — that your AI drives through Hexcast's API �
 - [What keeps a model alive](#what-keeps-a-model-alive)
 - [Mouth and lipsync](#mouth-and-lipsync)
 - [Face, emotions, expressions, motions](#face-emotions-expressions-motions)
+- [Procedural avatars](#procedural-avatars)
 - [PNGtubers](#pngtubers)
 - [Items](#items)
 - [Colors](#colors)
@@ -25,8 +26,8 @@ Live2D avatars — and PNGtubers — that your AI drives through Hexcast's API �
 ## Set up
 
 1. **Install** Avatars from the **+** tab.
-2. **Set up Live2D** (once). The tab asks you to read Live2D's license agreements; tick the box and press **Download and set up**. Hexcast fetches Live2D's Cubism Core and the renderer (about 1.3 MB) into `config/avatar_runtime/`. Offline: upload `live2dcubismcore.min.js` from [Live2D's download page](https://www.live2d.com/en/sdk/download/web/) instead.
-3. **Add a model** to the library (a zip, a folder, or straight from VTube Studio if it is on this PC) and press **+ Avatar**.
+2. For a **procedural avatar**, follow the [local installation steps](#procedural-avatars). For **Live2D**, complete the one-time setup. The tab asks you to read Live2D's license agreements; tick the box and press **Download and set up**. Hexcast fetches Live2D's Cubism Core and the renderer (about 1.3 MB) into `config/avatar_runtime/`. Offline: upload `live2dcubismcore.min.js` from [Live2D's download page](https://www.live2d.com/en/sdk/download/web/) instead.
+3. **Add a model** to the library and press **+ Avatar**. Live2D supports a zip, a folder or an import from VTube Studio on this PC.
 4. **OBS**: add a Browser source with `http://localhost:4747/avatar/overlay`, 1920×1080, and tick **Control audio via OBS** — speech the bot sends plays through this source.
 
 That source shows the avatars on the **main overlay** — all of them, until you make another overlay. To size and place avatars in OBS one by one, give each its own overlay ([below](#overlays-one-obs-source-per-avatar-or-several-together)). `?audio=0` keeps a source silent when another one already plays the speech.
@@ -57,7 +58,7 @@ Why more than one: OBS scales, crops and moves a *source* as a whole. Two avatar
 
 ## Models and items
 
-**Models** are Live2D models made with Cubism 3, 4 or 5 — a folder with a `.model3.json`, a `.moc3` and textures. They come in three ways:
+**Live2D models** made with Cubism 3, 4 or 5 have a `.model3.json`, a `.moc3` and textures in one folder. You can import them three ways.
 
 - **Import a zip** — the folder holding the `.model3.json` is kept (a whole export zip is fine).
 - **Import a folder** — pick the model's folder in the browser.
@@ -112,6 +113,43 @@ A bot's own mouth values win over the lipsync for as long as it holds them (with
 - **Gestures** are built-in head movements for any model: `nod`, `double_nod`, `shake`, `tilt`, `bounce`, `lean_left`, `lean_right`, `look_away`.
 - **Parts** are whole pieces of the model (a second set of arms, glasses, a prop): `parts` shows or hides them (opacity 0 – 1), `release_parts` gives them back to the model. Many models switch parts in their animations (two arm poses, for instance) without a Live2D pose file; Hexcast applies those switches the way VTube Studio does, and at rest shows the parts as the idle animation (or the first animation that sets them) begins — so such a model never shows every variant at once.
 - **Look**: a direction (`x`, `y` in -1 … 1, from the viewer: +x right, +y up), a named spot (`camera`, `left`, `up_right` …), or a point on the stage (`stage_x`, `stage_y` in %, e.g. where the chat box is) — the eyes go there and the head follows (`head` 0 … 2). `release` lets the eyes wander again.
+
+## Procedural avatars
+
+Avatars 1.15 adds a local renderer for characters drawn by code. The plugin still owns the overlay, positioning, idle tracker, audio analysis and bot commands. The character supplies the artwork, animation logic and a transparent canvas.
+
+### Install a character
+
+1. Install or update **Avatars** in the **+** tab. An existing Live2D runtime includes PixiJS. For a procedural-only setup use the pinned PixiJS 8.22.0 file in `config/avatar_runtime/pixi.min.js`. The URL and SHA-256 are in `catalog/avatar/runtime.py`. Cubism Core is optional for this character type.
+2. Inspect the renderer before installing it. Place the self-contained HTML at `config/avatar_renderers/<id>.html` and the data file at `media/avatars/models/<id>/procedural.json`. Use the same lowercase library ID in both paths. Use your configured folders if you relocated config or media.
+3. Reload the Avatars tab. Choose the new character with **+ Avatar**. Check the parameter sliders, expressions and motions. Verify the overlay with `/avatar/overlay?audio=0` before using audio on stream.
+
+The normal upload flow does not install executable renderers. The server selects the local HTML by ID. The renderer runs in a sandboxed frame with scripts enabled, a separate origin and external resources blocked. Keep the renderer on a trusted machine. Anyone with access to the renderer endpoint can download the embedded artwork. Removing a model from the library leaves its separately installed HTML in config.
+
+### Character format
+
+```json
+{
+  "version": 1,
+  "name": "Example",
+  "inputs": ["Lift"],
+  "ranges": {"Lift": [-1, 1, 0]},
+  "expressions": ["Happy"],
+  "motions": ["Clap"]
+}
+```
+
+Ranges use minimum, maximum and default in that order. Custom inputs with a valid range get sliders. Others default to zero. The bot can discover the names at `GET /avatar/api/avatars/<name>/info`. Send ordinary `params`, `release`, `expression`, `motion` and `stop_motion` calls. Mesh pins, per-part colors, native mappings and Cubism physics are specific to other model types.
+
+### Renderer protocol v1
+
+Listen for a message from the parent window with type `hexcast-renderer`, version `1` and a transferred MessagePort. Check the source and accept one port. After loading textures, send `{type:'ready',width,height}` on that port. Each dimension must be an integer from 1 through 4096. Center the artwork on a transparent canvas. Its height sets the initial avatar scale.
+
+The parent sends one `draw` at a time. Each packet includes `values` (face angles, eye openness and gaze, brows, mouth, vowel weights, body angles, breath and custom inputs), `expressions` keyed by name and weight, `emotion`, `intensity` and an optional `motion` with name, serial, seconds, loop and id. Motion time is cumulative, so render the requested instant even when a frame is skipped.
+
+Transfer the resulting ImageBitmap with `port.postMessage({type:'frame', bitmap, finished}, [bitmap])`. Set `finished` to the serial of a completed one-shot motion. Send null otherwise. Send `{type:'error'}` on rendering failure. The parent gives the initial load 90 seconds and each draw 30 seconds. A new model selection closes the previous channel.
+
+Test a new rig in the preview and overlay, including a held input during load, speech returning to silence, a looping motion interrupted by a second motion, and a model switch. Keep artwork and character code separate from catalog source.
 
 ## PNGtubers
 

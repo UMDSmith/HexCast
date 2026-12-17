@@ -17,9 +17,9 @@
   .card p.hint{margin:0 0 14px;color:var(--dim);font-size:13px}
   .card ol.hint{margin:0 0 14px;padding-left:20px;color:var(--dim);font-size:13px}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
-  label.f[hidden]{display:none}
-  label.f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
-          letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  .f[hidden]{display:none}
+  .f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--dim);
+     letter-spacing:.06em;text-transform:uppercase;font-weight:600}
   input,select{background:#08080c;border:1px solid var(--line);color:var(--ink);
         border-radius:8px;padding:9px 10px;font:14px/1.3 inherit;width:100%}
   input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
@@ -69,6 +69,48 @@
   #q-num{font:800 26px var(--mono);min-width:54px;text-align:center}
   #av-line{font-size:13px;color:var(--dim);margin:6px 0 0 26px}
   #av-line.good{color:var(--good)}
+
+  /* the settings of a part, in groups */
+  .grp{border:1px solid var(--line);border-radius:10px;padding:14px 14px 16px;margin-top:12px;background:#0d0d13}
+  .grp.bare{border:0;padding:0;background:none}
+  .grp > h3{margin:0 0 12px;font:700 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+  .grp > .note{margin:-6px 0 12px;font-size:13px;color:var(--dim)}
+  .checks{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0 0 12px}
+  .checks.end{margin:14px 0 0}
+  .grp.bare .checks{margin:0}
+  .oc{display:flex;gap:10px;align-items:center}
+  .oc input[type=color]{width:64px;flex:none}
+  .oc label.sw{font-size:13px;color:var(--dim)}
+
+  /* font picker: every font in its own face */
+  .fp-btn{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;background:#08080c;
+          border:1px solid var(--line);border-radius:8px;padding:5px 12px;color:var(--ink);cursor:pointer;
+          font-size:18px;line-height:1.3;text-align:left;min-height:38px;text-transform:none;letter-spacing:0;font-weight:400}
+  .fp-btn:hover{border-color:var(--accent)}
+  .fp-btn .fp-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fp-btn .fp-car{font:12px var(--mono);color:var(--dim)}
+  #fp-pop{position:fixed;z-index:70;width:400px;max-width:calc(100vw - 16px);display:none;flex-direction:column;background:#0e0e14;
+          border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.65);overflow:hidden}
+  #fp-pop.open{display:flex}
+  .fp-top{padding:10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+  .fp-cats{display:flex;gap:5px;flex-wrap:wrap}
+  .fp-cats button{background:#14141c;border:1px solid var(--line);color:var(--dim);border-radius:99px;padding:4px 10px;
+                  font:600 11px var(--mono);cursor:pointer}
+  .fp-cats button.sel{background:var(--accent);border-color:var(--accent);color:#fff}
+  .fp-list{overflow:auto;flex:1 1 auto;min-height:120px}
+  .fp-top,.fp-foot{flex:none}
+  .fp-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 14px;cursor:pointer}
+  .fp-row .n{font-size:23px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fp-row .s{font:11px var(--mono);color:var(--dim);white-space:nowrap}
+  .fp-row .x{font:700 13px var(--mono);color:var(--dim);padding:2px 8px;border-radius:6px}
+  .fp-row .x:hover{color:var(--warn);background:#1e1810}
+  .fp-row:hover,.fp-row.hl{background:#1b1b26}
+  .fp-row.sel .n::after{content:' \2713';color:var(--good);font:700 15px var(--mono)}
+  .fp-empty{padding:18px;color:var(--dim);font-size:13px}
+  .fp-foot{border-top:1px solid var(--line);padding:10px;display:flex;flex-direction:column;gap:8px}
+  .fp-foot .two{display:flex;gap:8px;align-items:center}
+  .fp-foot .msg{font-size:12px;color:var(--dim);min-height:16px}
+  .fp-foot .msg.bad{color:var(--warn)}
 </style></head>
 <body>
 <div id="hexbar" data-section="Captions" data-key="captions"></div>
@@ -107,7 +149,7 @@
 
   <div class="card">
     <h2>Where they sit and how they look</h2>
-    <p class="hint">Pick a part, then click or drag in the picture to move it (it is marked in yellow). A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
+    <p class="hint">Pick a part, then click or drag in the picture to move it (it is marked in yellow). Below the picture are its text, its headings, the edge around the letters and its box. A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
     <div class="tabs" id="tabs">
       <button data-part="cap" class="on">Captions</button><button data-part="now">The prompt</button><button data-part="queue">The queue</button>
     </div>
@@ -117,6 +159,7 @@
     <div class="pane" id="pane-cap" style="margin-top:16px"></div>
     <div class="pane" id="pane-now" style="margin-top:16px" hidden></div>
     <div class="pane" id="pane-queue" style="margin-top:16px" hidden></div>
+    <p class="hint" style="margin:14px 0 0">Fonts: the list shows each one in its own letters. Most come from Google Fonts and are fetched by OBS when the overlay opens (that needs the internet). A font file you upload is kept in Hexcast and works without it.</p>
   </div>
 
   <div class="card">
@@ -128,7 +171,7 @@
 
   <div class="card">
     <h2>Custom CSS</h2>
-    <p class="hint">For anything the settings do not cover. The parts are <code>#cap</code>, <code>#now</code> (<code>.lbl</code>, <code>.usr</code>, <code>.txt</code>) and <code>#queue</code>.</p>
+    <p class="hint">For anything the settings do not cover. The parts are <code>#cap</code> (<code>.spk</code>: who is talking), <code>#now</code> (<code>.what</code>: the heading, <code>.usr</code>, <code>.txt</code>) and <code>#queue</code>.</p>
     <textarea id="css" spellcheck="false" placeholder="#cap { letter-spacing: .02em }"></textarea>
     <div class="row"><button class="sec danger" id="b-defaults">Back to the settings it came with</button></div>
   </div>
@@ -140,6 +183,21 @@
   </div>
 </main>
 <div id="toast"></div>
+
+<div id="fp-pop" role="dialog" aria-label="Choose a font">
+  <div class="fp-top">
+    <input id="fp-q" placeholder="Search fonts" autocomplete="off" spellcheck="false">
+    <div class="fp-cats" id="fp-cats"></div>
+  </div>
+  <div class="fp-list" id="fp-list"></div>
+  <div class="fp-foot">
+    <div class="two"><input id="fp-g" placeholder="Any Google font, e.g. Bungee Inline" autocomplete="off" spellcheck="false">
+      <button class="sec" id="fp-g-use" type="button">Use</button></div>
+    <div class="two"><button class="sec" id="fp-up" type="button">Upload a font file</button>
+      <span style="font-size:12px;color:var(--dim)">ttf, otf, woff, woff2</span></div>
+    <div class="msg" id="fp-msg"></div>
+  </div>
+</div>
 
 <script src="/static/hexbar.js?v=2"></script>
 <script>
@@ -174,66 +232,305 @@ $('b-sub').onclick = function(){ api('POST', 'queue', {sub: 1}).then(said); };
 $('b-zero').onclick = function(){ api('POST', 'queue', {count: 0}); };
 $('b-reset').onclick = function(){ api('POST', 'reset'); };
 
-/* ---- the settings of each part: [key, label, kind, min, max, step, unit / choices, title] */
-var FONTS = ['', 'Segoe UI', 'Arial', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Georgia', 'Times New Roman', 'Courier New', 'Consolas', 'Impact', 'Comic Sans MS'];
-function look(p, max){
-  return [[p + '_size', 'Text size', 'range', 14, max || 110, 1, 'px'],
-          [p + '_font', 'Font', 'font', 0, 0, 0, '', 'Any font installed on this PC: pick one or type its name. Empty: the usual one.'],
-          [p + '_color', 'Text color', 'color'], [p + '_bg', 'Box color', 'color'],
-          [p + '_bg_opacity', 'Box: how solid', 'range', 0, 1, 0.02, '%', '0 = no box at all']];
+/* ---- the settings of each part, in groups. A row: [key, label, kind, min, max, step, unit / choices / what an
+   empty one says, title] */
+var WEIGHTS = [[300, 'Light'], [400, 'Normal'], [500, 'Medium'], [600, 'Semi-bold'], [700, 'Bold'], [800, 'Extra bold'], [900, 'Black']];
+var ALIGNS = [['left', 'left-aligned'], ['center', 'centered'], ['right', 'right-aligned']];
+function type(p, o){                                          // the type of a part's own text
+  o = o || {};
+  var rows = [[p + '_font', 'Font', 'font', 0, 0, 0, 'The usual one'],
+              [p + '_size', 'Size', 'range', 12, 160, 1, 'px'],
+              [p + '_weight', 'Weight', 'weight', 0, 0, 0, '', 'How bold. A font that does not come in that weight uses its nearest.'],
+              [p + '_color', 'Color', 'color'],
+              [p + '_spacing', 'Space between letters', 'range', -0.05, 0.5, 0.01, ' em']];
+  if(o.line) rows.push([p + '_line', 'Space between lines', 'range', 0.9, 2.2, 0.01, '']);
+  if(o.align) rows.push([p + '_align', 'Lines are', 'select', 0, 0, 0, ALIGNS]);
+  return rows.concat(o.more || [], [[p + '_italic', 'Italic', 'check'], [p + '_upper', 'ALL CAPITALS', 'check']]);
+}
+function heading(k, same){                                    // a heading: a font, size and weight of its own
+  return [[k + '_font', 'Font', 'font', 0, 0, 0, same],
+          [k + '_size', 'Size', 'range', 30, 250, 1, '%', 'Percent of the size of the text it sits with: it grows and shrinks with it.'],
+          [k + '_weight', 'Weight', 'weight']];
+}
+function edges(p){
+  return {t: 'Edge and shadow', note: 'Keeps the letters readable with little or no box behind them.', rows: [
+    [p + '_outline', 'An edge around the letters', 'check'], [p + '_shadow', 'A soft shadow under the letters', 'check'],
+    [p + '_outline_width', 'Edge: how thick', 'range', 0.5, 10, 0.5, 'px'], [p + '_outline_color', 'Edge color', 'color']]};
+}
+function box(p, more){
+  return {t: 'Box', rows: [[p + '_bg', 'Color', 'color'], [p + '_bg_opacity', 'How solid', 'range', 0, 1, 0.02, 'x100', '0 = no box at all'],
+                           [p + '_radius', 'Round corners', 'range', 0, 99, 1, 'px']].concat(more || [])};
 }
 var SCHEMA = {
-  cap: [['cap_on', 'Show captions', 'check'],
-        ['cap_width', 'Widest', 'range', 300, 1900, 10, 'px'], ['cap_lines', 'Lines at a time', 'range', 1, 5, 1, ''],
-        ['cap_align', 'Lines are', 'select', 0, 0, 0, [['center', 'centered'], ['left', 'left-aligned']]]]
-       .concat(look('cap')).concat([
-        ['cap_outline', 'A dark edge around the letters (for captions without a box)', 'check'],
-        ['cap_speaker', 'Show who is talking, when the bot says', 'check'],
-        ['cap_speed', 'Reading speed', 'range', 6, 40, 1, ' letters/s', 'Used when the bot does not say how long the speech is. With the length (or from an avatar) the lines keep step with the audio.'],
-        ['cap_linger', 'The last lines stay for', 'range', 0, 8, 0.1, ' s']]),
-  now: [['now_on', 'Show the prompt that is playing', 'check'],
-        ['now_width', 'Widest', 'range', 300, 1900, 10, 'px'], ['now_lines', 'At most this many lines', 'range', 1, 10, 1, '', 'A longer prompt is cut off with ...'],
-        ['now_label', 'The line above it', 'text', 0, 0, 0, '', 'Empty: no line above. The bot can send its own with label=...'],
-        ['now_accent', 'Color of that line and the edge', 'color']]
-       .concat(look('now')).concat([
-        ['now_user', 'Show who asked, when the bot says', 'check'],
-        ['now_timeout', 'Take it off by itself after', 'range', 0, 900, 5, ' s', 'In case the bot never says it is done. 0 = it stays until the bot says so.']]),
-  queue: [['q_on', 'Show the queue', 'check'],
-          ['q_text', 'What it says', 'text', 0, 0, 0, '', '{count} becomes the number'],
-          ['q_one', 'With exactly 1', 'text', 0, 0, 0, '', 'Empty: the same as above'],
-          ['q_empty', 'With none', 'text', 0, 0, 0, '', 'Empty: nothing is shown while the queue is empty']]
-         .concat(look('q'))
+  cap: [{rows: [['cap_on', 'Show captions', 'check']]},
+        {t: 'Text', rows: type('cap', {line: 1, align: 1})},
+        {t: 'Who is talking', note: 'The name in front of a caption, when the bot sends one (speaker=...).',
+         rows: [['cap_speaker', 'Show who is talking', 'check'], ['cap_spk_above', 'On a line of its own, above the caption', 'check']]
+           .concat(heading('cap_spk', 'Same as the caption'),
+                   [['cap_spk_color', 'Color', 'ocolor', 0, 0, 0, 'same as the caption'], ['cap_spk_upper', 'ALL CAPITALS', 'check']])},
+        edges('cap'),
+        box('cap', [['cap_width', 'Widest', 'range', 300, 1900, 10, 'px']]),
+        {t: 'Timing', rows: [['cap_lines', 'Lines at a time', 'range', 1, 5, 1, ''],
+          ['cap_speed', 'Reading speed', 'range', 6, 40, 1, ' letters/s', 'Used when the bot does not say how long the speech is. With the length (or from an avatar) the lines keep step with the audio.'],
+          ['cap_linger', 'The last lines stay for', 'range', 0, 8, 0.1, ' s']]}],
+  now: [{rows: [['now_on', 'Show the prompt that is playing', 'check']]},
+        {t: 'Heading', note: 'The line above the prompt.',
+         rows: [['now_label', 'What it says', 'text', 0, 0, 0, '', 'Empty: no heading. The bot can send its own with label=...']]
+           .concat(heading('now_label', 'Same as the prompt'),
+                   [['now_accent', 'Color (and of the edge)', 'color'],
+                    ['now_label_spacing', 'Space between letters', 'range', -0.05, 0.5, 0.01, ' em'],
+                    ['now_label_upper', 'ALL CAPITALS', 'check'], ['now_edge', 'A colored edge down the left of the box', 'check']])},
+        {t: 'Who asked', note: 'The name beside the heading, when the bot sends one (user=...).',
+         rows: [['now_user', 'Show who asked', 'check']]
+           .concat(heading('now_user', 'Same as the prompt'),
+                   [['now_user_color', 'Color', 'ocolor', 0, 0, 0, 'same as the heading'], ['now_user_upper', 'ALL CAPITALS', 'check']])},
+        {t: 'The prompt', rows: type('now', {line: 1, align: 1, more: [['now_lines', 'At most this many lines', 'range', 1, 10, 1, '', 'A longer prompt is cut off with ...']]})},
+        edges('now'),
+        box('now', [['now_width', 'Widest', 'range', 300, 1900, 10, 'px']]),
+        {t: 'Timing', rows: [['now_timeout', 'Take it off by itself after', 'range', 0, 900, 5, ' s', 'In case the bot never says it is done. 0 = it stays until the bot says so.']]}],
+  queue: [{rows: [['q_on', 'Show the queue', 'check']]},
+          {t: 'What it says', rows: [['q_text', 'With 2 or more', 'text', 0, 0, 0, '', '{count} becomes the number'],
+            ['q_one', 'With exactly 1', 'text', 0, 0, 0, '', 'Empty: the same as with more'],
+            ['q_empty', 'With none', 'text', 0, 0, 0, '', 'Empty: nothing is shown while the queue is empty']]},
+          {t: 'Text', rows: type('q')},
+          edges('q'),
+          box('q')]
 };
+var ROWS = {};                                                // every row of a part, whatever its group
+Object.keys(SCHEMA).forEach(function(part){ ROWS[part] = [].concat.apply([], SCHEMA[part].map(function(g){ return g.rows; })); });
 function fmt(row, v){
-  var u = row[6];
-  if(u === '%') return Math.round(v * 100) + '%';
+  var u = row[6], step = row[5];
+  if(u === 'x100') return Math.round(v * 100) + '%';
   if(row[0] === 'now_timeout' && +v === 0) return 'never';
-  return (row[5] < 1 ? (+v).toFixed(1) : Math.round(v)) + (u || '');
+  return (+v).toFixed(step >= 1 ? 0 : step >= 0.1 ? 1 : 2) + (u || '');
+}
+function paintFont(r){
+  var v = CFG && CFG[r[0]] || '', nm = $(r[0]).firstChild;
+  nm.textContent = v || r[6];
+  nm.style.fontFamily = v ? '"' + cleanFont(v) + '"' : '';
+  if(v) fpLoad([v]);
 }
 function build(){
   Object.keys(SCHEMA).forEach(function(part){
-    var checks = '', grid = '';
-    SCHEMA[part].forEach(function(r){
-      var k = r[0], t = r[7] ? ' title="' + esc(r[7]) + '"' : '';
-      if(r[2] === 'check') checks += '<label class="f sw" style="margin-bottom:8px"' + t + '><input type="checkbox" id="' + k + '"> ' + esc(r[1]) + '</label>';
-      else if(r[2] === 'range') grid += '<label class="f"' + t + '>' + esc(r[1]) + '<span class="val" id="v-' + k + '"></span><input type="range" id="' + k + '" min="' + r[3] + '" max="' + r[4] + '" step="' + r[5] + '"></label>';
-      else if(r[2] === 'color') grid += '<label class="f">' + esc(r[1]) + '<input type="color" id="' + k + '"></label>';
-      else if(r[2] === 'select') grid += '<label class="f">' + esc(r[1]) + '<select id="' + k + '">' + r[6].map(function(o){ return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
-      else if(r[2] === 'font') grid += '<label class="f"' + t + '>' + esc(r[1]) + '<input id="' + k + '" list="fonts" placeholder="the usual one"></label>';
-      else grid += '<label class="f"' + t + '>' + esc(r[1]) + '<input id="' + k + '" maxlength="110"></label>';
-    });
-    $('pane-' + part).innerHTML = checks + '<div class="grid" style="margin-top:8px">' + grid + '</div>';
-    SCHEMA[part].forEach(function(r){
-      var el = $(r[0]);
-      if(r[2] === 'check') el.onchange = function(){ save(r[0], el.checked); };
-      else if(r[2] === 'range'){ el.oninput = function(){ $('v-' + r[0]).textContent = fmt(r, el.value); save(r[0], +el.value); }; }
-      else if(r[2] === 'color') el.oninput = function(){ save(r[0], el.value); };
-      else el.onchange = el.oninput = function(){ save(r[0], el.value); };
+    $('pane-' + part).innerHTML = SCHEMA[part].map(function(g){
+      var top = '', end = '', grid = '';
+      g.rows.forEach(function(r){
+        var k = r[0], t = r[7] ? ' title="' + esc(r[7]) + '"' : '';
+        if(r[2] === 'check'){
+          var c = '<label class="f sw"' + t + '><input type="checkbox" id="' + k + '"> ' + esc(r[1]) + '</label>';
+          if(grid) end += c; else top += c;                   // (switches before the first setting sit above it, the rest below)
+        }
+        else if(r[2] === 'range') grid += '<label class="f"' + t + '><span>' + esc(r[1]) + '<span class="val" id="v-' + k + '"></span></span><input type="range" id="' + k + '" min="' + r[3] + '" max="' + r[4] + '" step="' + r[5] + '"></label>';
+        else if(r[2] === 'color') grid += '<label class="f">' + esc(r[1]) + '<input type="color" id="' + k + '"></label>';
+        else if(r[2] === 'ocolor') grid += '<div class="f">' + esc(r[1]) + '<div class="oc"><input type="color" id="' + k + '"><label class="f sw"><input type="checkbox" id="' + k + '-same"> ' + esc(r[6]) + '</label></div></div>';
+        else if(r[2] === 'select' || r[2] === 'weight') grid += '<label class="f"' + t + '>' + esc(r[1]) + '<select id="' + k + '">' + (r[2] === 'weight' ? WEIGHTS : r[6]).map(function(o){ return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
+        else if(r[2] === 'font') grid += '<div class="f">' + esc(r[1]) + '<button type="button" class="fp-btn" id="' + k + '"><span class="fp-name"></span><span class="fp-car">&#9662;</span></button></div>';
+        else grid += '<label class="f"' + t + '>' + esc(r[1]) + '<input id="' + k + '" maxlength="110"></label>';
+      });
+      return '<div class="grp' + (g.t ? '' : ' bare') + '">' + (g.t ? '<h3>' + esc(g.t) + '</h3>' : '') + (g.note ? '<p class="note">' + esc(g.note) + '</p>' : '')
+        + (top ? '<div class="checks">' + top + '</div>' : '') + (grid ? '<div class="grid">' + grid + '</div>' : '') + (end ? '<div class="checks end">' + end + '</div>' : '') + '</div>';
+    }).join('');
+    ROWS[part].forEach(function(r){
+      var k = r[0], el = $(k);
+      if(r[2] === 'check') el.onchange = function(){ save(k, el.checked); };
+      else if(r[2] === 'range'){ el.oninput = function(){ $('v-' + k).textContent = fmt(r, el.value); save(k, +el.value); }; }
+      else if(r[2] === 'color') el.oninput = function(){ save(k, el.value); };
+      else if(r[2] === 'ocolor'){
+        var same = $(k + '-same');
+        el.oninput = function(){ same.checked = false; el.style.opacity = 1; save(k, el.value); };
+        same.onchange = function(){ el.style.opacity = same.checked ? .35 : 1; save(k, same.checked ? '' : el.value); };
+      }
+      else if(r[2] === 'weight') el.onchange = function(){ save(k, +el.value); };
+      else if(r[2] === 'font') el.onclick = function(){
+        fpOpen(el, {value: CFG && CFG[k] || '', same: r[6], set: function(v){ save(k, v); paintFont(r); }});
+      };
+      else el.onchange = el.oninput = function(){ save(k, el.value); };
     });
   });
-  var dl = document.createElement('datalist'); dl.id = 'fonts';
-  dl.innerHTML = FONTS.filter(Boolean).map(function(f){ return '<option value="' + f + '">'; }).join('');
-  document.body.appendChild(dl);
+}
+
+/* ---- fonts: a picker that shows every font in its own face. A name is a font file uploaded to this Hexcast, a
+   font of this PC, or else a Google font (the overlay fetches it by name). */
+var FONT_GROUPS = [
+  ['On this PC', ['Segoe UI', 'Arial', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Georgia', 'Times New Roman', 'Courier New', 'Consolas', 'Impact', 'Comic Sans MS']],
+  ['Sans-serif', ['Inter', 'Roboto', 'Open Sans', 'Lato', 'Montserrat', 'Poppins', 'Rubik', 'Nunito', 'Work Sans', 'Manrope',
+                  'Figtree', 'Outfit', 'Sora', 'Mulish', 'DM Sans', 'Plus Jakarta Sans', 'Quicksand', 'Barlow', 'Kanit',
+                  'Urbanist', 'Comic Neue', 'Space Grotesk', 'Atkinson Hyperlegible', 'Lexend']],
+  ['Display & bold', ['Oswald', 'Anton', 'Bebas Neue', 'Archivo Black', 'Righteous', 'Titan One', 'Fredoka', 'Baloo 2',
+                      'Passion One', 'Russo One', 'Bungee', 'Bangers', 'Luckiest Guy', 'Lilita One', 'Chango', 'Staatliches',
+                      'Teko', 'Alfa Slab One', 'Paytone One', 'Rammetto One']],
+  ['Gaming & sci-fi', ['Orbitron', 'Audiowide', 'Rajdhani', 'Saira', 'Exo 2', 'Black Ops One', 'Michroma', 'Bruno Ace',
+                       'Share Tech', 'Aldrich', 'Electrolize', 'Syncopate', 'Chakra Petch']],
+  ['Script & handwriting', ['Pacifico', 'Caveat', 'Permanent Marker', 'Satisfy', 'Shadows Into Light', 'Dancing Script',
+                            'Kalam', 'Gloria Hallelujah', 'Lobster', 'Sacramento', 'Amatic SC', 'Great Vibes', 'Courgette']],
+  ['Serif', ['Playfair Display', 'Merriweather', 'Lora', 'Cinzel', 'Cormorant Garamond', 'Abril Fatface', 'DM Serif Display',
+             'Crimson Text', 'Bitter', 'Libre Baskerville', 'Special Elite']],
+  ['Mono & pixel', ['JetBrains Mono', 'Space Mono', 'Fira Code', 'IBM Plex Mono', 'Share Tech Mono', 'VT323',
+                    'Press Start 2P', 'Silkscreen', 'Pixelify Sans']],
+  ['Fun & themed', ['Creepster', 'Chewy', 'Fascinate', 'Frijole', 'Eater', 'Nosifer', 'Metal Mania', 'Pirata One',
+                    'Rubik Glitch', 'Bungee Shade', 'Monoton', 'Faster One', 'Henny Penny']]
+];
+var FP_LOCAL = FONT_GROUPS[0][1], FP_ALL = [];
+FONT_GROUPS.forEach(function(g){ g[1].forEach(function(n){ FP_ALL.push(n); }); });
+var FP_UP = [];                 // font files uploaded to this Hexcast: [{name, file, url, format}]
+var FP_ASKED = {};              // Google fonts already asked for
+var FP_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,!?-:&'";
+function cleanFont(name){ return String(name == null ? '' : name).replace(/["'\\;{}<>()]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80); }
+function _clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
+function fpIsUploaded(name){ return FP_UP.some(function(f){ return f.name === name; }); }
+function fpFam(n){ return encodeURIComponent(n).replace(/%20/g, '+'); }
+// The list asks Google for just the letters it shows, so a hundred fonts cost a few KB each.
+function fpLink(batch){
+  var seen = {}, txt = '';
+  (FP_ALPHA + batch.join('')).split('').forEach(function(ch){ if(!seen[ch]){ seen[ch] = 1; txt += ch; } });
+  var l = document.createElement('link');
+  l.rel = 'stylesheet';
+  l.href = 'https://fonts.googleapis.com/css2?' + batch.map(function(n){ return 'family=' + fpFam(n); }).join('&') +
+           '&text=' + encodeURIComponent(txt) + '&display=swap';
+  if(batch.length > 1) l.onerror = function(){ batch.forEach(function(n){ fpLink([n]); }); };   // (one unknown name must not take its batch down)
+  document.head.appendChild(l);
+}
+function fpLoad(names){
+  var fresh = names.filter(function(n){ n = cleanFont(n); return n && !FP_ASKED[n] && !fpIsUploaded(n) && FP_LOCAL.indexOf(n) < 0; });
+  fresh.forEach(function(n){ FP_ASKED[n] = true; });
+  for(var i = 0; i < fresh.length; i += 20) fpLink(fresh.slice(i, i + 20));
+}
+function fpRegisterUploaded(list){
+  FP_UP = list || [];
+  FP_UP.forEach(function(f){
+    if($('upf-' + f.file)) return;
+    var st = document.createElement('style'); st.id = 'upf-' + f.file;
+    st.textContent = '@font-face{font-family:"' + cleanFont(f.name) + '";src:url("' + f.url + '") format("' + f.format + '");font-weight:100 900;font-display:swap}';
+    document.head.appendChild(st);
+  });
+}
+function loadFonts(){
+  return fetch('/captions/api/fonts').then(function(r){ return r.json(); }).then(function(d){ fpRegisterUploaded(d.fonts); }, function(){});
+}
+var FP = {btn: null, opts: null, cat: 'all', q: '', hl: -1};
+function fpEntries(){
+  var out = [], q = FP.q.toLowerCase();
+  function add(n, group, up){ if(!q || n.toLowerCase().indexOf(q) >= 0) out.push({name: n, group: group, up: up}); }
+  if(FP.cat === 'all' || FP.cat === 'Uploaded') FP_UP.forEach(function(f){ add(f.name, 'uploaded', f); });
+  FONT_GROUPS.forEach(function(g){ if(FP.cat === 'all' || FP.cat === g[0]) g[1].forEach(function(n){ add(n, g[0]); }); });
+  return out;
+}
+function fpRender(){
+  var list = $('fp-list'), cur = FP.opts.value, rows = '';
+  if(!FP.q && FP.cat === 'all')
+    rows += '<div class="fp-row' + (cur === '' ? ' sel' : '') + '" data-v=""><span class="n" style="font-family:inherit;font-size:16px">' + esc(FP.opts.same) + '</span></div>';
+  // a name that is in no list (typed in, or from an older setting) is still shown, first
+  if(cur && FP_ALL.indexOf(cur) < 0 && !fpIsUploaded(cur) && !FP.q && FP.cat === 'all')
+    rows += '<div class="fp-row sel" data-v="' + esc(cur) + '"><span class="n" style="font-family:\'' + esc(cleanFont(cur)) + '\'">' + esc(cur) + '</span><span class="s">your font</span></div>';
+  fpEntries().forEach(function(e){
+    rows += '<div class="fp-row' + (e.name === cur ? ' sel' : '') + '" data-v="' + esc(e.name) + '"><span class="n" style="font-family:\'' +
+            esc(cleanFont(e.name)) + '\'">' + esc(e.name) + '</span>' +
+            (e.up ? '<span class="x" data-del="' + esc(e.up.file) + '" title="Delete this uploaded font">delete</span>' : '<span class="s">' + esc(e.group) + '</span>') + '</div>';
+  });
+  list.innerHTML = rows || '<div class="fp-empty">No font matches. Type its Google Fonts name below and press Use.</div>';
+  FP.hl = -1;
+  var sel = list.querySelector('.fp-row.sel');
+  if(sel) list.scrollTop = Math.max(0, sel.offsetTop - 80);
+}
+function fpCats(){
+  var cats = ['all'].concat(FONT_GROUPS.map(function(g){ return g[0]; }));
+  if(FP_UP.length) cats.splice(1, 0, 'Uploaded');
+  $('fp-cats').innerHTML = cats.map(function(c){
+    return '<button type="button" data-cat="' + esc(c) + '" class="' + (FP.cat === c ? 'sel' : '') + '">' + (c === 'all' ? 'All' : esc(c)) + '</button>';
+  }).join('');
+}
+function fpMsg(t, bad){ var m = $('fp-msg'); m.textContent = t || ''; m.className = 'msg' + (bad ? ' bad' : ''); }
+function fpClose(){ $('fp-pop').classList.remove('open'); FP.btn = null; }
+function fpChoose(v){ var o = FP.opts; fpClose(); if(o) o.set(v); }
+function fpOpen(btn, opts){
+  FP.btn = btn; FP.opts = opts; FP.q = ''; FP.cat = 'all';
+  $('fp-q').value = ''; $('fp-g').value = ''; fpMsg('');
+  fpLoad(FP_ALL);
+  var pop = $('fp-pop'), r = btn.getBoundingClientRect();
+  pop.classList.add('open');
+  fpCats(); fpRender();                                       // (once it is open: the list scrolls to the font in use)
+  var h = Math.min(560, window.innerHeight - 24);
+  pop.style.maxHeight = h + 'px';
+  var top = r.bottom + 6;
+  if(top + Math.min(pop.offsetHeight, h) > window.innerHeight - 8) top = Math.max(8, r.top - Math.min(pop.offsetHeight, h) - 6);
+  pop.style.left = _clamp(r.left, 8, Math.max(8, window.innerWidth - pop.offsetWidth - 8)) + 'px'; pop.style.top = top + 'px';
+  $('fp-q').focus();
+}
+function fpMove(d){
+  var rows = $('fp-list').querySelectorAll('.fp-row');
+  if(!rows.length) return;
+  if(FP.hl >= 0 && rows[FP.hl]) rows[FP.hl].classList.remove('hl');
+  FP.hl = _clamp(FP.hl + d, 0, rows.length - 1);
+  rows[FP.hl].classList.add('hl');
+  rows[FP.hl].scrollIntoView({block: 'nearest'});
+}
+// Any Google font by name: Google is asked for it first, so a typo is told here and not found out on stream.
+function fpUseGoogle(){
+  var name = cleanFont($('fp-g').value);
+  if(!name){ fpMsg('Type the name of a Google font.', true); return; }
+  fpMsg('Looking for ' + name + '...');
+  var l = document.createElement('link');
+  l.rel = 'stylesheet';
+  l.href = 'https://fonts.googleapis.com/css2?family=' + fpFam(name) + '&text=' + encodeURIComponent(FP_ALPHA) + '&display=swap';
+  l.onload = function(){ FP_ASKED[name] = true; fpChoose(name); };
+  l.onerror = function(){ fpMsg('Google Fonts has no font called "' + name + '". Check the spelling (capitals count).', true); };
+  document.head.appendChild(l);
+}
+function fpUpload(){
+  var inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.ttf,.otf,.woff,.woff2';
+  inp.onchange = function(){
+    var f = inp.files && inp.files[0]; if(!f) return;
+    var fd = new FormData(); fd.append('file', f);
+    fpMsg('Uploading...');
+    fetch('/captions/api/fonts', {method: 'POST', body: fd}).then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok){ fpMsg(d.error || 'That did not work', true); return; }
+      fpRegisterUploaded(d.fonts);
+      toast('Uploaded ' + d.name);
+      fpChoose(d.name);
+    }, function(){ fpMsg('That did not work', true); });
+  };
+  inp.click();
+}
+function fpDeleteFont(file){
+  fetch('/captions/api/fonts/delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({file: file})})
+    .then(function(r){ return r.json(); }).then(function(d){
+      if(!d.ok){ fpMsg(d.error || 'That did not work', true); return; }
+      FP_UP = d.fonts || [];
+      var st = $('upf-' + file); if(st) st.remove();
+      fpCats(); fpRender(); toast('Font deleted');
+    }, function(){ fpMsg('That did not work', true); });
+}
+function fpWire(){
+  $('fp-q').addEventListener('input', function(){ FP.q = this.value.trim(); fpRender(); });
+  $('fp-q').addEventListener('keydown', function(e){
+    if(e.key === 'ArrowDown'){ e.preventDefault(); fpMove(1); }
+    else if(e.key === 'ArrowUp'){ e.preventDefault(); fpMove(-1); }
+    else if(e.key === 'Enter'){
+      var rows = $('fp-list').querySelectorAll('.fp-row');
+      var row = FP.hl >= 0 ? rows[FP.hl] : (FP.q && rows.length === 1 ? rows[0] : null);
+      if(row) fpChoose(row.dataset.v);
+    }
+  });
+  $('fp-cats').addEventListener('click', function(e){
+    var b = e.target.closest('button'); if(!b) return;
+    FP.cat = b.dataset.cat; fpCats(); fpRender();
+  });
+  $('fp-list').addEventListener('click', function(e){
+    var del = e.target.closest('[data-del]');
+    if(del){ e.stopPropagation(); fpDeleteFont(del.dataset.del); return; }
+    var row = e.target.closest('.fp-row');
+    if(row) fpChoose(row.dataset.v);
+  });
+  $('fp-g-use').onclick = fpUseGoogle;
+  $('fp-g').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); fpUseGoogle(); } });
+  $('fp-up').onclick = fpUpload;
+  document.addEventListener('mousedown', function(e){
+    if(FP.btn && !$('fp-pop').contains(e.target) && !FP.btn.contains(e.target)) fpClose();
+  });
+  document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && FP.btn) fpClose(); });
+  window.addEventListener('scroll', function(e){ if(FP.btn && !$('fp-pop').contains(e.target)) fpClose(); }, true);
+  window.addEventListener('resize', function(){ if(FP.btn) fpClose(); });
 }
 function flush(){
   clearTimeout(_saveT);
@@ -269,11 +566,13 @@ function pickScene(scene){
   stage.style.backgroundSize = 'cover';
 }
 function showConfig(){
-  Object.keys(SCHEMA).forEach(function(part){
-    SCHEMA[part].forEach(function(r){
-      var el = $(r[0]); if(!el || document.activeElement === el) return;
-      if(r[2] === 'check') el.checked = !!CFG[r[0]];
-      else { el.value = CFG[r[0]]; if(r[2] === 'range') $('v-' + r[0]).textContent = fmt(r, CFG[r[0]]); }
+  Object.keys(ROWS).forEach(function(part){
+    ROWS[part].forEach(function(r){
+      var k = r[0], el = $(k); if(!el || document.activeElement === el) return;
+      if(r[2] === 'check') el.checked = !!CFG[k];
+      else if(r[2] === 'font') paintFont(r);
+      else if(r[2] === 'ocolor'){ $(k + '-same').checked = !CFG[k]; if(CFG[k]) el.value = CFG[k]; el.style.opacity = CFG[k] ? 1 : .35; }
+      else { el.value = CFG[k]; if(r[2] === 'range') $('v-' + k).textContent = fmt(r, CFG[k]); }
     });
   });
   $('follow_avatars').checked = !!CFG.follow_avatars;
@@ -330,7 +629,7 @@ $('api').textContent =
   ORIGIN + '/captions/api/reset                                    everything off\n\n' +
   'POST ' + ORIGIN + '/captions/api/say   {"text": "...", "duration": 6.2, "speaker": "Hex"}';
 
-build();
+build(); fpWire(); loadFonts();
 $('scene-reset').onclick = function(){
   if(!SCENE) return;
   flush();

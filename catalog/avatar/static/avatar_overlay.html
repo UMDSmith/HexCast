@@ -30,8 +30,8 @@
   var spout = q.get('spout') === '1', spoutFps = Math.max(1, Math.min(60, parseInt(q.get('fps'), 10) || 30));
   var note = document.getElementById('note');
   function say(t) { if (showNote) { note.textContent = t; note.style.display = t ? 'block' : 'none'; } }
-  if (!window.HexAvatar || !window.PIXI || !window.Live2DCubismCore) {
-    say('Avatars: the Live2D runtime is not installed - open the Avatars tab in Hexcast.');
+  if (!window.HexAvatar || !window.PIXI) {
+    say('Open the Avatars tab in Hexcast to set up the renderer.');
     // come back once it is installed
     setTimeout(function () { location.reload(); }, 15000);
     return;

@@ -454,7 +454,10 @@ speech), **the prompt** that is being answered right now (it stays up until
 the bot says it is done), and **the queue**: how many messages are waiting.
 The bot sends them with plain calls; with the Avatars plugin, the `text` sent
 with an avatar's `speak` is captioned by itself. Each part is placed and
-styled on its own. Details: [docs/captions.md](docs/captions.md).
+styled on its own: a font picker (Google fonts, or a font file you upload),
+size, weight, spacing, an edge around the letters, and headings (who is
+talking, the prompt's heading, who asked) with their own font and size.
+Details: [docs/captions.md](docs/captions.md).
 
 ### 🔗 OBS Link *(plugin, by JocTeev)*
 
