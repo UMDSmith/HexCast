@@ -6,7 +6,9 @@ every browser plays, keeping the clip's name, its settings file and its place on
 
     .mov / .qt   H.264 inside          -> .mp4, re-wrapped (no re-encode, about a second)
                  anything else         -> .mp4, re-encoded to H.264 + AAC (HEVC, ProRes ...)
-                 with transparency     -> .webm (VP9 with alpha), the picture stays see-through
+                 with transparency     -> .webm (VP9 with alpha), the picture stays see-through;
+                                          at most 30 frames a second, evenly spaced, and no bigger
+                                          than the 1920x1080 stage (see ALPHA_MAX_FPS)
     .aiff / .aif / .caf                -> .flac (lossless)
 
 The work happens on ONE background thread, one file at a time: a long ProRes file can take
@@ -45,13 +47,21 @@ UNLINK_WAIT = 1.0
 _ALPHA = re.compile(r"^(yuva|gbrap|ya\d|rgba|bgra|argb|abgr)")
 _EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2"       # yuv420p needs even width and height
 
+# A see-through .webm is the one clip a browser decodes without the graphics chip, and twice over
+# (the picture and its transparency). At the size and rate a Mac exports it - often 60 frames a
+# second, unevenly spaced, bigger than the screen - it plays in a test and stutters on stream,
+# when OBS and the encoder want the processor too. So it is made no heavier than it can show:
+ALPHA_MAX_FPS = 30
+ALPHA_MAX_W, ALPHA_MAX_H = 1920, 1080              # the stage: a clip is never drawn with more pixels
+
 
 def probe(path: Path) -> dict | None:
     """What is inside the file: {"duration", "video": {...} | None, "audio": {...} | None}."""
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
-             "stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic:format=duration",
+             "stream=index,codec_type,codec_name,pix_fmt,width,height,avg_frame_rate"
+             ":stream_disposition=attached_pic:format=duration",
              "-of", "json", str(path)],
             timeout=20, capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
@@ -78,6 +88,26 @@ def has_alpha(pix_fmt: str | None) -> bool:
     return bool(_ALPHA.match(pix_fmt or ""))
 
 
+def _fps(v: dict) -> float:
+    """The video's frames a second, on average ("60/1", "30000/1001"); 0 when the file does not say."""
+    try:
+        num, _, den = str(v.get("avg_frame_rate") or "").partition("/")
+        fps = float(num) / float(den or 1)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+    return fps if 0 < fps < 1000 else 0.0
+
+
+def light(v: dict) -> str:
+    """The filters that keep a see-through clip light to play: evenly spaced frames, at most ALPHA_MAX_FPS
+    a second (a slower clip keeps its own rate), and a picture that fits the stage (a smaller one is left
+    as it is; nothing is ever made bigger)."""
+    fps = _fps(v)
+    rate = str(v["avg_frame_rate"]) if 0 < fps <= ALPHA_MAX_FPS + 0.5 else str(ALPHA_MAX_FPS)
+    return (f"fps={rate},scale=w='min(iw,{ALPHA_MAX_W})':h='min(ih,{ALPHA_MAX_H})'"
+            f":force_original_aspect_ratio=decrease,{_EVEN}")
+
+
 def plan(info: dict, ext: str) -> tuple[str, list[str], str] | None:
     """(new suffix, ffmpeg output arguments, a word for the log) - or None when there is
     nothing in the file that can be converted."""
@@ -92,7 +122,7 @@ def plan(info: dict, ext: str) -> tuple[str, list[str], str] | None:
     if has_alpha(v.get("pix_fmt")):
         args = maps + ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", "28",
                        "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-auto-alt-ref", "0",
-                       "-vf", _EVEN]
+                       "-vf", light(v)]
         if a:
             args += ["-c:a", "libopus", "-b:a", "160k"]
         return ".webm", args, "to WebM, keeping transparency"

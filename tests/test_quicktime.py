@@ -47,9 +47,9 @@ def quick(monkeypatch):
 
 # ---- the plan: what each kind of file becomes (no ffmpeg needed) -------------------------
 
-def info(vcodec=None, pix="yuv420p", acodec=None):
+def info(vcodec=None, pix="yuv420p", acodec=None, **more):
     return {"duration": 1.0,
-            "video": {"index": 0, "codec_name": vcodec, "pix_fmt": pix} if vcodec else None,
+            "video": {"index": 0, "codec_name": vcodec, "pix_fmt": pix, **more} if vcodec else None,
             "audio": {"index": 1, "codec_name": acodec} if acodec else None}
 
 
@@ -100,6 +100,47 @@ def test_prores_mov_is_reencoded_to_h264(tmp_path):
     src = make(tmp_path / "pro.mov", *PICTURE, "-c:v", "prores_ks", "-profile:v", "2")
     out = quicktime.convert(src, unique)
     assert out.suffix == ".mp4" and [s["codec_name"] for s in streams(out)] == ["h264"]
+
+
+def test_a_transparent_clip_is_kept_light_to_play():
+    def vf(**more):
+        args = quicktime.plan(info("prores", pix="yuva444p10le", **more), ".mov")[1]
+        return args[args.index("-vf") + 1]
+
+    assert vf(avg_frame_rate="60/1").startswith("fps=30,")                  # 60 a second: every other frame
+    assert vf(avg_frame_rate="47123/1000").startswith("fps=30,")            # an uneven rate: 30, evenly spaced
+    assert vf(avg_frame_rate="24000/1001").startswith("fps=24000/1001,")    # a slower clip keeps its own rate
+    assert vf(avg_frame_rate="30000/1001").startswith("fps=30000/1001,")
+    assert vf().startswith("fps=30,") and vf(avg_frame_rate="0/0").startswith("fps=30,")     # the file does not say
+    assert "min(iw,1920)" in vf() and "min(ih,1080)" in vf() and "force_original_aspect_ratio=decrease" in vf()
+    # a clip that is not see-through is decoded by the graphics chip: left at its own rate and size
+    args = quicktime.plan(info("prores", pix="yuv422p10le", avg_frame_rate="60/1"), ".mov")[1]
+    assert "fps=" not in args[args.index("-vf") + 1]
+
+
+def shape(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                        "stream=width,height,avg_frame_rate,r_frame_rate,nb_read_frames", "-of", "json", str(path)],
+                       capture_output=True, text=True, timeout=120)
+    s = json.loads(r.stdout)["streams"][0]
+    return s["width"], s["height"], s["avg_frame_rate"], s["r_frame_rate"], int(s["nb_read_frames"])
+
+
+@needs_ffmpeg
+def test_a_big_fast_transparent_mov_comes_out_at_30_a_second_and_fits_the_stage(tmp_path):
+    src = make(tmp_path / "emote.mov", "-f", "lavfi", "-i", "color=c=red@0.3:s=2560x1440:d=1:r=60,format=yuva444p10le",
+               "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le")
+    out = quicktime.convert(src, unique)
+    assert out == tmp_path / "emote.webm"
+    assert shape(out) == (1920, 1080, "30/1", "30/1", 30)
+    assert (streams(out)[0].get("tags") or {}).get("alpha_mode") == "1"      # still see-through
+    # a wide strip keeps its shape; a small slow one is left as it is
+    src = make(tmp_path / "strip.mov", "-f", "lavfi", "-i", "color=c=red@0.3:s=3840x480:d=1:r=24,format=yuva444p10le",
+               "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le")
+    assert shape(quicktime.convert(src, unique)) == (1920, 240, "24/1", "24/1", 24)
+    src = make(tmp_path / "small.mov", "-f", "lavfi", "-i", "color=c=red@0.3:s=301x201:d=1:r=12,format=yuva444p10le",
+               "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le")
+    assert shape(quicktime.convert(src, unique)) == (300, 200, "12/1", "12/1", 12)
 
 
 @needs_ffmpeg

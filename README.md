@@ -989,6 +989,7 @@ GET      /chips/api/status   ·   GET|POST /chips/api/show · hide · config
 - If a file can't be converted it is left alone and the reason is written to `hexcast.log`.
 - HDR video (the default on newer iPhones) is converted without colour correction and can look washed out. Record in standard (SDR) mode for clips.
 - Apple's own transparent format (HEVC with alpha) loses its transparency. Export transparent clips as ProRes 4444 instead.
+- A transparent clip is converted to at most 30 frames a second, evenly spaced, and no bigger than 1920×1080 (Hexcast 2.7.2 and newer). A see-through video is the heaviest kind for OBS to play, and at 60 frames a second or above screen size it can play smoothly in a test and stutter while you stream. A clip converted by an older Hexcast is not changed: drop the original `.mov` in again to get the lighter one.
 - This needs ffmpeg. Without it a `.mov` is still listed and plays only if it is H.264.
 
 For best compatibility, transcode unfamiliar video to H.264 + AAC:
