@@ -147,6 +147,8 @@ Listen for a message from the parent window with type `hexcast-renderer`, versio
 
 The parent sends one `draw` at a time. Each packet includes `values` (face angles, eye openness and gaze, brows, mouth, vowel weights, body angles, breath and custom inputs), `expressions` keyed by name and weight, `emotion`, `intensity` and an optional `motion` with name, serial, seconds, loop and id. Motion time is cumulative, so render the requested instant even when a frame is skipped.
 
+Avatars 1.15.1 adds two fields to each draw packet. The cumulative animation clock `time` is in seconds. The `overrides` object contains the active input names with `value`, `weight` and `mode`. To blend a moving joint, use the raw override against the current keyed pose. A held zero is an explicit value. An absent input follows the pose. The existing `values` already include the overrides against their tracker or manifest defaults, so avoid applying them twice.
+
 Transfer the resulting ImageBitmap with `port.postMessage({type:'frame', bitmap, finished}, [bitmap])`. Set `finished` to the serial of a completed one-shot motion. Send null otherwise. Send `{type:'error'}` on rendering failure. The parent gives the initial load 90 seconds and each draw 30 seconds. A new model selection closes the previous channel.
 
 Test a new rig in the preview and overlay, including a held input during load, speech returning to silence, a looping motion interrupted by a second motion, and a model switch. Keep artwork and character code separate from catalog source.
