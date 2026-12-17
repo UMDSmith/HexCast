@@ -264,6 +264,8 @@ A thing's `url` is a path on this Hexcast (a picture or a GIF); `things` wins ov
 
 A thing with `"splat": true` bursts where it hits and leaves a mark on the avatar instead of bouncing off (Avatars 1.14+):
 a blob in the picture's commonest color with drips, or the picture at `"mark"` (a path on this Hexcast). The throw's
+A thing can also carry `"scale"` (0.2-4: its own size, as so many times the throw's `size`) and `"sound"` (its own Soundboard clip for when it hits, instead of the throw's `sound` and `splat_sound`) (Avatars 1.16+).
+
 `"stay"` is how many seconds a mark stays (3), `"splat_sound"` a Soundboard clip for those hits. `{"clear": "marks"}`
 wipes the marks off, `{"clear": "all"}` takes everything thrown off.
 

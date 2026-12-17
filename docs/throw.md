@@ -47,6 +47,13 @@ Each object has a name (its file name: `My Shoe.png` is `my-shoe`) and a tick, *
 
 The objects that came with the plugin cannot be deleted, only unticked. A picture of yours with the same name stands in for one.
 
+Under each object are two settings of its own (Throw 1.3 and newer):
+
+- **Size** (`scale`, 0.2-4): how big this object is next to the others. It multiplies the throw's size, so ×2 is twice as big as the rest whatever **Size** in *How they fly* says (and a giant of it is twice the giant size). ×1 is the same as the others.
+- **Sound when it hits** (`sound`): a Soundboard clip played when this object hits, instead of **Sound at each hit** and **Sound of a splat**. **the usual one** goes back to those. An object's own sound is kept even when a call sends `sound`.
+
+Both work on a Hexcast avatar too, with Avatars 1.16 or newer; an older Avatars throws every object at the same size with the usual sound.
+
 ## Splats
 
 An object with **splats** ticked bursts where it hits and leaves a mark that runs down and fades after about three seconds, instead of bouncing off. The mark is drawn in the object's own color (the commonest color of the picture: red for a tomato, white for a snowball), so it works for your own pictures too. On a VTube Studio model the mark stays on the head while the model moves. The tomato, the snowball and the pie splat out of the box.
@@ -111,6 +118,8 @@ GET|POST /throw/api/stop       take everything in flight off the screen
 GET      /throw/api/objects    the objects
 POST     /throw/api/objects?name=pie.png     add a picture (the file is the request body)
 POST     /throw/api/objects/<id>             {"on": false}: out of the mix · {"splat": true}: it splats
+                                             {"scale": 2}: its own size, times the throw's (0.2-4; 1 = as the others)
+                                             {"sound": "boing"}: its own Soundboard clip when it hits ("" = the usual one)
 DELETE   /throw/api/objects/<id>             delete one of your own
 POST     /throw/api/objects/<id>/splat?name=mark.png   its own mark picture (the file is the body) · DELETE: the drawn mark again
 GET|POST /throw/api/target     x, y (percent of the screen): put the target there
@@ -136,7 +145,7 @@ GET      /throw/api            this list, as JSON
 | `force` | 0-3: how hard a hit knocks the head (0 = not at all) |
 | `interval` | seconds between two things (0.09) |
 | `from` | `sides`, `left`, `right`, `top`, `random` |
-| `sound` | a Soundboard clip played at each hit (`""` for none) |
+| `sound` | a Soundboard clip played at each hit (`""` for none); an object with a sound of its own plays that instead |
 | `flinch` | the eyes shut at a hit |
 | `target` | `spot`, `vts`, `avatar`: for this throw only |
 | `avatar` | which Hexcast avatar, for the `avatar` target |
@@ -151,7 +160,7 @@ curl -X POST "http://localhost:4747/throw/api/objects?name=shoe.png" --data-bina
 
 The answer: `{"ok": true, "id": "…", "target": "vts", "count": 10, "objects": ["pie", "tomato"], "overlays": 1}`. With no Throw source open in OBS it also carries a `note` saying so.
 
-The settings (`/throw/api/config`): `target`, `spot_x`, `spot_y`, `avatar`, `vts_host`, `vts_port`, `vts_u`, `vts_v`, `vts_knock`, `count`, `interval`, `size`, `speed`, `force`, `from`, `sound`, `flinch`, `rain_count`, `rain_seconds`, `spot_radius`, `splat_sound`, `splat_stay`, `stream_count`, `stream_seconds`, `giant_size`, `bullseye_seconds`, `bullseye_spread`, `off` (the unticked objects), `splat` (the ones that splat). Kept in `config/throw.json`.
+The settings (`/throw/api/config`): `target`, `spot_x`, `spot_y`, `avatar`, `vts_host`, `vts_port`, `vts_u`, `vts_v`, `vts_knock`, `count`, `interval`, `size`, `speed`, `force`, `from`, `sound`, `flinch`, `rain_count`, `rain_seconds`, `spot_radius`, `splat_sound`, `splat_stay`, `stream_count`, `stream_seconds`, `giant_size`, `bullseye_seconds`, `bullseye_spread`, `off` (the unticked objects), `splat` (the ones that splat), `scales` and `sounds` (each object's own size and sound, by object name). Kept in `config/throw.json`.
 
 The hit sound plays through the Soundboard (`/api/play/<clip>`), so it is heard where your other clips are, and the clip's own cooldown applies.
 
@@ -165,4 +174,5 @@ The hit sound plays through the Soundboard (`/api/play/<clip>`), so it is heard 
 - **The head does not react.** Raise **How hard a hit knocks**; or the model does not use the face-angle inputs: switch **When something lands** to **the whole model is pushed**.
 - **A Hexcast avatar: "the Avatars plugin is too old".** Update Avatars to 1.13 or newer.
 - **Nothing splats on a Hexcast avatar.** Update Avatars to 1.14 or newer (the **+** tab), then refresh the avatar's OBS source.
+- **An object's own size or sound does nothing on a Hexcast avatar.** Update Avatars to 1.16 or newer (the **+** tab), then refresh the avatar's OBS source.
 - **No sound.** The sound is a Soundboard clip: the Soundboard's OBS source (`/overlay`) must be open, and a clip with a cooldown is not played again until it is over.

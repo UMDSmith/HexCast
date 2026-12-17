@@ -11,6 +11,8 @@
     <b>splats</b> ticked bursts where it hits and leaves a mark in its own color that runs down and fades.
     Give it <b>its own mark picture</b> if you like, and raise <b>A mark stays for</b> so a barrage piles up
     (<b>Wipe the marks</b> cleans you off).
+    Under each object, <b>Size</b> makes that one bigger or smaller than the rest and <b>Sound when it hits</b>
+    gives it a Soundboard clip of its own.
     <b>Make it rain</b> drops objects from above all over the screen: only the ones that land on you hit.
     <b>Stream</b> is a jet from one side, <b>Giant</b> one big slow object with a hard knock.
     <b>Start bullseye</b> starts a round with rings on you and a score on screen: throws are aimed loosely and
@@ -33,9 +35,9 @@
     <tr><td>GET|POST /throw/api/wipe</td><td>wipe the splat marks off</td></tr>
     <tr><td>POST /throw/api/objects/&lt;id&gt;/splat?name=mark.png</td><td>the object's own mark picture (the file is the body); <code>DELETE</code> goes back to the drawn mark</td></tr>
     <tr><td>GET|POST /throw/api/stop</td><td>take everything in flight off the screen</td></tr>
-    <tr><td>GET /throw/api/objects</td><td>the objects: <code>id</code>, <code>name</code>, <code>url</code>, <code>on</code> (in the mix)</td></tr>
+    <tr><td>GET /throw/api/objects</td><td>the objects: <code>id</code>, <code>name</code>, <code>url</code>, <code>on</code> (in the mix), <code>splat</code>, <code>scale</code>, <code>sound</code></td></tr>
     <tr><td>POST /throw/api/objects?name=pie.png</td><td>add a picture (.png, .jpg, .webp, .gif): the file is the request body. The same name replaces it.</td></tr>
-    <tr><td>POST /throw/api/objects/&lt;id&gt;</td><td><code>{"on": false}</code> takes it out of the mix · <code>{"splat": true}</code> makes it splat · <code>DELETE</code> deletes one of your own</td></tr>
+    <tr><td>POST /throw/api/objects/&lt;id&gt;</td><td><code>{"on": false}</code> takes it out of the mix · <code>{"splat": true}</code> makes it splat · <code>{"scale": 2}</code> its own size, times the throw's (0.2-4) · <code>{"sound": "boing"}</code> its own Soundboard clip when it hits (<code>""</code>: the usual one) · <code>DELETE</code> deletes one of your own</td></tr>
     <tr><td>GET|POST /throw/api/target</td><td><code>x</code>, <code>y</code> in percent of the screen: put the target there</td></tr>
     <tr><td>GET|POST /throw/api/config</td><td>the settings: merge-and-save any subset of keys</td></tr>
     <tr><td>GET /throw/api/status</td><td>overlays connected, who gets hit, VTube Studio's state</td></tr>

@@ -2279,7 +2279,8 @@
     this.side = side;
     this.r2 = r(2); this.jx = r(3) * 2 - 1; this.jy = r(4) * 2 - 1; this.r5 = r(6);
     this.spin = (r(5) * 2 - 1) * 9;                           // rad / s
-    this.h = H * 0.25 * (c.size || 0.4);                      // (size 1 = a quarter of the stage's height, like an item)
+    var own = c.things && c.things[item];                     // (a thing by URL can have a size of its own: `scale`)
+    this.h = H * 0.25 * (c.size || 0.4) * ((own && own.scale) || 1);   // (size 1 = a quarter of the stage's height, like an item)
     this.pos = { x: 0, y: 0 }; this.vel = { x: 0, y: 0 }; this.from = null;
     this.node = new PIXI.Container();
     this.node.visible = false;
@@ -2329,7 +2330,7 @@
         av._knock(vx / v, vy / v, this.c.force == null ? 1 : this.c.force, this.c.flinch !== false, now);
         var splats = !!(this.meta && this.meta.splat);
         av.stage.emit('event', { event: 'throw_hit', avatar: av.name, id: this.c.id, n: this.i, item: this.item, splat: splats,
-                                 sound: (splats && this.c.splat_sound) || this.c.sound || '' });
+                                 sound: (this.meta && this.meta.sound) || (splats && this.c.splat_sound) || this.c.sound || '' });
         if (splats) {                                              // it bursts and leaves its mark, instead of bouncing off
           av._splat(tx - tp.x, ty - tp.y, this.h * 0.95, this.col == null ? 0xd8342a : this.col, (this.c.seed || 1) + this.i * 131,
                     this.markTex, this.c.stay || 3, this.c.at, now);

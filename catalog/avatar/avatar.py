@@ -1599,6 +1599,12 @@ def _throw_things(raw: Any) -> dict:
                 if not mark.startswith("/") or mark.startswith("//") or len(mark) > 400:
                     raise CommandError("a thing's `mark` is a path on this Hexcast, like /throw/splats/pie.png")
                 out[key]["mark"] = mark
+        if isinstance(t, dict) and t.get("scale") is not None:   # its own size, times the throw's
+            scale = _num(t.get("scale"), 0.2, 4, 1)
+            if scale != 1:
+                out[key]["scale"] = scale
+        if isinstance(t, dict) and t.get("sound"):               # its own Soundboard clip for when it hits
+            out[key]["sound"] = str(t["sound"]).strip()[:120]
     return out
 
 
@@ -2928,7 +2934,7 @@ API_ROUTES = [
     "POST /avatar/api/avatars/<name>/face          {smile, brows, eyes, mouth_open, cheek, mouth_x, tilt, wink_left, wink_right}",
     "POST /avatar/api/avatars/<name>/look          {x,y} -1..1, {at:camera|left|...}, {stage_x,stage_y} or {release:true}",
     "POST /avatar/api/avatars/<name>/gesture       {name:nod|shake|tilt|bounce|lean_left|lean_right|look_away|double_nod}",
-    "POST /avatar/api/avatars/<name>/throw         {things:[{url, splat, mark}] + stay, splat_sound: pictures by URL, the ones with splat leave a mark; clear: marks|all; item or items:[...], count, interval, size, force, speed, from:sides|left|right|top|random, at:head|body|<pin point>, sound, flinch} - "
+    "POST /avatar/api/avatars/<name>/throw         {things:[{url, splat, mark, scale, sound}] + stay, splat_sound: pictures by URL, the ones with splat leave a mark, scale = its own size (times the throw's), sound = its own clip at a hit; clear: marks|all; item or items:[...], count, interval, size, force, speed, from:sides|left|right|top|random, at:head|body|<pin point>, sound, flinch} - "
     "throw things of the item library at the avatar: each one flies in, knocks the head and drops away ({} uses the avatar's Throw tab); things:[{url:\"/...\"}] throws pictures by URL instead (the Throw plugin's objects)",
     "POST /avatar/api/avatars/<name>/transform     {x,y,scale,rotation,flip, duration, save}",
     "POST /avatar/api/avatars/<name>/show | hide   {fade, save}  |  .../visible {state:on|off|toggle, fade, save} - the answer has visible",

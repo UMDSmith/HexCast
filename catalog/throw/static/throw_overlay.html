@@ -41,7 +41,9 @@
    target's radius (`r`) hit; the rest fall past. A thing marked `splat` bursts on a hit and leaves a mark in its
    own colour (or the thing's own mark picture) that runs down, stays `stay` seconds and fades, instead of bouncing
    off. A throw with `aim` (a bullseye round is on) lands each thing that far off the target: outside the target's
-   radius it misses and flies on. {type:'bullseye'} draws the rings and the score. */
+   radius it misses and flies on. {type:'bullseye'} draws the rings and the score.
+   A thing can have a size of its own (`scale`, times the throw's size); a hit says which thing it was (`thing`),
+   so the server can play that object's own sound. */
 var W = 1920, H = 1080, SPEED = 1700, GRAVITY = 3000;          // stage px, px / s, px / s2
 var PREVIEW = /[?&]preview=1/.test(location.search);
 var stage = document.getElementById('stage'), aimEl = document.getElementById('aim'), boxEl = document.getElementById('box');
@@ -160,7 +162,7 @@ function Shot(c, i, thing, t0){
   this.r2 = r(2); this.jx = r(3) * 2 - 1; this.jy = r(4) * 2 - 1; this.r5 = r(6);
   this.spin = (r(5) * 2 - 1) * 9;                               // rad / s
   this.rot = 0;
-  this.h = H * 0.25 * (c.size || 0.4);
+  this.h = H * 0.25 * (c.size || 0.4) * (thing.scale || 1);
   this.pos = { x: 0, y: 0 }; this.vel = { x: 0, y: 0 }; this.from = null;
   var img = this.el = new Image(), self = this;
   img.className = 'shot';
@@ -187,7 +189,7 @@ Shot.prototype.tick = function(dt, t){
     var gx = TARGET.x / 100 * W - this.pos.x, gy = TARGET.y / 100 * H - this.pos.y, gd = Math.hypot(gx, gy) || 1;
     if(gd < (TARGET.r || 110) + this.h * 0.25){                 // it landed on the streamer
       var kx = gx / gd * 0.7, ky = gy / gd * 0.5 + 0.7, kl = Math.hypot(kx, ky) || 1;
-      send({ type: 'hit', id: this.c.id, n: this.i, dx: kx / kl, dy: ky / kl, splat: !!this.thing.splat });
+      send({ type: 'hit', id: this.c.id, n: this.i, dx: kx / kl, dy: ky / kl, splat: !!this.thing.splat, thing: this.thing.id });
       if(this.burst(this.pos.x + gx * 0.35, this.pos.y + gy * 0.35)) return;
       pow(this.pos.x, this.pos.y);
       this.vel.x = -gx / gd * 420 + this.jx * 120;
@@ -220,7 +222,7 @@ Shot.prototype.tick = function(dt, t){
         this.state = 'fall'; this.tHit = t;
         return;
       }
-      send({ type: 'hit', id: this.c.id, n: this.i, dx: vx / v, dy: vy / v, splat: !!this.thing.splat });
+      send({ type: 'hit', id: this.c.id, n: this.i, dx: vx / v, dy: vy / v, splat: !!this.thing.splat, thing: this.thing.id });
       if(this.c.mode === 'giant'){ stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); }
       if(this.burst(tx, ty)) return;
       pow(tx, ty);

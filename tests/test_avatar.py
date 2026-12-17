@@ -2494,6 +2494,8 @@ def test_a_throw_flies_in_hits_once_each_and_is_gone(thrown):
     assert all(abs(x - 1300) < 60 and abs(y - 332) < 80 for x, y in s["moved"])           # and they go where the head goes
     assert s["after"] == 0 and s["gone"] is True                                          # `stay` seconds later they are off
     assert s["wiped"] == [2, 0] and s["cleared"] == [1, 0, 0]
+    # a thing by URL with a size and a sound of its own: twice as big as the other, and its own clip at the hit
+    assert t["own"]["sizes"] == {"~0": 216, "~1": 108} and t["own"]["sounds"] == {"~0": "clonk", "~1": "bonk"}
 
 
 # ---- macOS: no loopback taps, a microphone that was not allowed, VTube Studio inside its app ----

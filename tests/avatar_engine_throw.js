@@ -147,7 +147,17 @@ async function thrown() {
   av._clearShots();
   const mine = events.slice(), urls = loaded.slice(), dirs = av.knocks.map((k) => [+k.x.toFixed(2), k.y > 0]);
   const splat = await splatted(av, env, added, events, loaded);
-  return { splat, made, items: left, byUrl, urls, events: mine.map((e) => ({ event: e.event, n: e.n, id: e.id, item: e.item, sound: e.sound, after: +(e.at - t0).toFixed(2) })),
+  const e1 = events.length;                                   // a thing with a size and a hit sound of its own
+  av.command({ cmd: 'throw', id: 'o1', items: ['~0', '~1'], count: 6, interval: 0, size: 0.4, seed: 9, sound: 'bonk',
+               things: { '~0': { id: '~0', ok: true, kind: 'image', url: '/t/anvil.png', scale: 2, sound: 'clonk' },
+                         '~1': { id: '~1', ok: true, kind: 'image', url: '/t/coin.png' } } });
+  const own = { sizes: {}, sounds: {} };
+  av.shots.forEach((s) => { own.sizes[s.item] = Math.round(s.h); });
+  await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 120; i++) { env.clock += 1 / 60; av._shotsTick(1 / 60, env.clock); }
+  events.slice(e1).forEach((e) => { own.sounds[e.item] = e.sound; });
+  av._clearShots();
+  return { splat, own, made, items: left, byUrl, urls, events: mine.map((e) => ({ event: e.event, n: e.n, id: e.id, item: e.item, sound: e.sound, after: +(e.at - t0).toFixed(2) })),
            knocks, dirs, hitAt, firstSeen, gone, nodes };
 }
 

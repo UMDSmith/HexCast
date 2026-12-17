@@ -156,6 +156,56 @@ def test_a_mark_of_its_own_a_splat_sound_and_how_long_it_stays(c, mod, monkeypat
     assert heart["splat_url"] == "" and heart["splat"] is True        # back to the drawn mark; it still splats
 
 
+def test_an_object_has_a_size_and_a_hit_sound_of_its_own(c, mod, monkeypatch):
+    played = []
+
+    async def fake_play(name):
+        played.append(name)
+
+    monkeypatch.setattr(mod, "_play", fake_play)
+    monkeypatch.setattr(mod, "HIT_SOUND_GAP", 0)
+    brick = next(o for o in c.get("/throw/api/objects").json()["objects"] if o["id"] == "brick")
+    assert brick["scale"] == 1.0 and brick["sound"] == ""                 # out of the box: as the others
+    o = c.post("/throw/api/objects/brick", json={"scale": 2.5, "sound": "clonk"}).json()["object"]
+    assert (o["scale"], o["sound"], o["on"], o["splat"]) == (2.5, "clonk", True, False)
+    assert c.post("/throw/api/objects/pie", json={"scale": 99}).json()["object"]["scale"] == 4.0      # kept in range
+    assert c.post("/throw/api/objects/pie?scale=0.5").json()["object"]["scale"] == 0.5
+    assert c.post("/throw/api/objects/nope", json={"scale": 2}).status_code == 404
+    cfg = c.get("/throw/api/config").json()
+    assert cfg["scales"] == {"brick": 2.5, "pie": 0.5} and cfg["sounds"] == {"brick": "clonk"}
+    assert mod.load_config()["scales"] == {"brick": 2.5, "pie": 0.5}      # and it is on disk
+    c.post("/throw/api/config", json={"sound": "bonk", "splat_sound": "squish"})
+    with c.websocket_connect("/throw/ws/overlay") as ws:
+        ws.receive_json()
+        tid = c.get("/throw/api/throw?count=4&items=brick,pie,heart").json()["id"]
+        t = ws.receive_json()["throw"]
+        by = {x["id"]: x for x in t["things"]}
+        assert (by["brick"]["scale"], by["brick"]["sound"]) == (2.5, "clonk")
+        assert (by["pie"]["scale"], by["pie"]["sound"], by["heart"]["scale"]) == (0.5, "", 1.0)
+        assert t["size"] == 0.4                                           # the throw's size is the tab's: each thing scales it
+        ws.send_json({"type": "hit", "id": tid, "n": 0, "thing": "brick"})
+        ws.send_json({"type": "hit", "id": tid, "n": 1, "thing": "pie", "splat": True})
+        ws.send_json({"type": "hit", "id": tid, "n": 2, "thing": "heart"})
+        ws.send_json({"type": "hit", "id": tid, "n": 3, "thing": "tomato"})      # (not one of this throw's: the usual sound)
+        c.get("/throw/api/status")
+        # a sound in the call does not take an object's own away
+        tid = c.get("/throw/api/throw?items=brick&sound=thud").json()["id"]
+        ws.receive_json()
+        ws.send_json({"type": "hit", "id": tid, "n": 0, "thing": "brick"})
+        c.get("/throw/api/status")
+    assert played == ["clonk", "squish", "bonk", "bonk", "clonk"]
+    # back to "as the others": nothing is kept for it
+    o = c.post("/throw/api/objects/brick", json={"scale": 1, "sound": ""}).json()["object"]
+    assert (o["scale"], o["sound"]) == (1.0, "")
+    assert c.get("/throw/api/config").json()["scales"] == {"pie": 0.5} and c.get("/throw/api/config").json()["sounds"] == {}
+    # one of your own that is deleted takes its size and sound along
+    c.post("/throw/api/objects?name=anvil.png", content=PNG)
+    c.post("/throw/api/objects/anvil", json={"scale": 3, "sound": "clang"})
+    c.delete("/throw/api/objects/anvil")
+    cfg = c.get("/throw/api/config").json()
+    assert "anvil" not in cfg["scales"] and "anvil" not in cfg["sounds"]
+
+
 def test_a_bullseye_round_counts_only_what_lands(c, mod, monkeypatch):
     clock = {"now": 1_800_000_000.0}
     monkeypatch.setattr(mod.time, "time", lambda: clock["now"])
@@ -274,6 +324,12 @@ def test_a_hexcast_avatar_gets_the_objects_on_its_own_overlay(world, mod):
             pie, brick = msg["things"]["~0"], msg["things"]["~1"]
             assert pie["mark"].startswith("/throw/splats/pie.png") and "splat" not in brick
             assert msg["stay"] == 30 and msg["splat_sound"] == "squish"
+            assert "scale" not in brick and "sound" not in brick       # nothing of its own: nothing sent
+            c.post("/throw/api/objects/brick", json={"scale": 2, "sound": "clonk"})
+            c.get("/throw/api/throw?items=brick")                      # its own size and sound go to the avatar's overlay
+            brick = ws.receive_json()["things"]["~0"]
+            assert (brick["scale"], brick["sound"]) == (2, "clonk")
+            c.post("/throw/api/objects/brick", json={"scale": 1, "sound": ""})
             c.get("/throw/api/wipe")                                   # the marks come off the avatar's own overlay
             msg = ws.receive_json()
             assert msg["cmd"] == "throw" and msg["clear"] == "marks" and msg["avatar"] == "main"

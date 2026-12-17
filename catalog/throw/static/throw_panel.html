@@ -68,7 +68,7 @@
     border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none}
   #pl-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none}
 
-  #objs{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:10px}
+  #objs{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:10px}
   .obj{position:relative;border:1px solid var(--line);border-radius:10px;background:#0d0d13;padding:8px;text-align:center}
   .obj.off{opacity:.5}
   .obj .pic{height:84px;display:flex;align-items:center;justify-content:center;cursor:pointer}
@@ -81,6 +81,11 @@
   .obj button.link:hover{color:var(--ink)}
   .obj .mk{display:flex;gap:6px;align-items:center}
   .obj .mk img{width:22px;height:22px;max-height:22px;object-fit:contain}
+  .obj .own{display:flex;flex-direction:column;gap:2px;margin-top:8px;padding-top:7px;border-top:1px solid var(--line);
+            text-align:left;font-size:12px;color:var(--dim)}
+  .obj .own b{float:right;font:12px var(--mono);color:var(--ink);font-weight:400}
+  .obj .own input[type=range]{margin:1px 0 5px}
+  .obj .own select{padding:4px 6px;font-size:12px;border-radius:6px}
   .obj .x{position:absolute;top:-7px;right:-7px;width:22px;height:22px;padding:0;border-radius:50%;
           font:700 11px/1 inherit;background:#1c1c25;color:var(--ink);border:1px solid var(--line);cursor:pointer}
   .obj .x:hover{border-color:#ff5a5a;color:#ff8a8a}
@@ -161,7 +166,7 @@
 
   <div class="card">
     <h2>Objects</h2>
-    <p class="hint">What gets thrown. A ticked object is <b>in the mix</b>: a throw picks from the ticked ones at random. A redeem or a bot can also name the objects it throws, ticked or not. An object that <b>splats</b> bursts where it hits and leaves a mark in its own color that runs down and fades (or a picture of your own: <b>its own mark picture</b>); the others bounce off. Click a picture to throw that one.</p>
+    <p class="hint">What gets thrown. A ticked object is <b>in the mix</b>: a throw picks from the ticked ones at random. A redeem or a bot can also name the objects it throws, ticked or not. An object that <b>splats</b> bursts where it hits and leaves a mark in its own color that runs down and fades (or a picture of your own: <b>its own mark picture</b>); the others bounce off. <b>Size</b> makes one object bigger or smaller than the rest (a small coin, a big anvil), and <b>Sound when it hits</b> gives it a Soundboard clip of its own instead of the hit sound further down. Click a picture to throw that one.</p>
     <div id="objs"></div>
     <div id="drop">Drop pictures or GIFs here, or click to pick them (.png with a see-through background looks best)</div>
     <input type="file" id="file" accept=".png,.jpg,.jpeg,.webp,.gif" multiple hidden>
@@ -336,7 +341,7 @@ function fillSound(){
 function loadClips(){
   fetch('/api/list').then(function(r){ return r.json(); }).then(function(d){
     CLIPS = (d.audio || []).concat(d.video || []).map(String);
-    if(CFG) fillSound();
+    if(CFG){ fillSound(); drawObjects(); }
   }).catch(function(){});
 }
 /* the avatars of the Avatars plugin (when it is there) */
@@ -393,9 +398,34 @@ function showObjects(){
       + '<label title="It bursts when it hits and leaves a mark that runs down, instead of bouncing off"><input type="checkbox" class="spl"' + (o.splat ? ' checked' : '') + '> splats</label>'
       + (o.splat_url ? '<span class="mk"><img src="' + esc(o.splat_url) + '" alt=""><button class="link mk-x" title="Go back to the drawn mark">remove its mark picture</button></span>'
                      : '<button class="link mk-add" title="A picture of your own for the mark it leaves (a cream face, an egg yolk...) instead of the drawn blob">its own mark picture...</button>')
-      + '</div></div>';
+      + '</div>'
+      + '<div class="own"><label title="How big this one is next to the others: it multiplies the Size further down">Size <b>' + fmtScale(o.scale) + '</b>'
+      + '<input type="range" class="scl" min="0.2" max="4" step="0.05" value="' + (+o.scale || 1) + '"></label>'
+      + '<label title="A Soundboard clip played when this one hits, instead of the hit sound (or the splat sound) further down">Sound when it hits'
+      + '<select class="snd">' + soundOptions(o.sound) + '</select></label></div>'
+      + '</div>';
   }).join('') || '<p class="hint">No objects yet - add a picture below.</p>';
 }
+function fmtScale(v){ return '×' + (+v || 1).toFixed(2); }
+function soundOptions(cur){
+  var names = (CLIPS || []).slice();
+  if(cur && names.indexOf(cur) < 0) names.unshift(cur);
+  return '<option value="">the usual one</option>' + names.map(function(n){ return '<option value="' + esc(n) + '"' + (n === cur ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('');
+}
+/* a slider being dragged or a list that is open is not redrawn under the hand: the cards are redrawn when it is let go */
+var _objsLate = false;
+function objsBusy(){
+  var a = document.activeElement;
+  return !!(a && a.classList && (a.classList.contains('scl') || a.classList.contains('snd')) && $('objs').contains(a));
+}
+function drawObjects(){
+  if(objsBusy()){ _objsLate = true; return; }
+  _objsLate = false; showObjects();
+}
+$('objs').addEventListener('focusout', function(){ setTimeout(function(){ if(_objsLate) drawObjects(); }, 0); });
+$('objs').addEventListener('input', function(e){
+  if(e.target.classList.contains('scl')) e.target.parentNode.querySelector('b').textContent = fmtScale(e.target.value);
+});
 $('objs').addEventListener('click', function(e){
   var card = e.target.closest('.obj'); if(!card) return;
   var id = card.dataset.id;
@@ -410,6 +440,8 @@ $('objs').addEventListener('change', function(e){
   var path = 'objects/' + encodeURIComponent(e.target.closest('.obj').dataset.id);
   if(e.target.classList.contains('mix')) api('POST', path, {on: e.target.checked});
   else if(e.target.classList.contains('spl')) api('POST', path, {splat: e.target.checked});
+  else if(e.target.classList.contains('scl')) api('POST', path, {scale: +e.target.value}).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
+  else if(e.target.classList.contains('snd')) api('POST', path, {sound: e.target.value}).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
 });
 function upload(files){
   Array.prototype.reduce.call(files, function(chain, f){
@@ -462,7 +494,7 @@ $('api').textContent =
   ORIGIN + '/throw/api/wipe\n' +
   ORIGIN + '/throw/api/stop\n\n' +
   'count 1-60 · items: object names (under each picture) · size, speed, force · from: sides, left, right, top, random\n' +
-  'sound: a Soundboard clip · the whole list: ' + ORIGIN + '/throw/api';
+  'sound: a Soundboard clip (an object with a sound of its own keeps it) · the whole list: ' + ORIGIN + '/throw/api';
 
 function connect(){
   var proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -474,7 +506,7 @@ function connect(){
     var mine = _pending;                              // (what was changed here a moment ago is not overwritten)
     CFG = m.config; for(var k in mine) CFG[k] = mine[k];
     OBJECTS = m.objects; STATUS = m.status;
-    showConfig(); showObjects(); showStatus();
+    showConfig(); drawObjects(); showStatus();
     if(first && CFG.target === 'avatar') loadAvatars();
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };
