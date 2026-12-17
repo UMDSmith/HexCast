@@ -34,7 +34,7 @@ While OBS Link runs, every plugin tab has an **Add to OBS** button next to its O
 - It is one source, named after its address (`/chips/overlay` is **Hexcast chips**), shared by every scene you add it to.
 - If a source with that name is already there, it is reused. If its address is different (another port, another computer), the address is updated.
 - Nothing is ever removed from OBS, and no other source is touched.
-- The Soundboard's own source (and the Games overlay, when Games is installed) is on the OBS Link tab under **Add Hexcast to OBS**.
+- The Soundboard's own source, and the other overlays that fill the screen (Games, Clips, Throw, Discord), are switched on per scene in the list under **Scene layout** on the OBS Link tab, like every other overlay.
 
 Audio is left as OBS sets it. For a source that plays sound (Soundboard, Clips, Music), tick **Control audio via OBS** in its properties in OBS if you want it in the mixer.
 
@@ -48,10 +48,12 @@ An overlay opened with `?scene=Name` always shows that scene's layout and does n
 
 The **Scene layout** card on the OBS Link tab shows every Hexcast overlay piece on one picture of a scene: the Twitch chat and alerts and their backgrounds, the countdown, each ticker, each placed chip, the captions parts, the picture box and the Net Dive badge, each in its plugin's colour.
 
+- **Tick the scenes an overlay is in.** Each overlay in the list under the picture has a tick box per OBS scene. A tick makes its Browser source in that scene (or switches it back on); a tick taken away switches the source off in that scene (the eye in OBS) and removes nothing. A source you added by hand counts too, whatever it is called: it is matched by its address.
+- **The picture shows what is in the scene.** Only the pieces of overlays that are switched on in the picked scene are drawn (on **All scenes**: in any scene). **Also show pieces that are not in this scene** draws the rest, dimmed.
 - **Pick a scene** in the row of tabs. What you set is for that scene only. **All scenes** is the place every scene without its own uses.
 - **Drag a box** to move it, **drag a corner** to resize it. It is saved as you let go, by the plugin that owns it, so the plugin's own tab shows the same place.
 - **Where pieces overlap**, small pieces are drawn above large ones; click a name in the list under the picture to bring that piece to the front.
-- **The list** has, per plugin: **Hide in this scene** for each piece, **Same as all scenes** to drop a scene's own places, **Add to OBS** for its sources, and a link to its tab.
+- **The list** has, per plugin: the scene tick boxes, **Hide in this scene** for each piece, **Same as all scenes** to drop a scene's own places, and a link to its tab. Overlays that fill the screen (Soundboard, Games, Clips, Throw, Discord) are in the list with their tick boxes and nothing to place.
 - **Giveaways and Music** have no free box. They show in the list with their own choices (where, size or width, hide).
 - **A dashed box** is a Twitch chat or alert that still uses its classic position; drag it and it is placed by its box from then on.
 - **Chips with no spot yet** (stacked at the landing spot) are not drawn; place them once on the Chips tab.
@@ -63,7 +65,7 @@ Nothing needs this view. Every plugin keeps its own placement settings on its ow
 ## The tab
 
 - **Connection**: connected or not, the live scene, and the reason when it is not connected.
-- **Add Hexcast to OBS**: the Soundboard's source, with its Add to OBS button.
+- **Scene layout**: which overlay is in which scene, and where its pieces sit (above).
 - **Scenes**: the scenes OBS has, the live one in green. Click one for a picture of it.
 
 Settings are kept in `config/obs_link.json` (`host`, `port`, `password`). The password can be left out of the file: set the environment variable `OBS_WS_PASSWORD` instead. The password is never sent back to a browser.
@@ -79,6 +81,8 @@ POST /obs-link/api/test                         → connect again and ask OBS fo
 GET  /obs-link/api/screenshot.jpg?scene=Talk    → the same picture as a plain image
 GET  /obs-link/api/source?name=Hexcast chips    → which scenes hold that source
 POST /obs-link/api/source  {"name": "Hexcast chips", "url": "http://localhost:4747/chips/overlay", "scenes": ["Talk"]}
+GET  /obs-link/api/scene-sources                → the Browser sources of every scene, and whether each is switched on
+POST /obs-link/api/source/active  {"url": "http://localhost:4747/chips/overlay", "scene": "Talk", "on": true}   (off: switched off there, not removed)
                                                 → make the Browser source and put it in those scenes ("all": every scene; none: the live one)
 ```
 

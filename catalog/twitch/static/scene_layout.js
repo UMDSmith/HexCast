@@ -17,7 +17,7 @@
         ["chat", "events"].forEach(function (scope) {
           var own = scene ? ((cfg.scenes || {})[scene] || {})[scope] : null;
           var e = Object.assign({}, cfg[scope], own || {});
-          var common = { off: !e.box_enabled, own: !!own, canHide: !!scene, hidden: !!e.hidden,
+          var common = { overlay: "/twitch/" + scope, off: !e.box_enabled, own: !!own, canHide: !!scene, hidden: !!e.hidden,
                          note: e.box_enabled ? "" : "classic position, drag its box to place it" };
           items.push(Object.assign({ id: scope, label: NAMES[scope], kind: "box", x: e.box_x, y: e.box_y, w: e.box_w, h: e.box_h }, common));
           if (!e.bg_full) items.push(Object.assign({ id: scope + "-bg", label: NAMES[scope] + " background", kind: "box",

@@ -28,6 +28,7 @@ class FakeOBS:
     def __init__(self):
         self.scene, self.auth, self.conns, self.server, self.port = "Talk", True, 0, None, 0
         self.inputs, self.items, self.transforms, self.canvas = {"Mic": {"kind": "wasapi_input_capture", "settings": {}}}, {}, [], (1920, 1080)
+        self.off = set()                                         # (scene, item id) switched off
 
     async def start(self, port=0):
         self.server = await websockets.serve(self.serve, "127.0.0.1", port)
@@ -81,6 +82,13 @@ class FakeOBS:
             elif t == "GetSceneItemId":
                 res = d["sourceName"] in self.items.get(d["sceneName"], [])
                 out = {"sceneItemId": self.items[d["sceneName"]].index(d["sourceName"]) + 1} if res else {}
+            elif t == "GetSceneItemList":
+                res = d["sceneName"] in SCENES
+                out = {"sceneItems": [{"sourceName": n, "sceneItemId": i + 1, "inputKind": self.inputs[n]["kind"],
+                                       "sceneItemEnabled": (d["sceneName"], i + 1) not in self.off}
+                                      for i, n in enumerate(self.items.get(d["sceneName"], []))]}
+            elif t == "SetSceneItemEnabled":
+                (self.off.discard if d["sceneItemEnabled"] else self.off.add)((d["sceneName"], d["sceneItemId"]))
             elif t == "SetSceneItemTransform":
                 self.transforms.append((d["sceneName"], d["sceneItemTransform"]))
             else:
@@ -401,3 +409,48 @@ def test_every_layout_adapter_has_the_same_shape():
     for pid, a in got.items():
         assert a["tab"].startswith("/") and a["overlays"], pid
         assert {"load", "hide", "reset"} <= set(a["fns"]) and ({"move", "set"} & set(a["fns"])), (pid, a["fns"])
+
+
+def test_an_overlay_is_switched_on_and_off_per_scene(world):
+    """The scene layout's tick boxes: on adds the Browser source to that scene (or switches it back on),
+    off switches it off there. Nothing is removed, and the address may say localhost or 127.0.0.1."""
+    (L,) = start(world, "obs_link")
+    URL = "http://localhost:4747/chips/overlay"
+
+    async def main():
+        obs = FakeOBS()
+        obs.auth = False
+        await obs.start()
+        c = client(world)
+        await c.post("/obs-link/api/config", json={"host": "127.0.0.1", "port": obs.port})
+        assert (await c.post("/obs-link/api/source/active", json={"url": URL})).status_code == 400
+
+        async def there():
+            d = (await c.get("/obs-link/api/scene-sources")).json()
+            assert d["ok"]
+            return {s["name"]: [(x["name"], x["enabled"]) for x in s["sources"]] for s in d["scenes"]}
+
+        assert not any((await there()).values())
+        r = (await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Talk", "on": True, "name": "Hexcast chips"})).json()
+        assert r["ok"] and r["active"] and r["added"] == ["Talk"]
+        assert (await there())["Talk"] == [("Hexcast chips", True)] and (await there())["Gaming"] == []
+        same = "http://127.0.0.1:4747/chips/overlay?scene=Talk"                         # the same overlay, said another way
+        assert (await c.post("/obs-link/api/source/active", json={"url": same, "scene": "Talk", "on": False})).json()["active"] is False
+        assert (await there())["Talk"] == [("Hexcast chips", False)] and obs.items["Talk"] == ["Hexcast chips"]   # off, not removed
+        await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Talk", "on": True, "name": "Another name"})
+        assert (await there())["Talk"] == [("Hexcast chips", True)]                     # switched back on, no second source
+        await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Gaming", "on": True, "name": "Hexcast chips"})
+        assert (await there())["Gaming"] == [("Hexcast chips", True)] and list(obs.inputs).count("Hexcast chips") == 1
+        assert (await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Nope", "on": True})).status_code == 503
+        # a second Hexcast on another port: its own source, the first one's address is not changed
+        r = (await c.post("/obs-link/api/source/active", json={"url": URL.replace("4747", "4799"), "scene": "Talk", "on": True, "name": "Hexcast chips"})).json()
+        assert r["ok"] and r["name"] == "Hexcast chips 4799" and obs.inputs["Hexcast chips"]["settings"]["url"] == URL
+        # the same overlay under the name the streamer gave it in another scene: that source is shared
+        r = (await c.post("/obs-link/api/source/active", json={"url": URL.replace("4747", "4799"), "scene": "Gaming", "on": True, "name": "Whatever"})).json()
+        assert r["name"] == "Hexcast chips 4799" and "Whatever" not in obs.inputs
+        assert L.overlay_key("http://localhost:4747/overlay") != L.overlay_key("http://localhost:4747/games/overlay")
+        assert L.overlay_key("http://localhost:4747/overlay") != L.overlay_key("http://localhost:4748/overlay")
+        await obs.stop()
+        await L.detach()
+
+    asyncio.run(main())

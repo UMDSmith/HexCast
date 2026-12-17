@@ -295,6 +295,70 @@ async def source_add(name: str, url: str, scenes: Any = None, width: int = 1920,
     return {"ok": True, "name": name, "url": url, "added": added, "had": had}
 
 
+def overlay_key(url: str) -> tuple:
+    """What makes two addresses the same overlay: the port and the path. localhost, 127.0.0.1 and the PC's
+    own address are one Hexcast, and ?scene= or ?preview= do not make another overlay."""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(str(url or ""))
+        return (u.port or (443 if u.scheme == "https" else 80), u.path.rstrip("/") or "/")
+    except ValueError:
+        return (0, "")
+
+
+async def scene_sources() -> dict:
+    """The Browser sources of every scene: {scenes: [{name, live, sources: [{name, url, id, enabled}]}]}."""
+    names = await OBSC.scenes()
+    if not names:
+        return {"ok": False, "connected": OBSC.connected, "error": OBSC.last_error or "OBS has no scenes", "scenes": []}
+    live, urls, out = await OBSC.current_scene(), {}, []
+    for sc in names:
+        _, d = await OBSC.req("GetSceneItemList", {"sceneName": sc})
+        found = []
+        for it in d.get("sceneItems") or []:
+            if it.get("inputKind") != "browser_source":
+                continue
+            nm = str(it.get("sourceName") or "")
+            if nm not in urls:
+                _, cur = await OBSC.req("GetInputSettings", {"inputName": nm})
+                urls[nm] = str((cur.get("inputSettings") or {}).get("url") or "")
+            found.append({"name": nm, "url": urls[nm], "id": it.get("sceneItemId"), "enabled": bool(it.get("sceneItemEnabled", True))})
+        out.append({"name": sc, "live": sc == live, "sources": found})
+    OBSC.last_error = ""
+    return {"ok": True, "connected": True, "scenes": out, "error": ""}
+
+
+async def source_active(name: str, url: str, scene: str, on: bool) -> dict:
+    """Show or stop showing the overlay at `url` in one scene. On: the source that is there is switched on (the
+    eye in OBS), or the Browser source is made and added. Off: it is switched off in that scene, never removed."""
+    got = await scene_sources()
+    if not got["ok"]:
+        return {"ok": False, "error": got["error"]}
+    sc = next((s for s in got["scenes"] if s["name"] == scene), None)
+    if sc is None:
+        return {"ok": False, "error": "OBS has no scene with that name"}
+    key = overlay_key(url)
+    mine = [s for s in sc["sources"] if overlay_key(s["url"]) == key]
+    if on and not mine:
+        # the source another scene already has for this overlay is the one to share, whatever it is called;
+        # a source of that name that shows something else (a second Hexcast) is left alone
+        other = next((s for x in got["scenes"] for s in x["sources"] if overlay_key(s["url"]) == key), None)
+        if other:
+            name, url = other["name"], other["url"]
+        else:
+            exists, cur = await OBSC.req("GetInputSettings", {"inputName": name})
+            if exists and overlay_key((cur.get("inputSettings") or {}).get("url")) != key:
+                name = f"{name} {key[0]}"[:120]
+        r = await source_add(name, url, [scene])
+        return {**r, "active": bool(r.get("ok"))}
+    for s in mine:
+        if s["enabled"] != bool(on):
+            ok, _ = await OBSC.req("SetSceneItemEnabled", {"sceneName": scene, "sceneItemId": s["id"], "sceneItemEnabled": bool(on)})
+            if not ok:
+                return {"ok": False, "error": OBSC.last_error or "OBS would not change it"}
+    return {"ok": True, "active": bool(on), "scene": scene}
+
+
 # ---- scene changes, told to the other plugins -------------------------------------
 
 LIVE_SCENE = ""
@@ -439,6 +503,30 @@ async def api_source_add(request: Request):
     except (TypeError, ValueError):
         w, h = 1920, 1080
     r = await source_add(name, url, body.get("scenes"), max(16, min(7680, w)), max(16, min(4320, h)))
+    return JSONResponse(r, status_code=200 if r["ok"] else 503, headers=_NOCACHE)
+
+
+@router.get("/api/scene-sources")
+async def api_scene_sources():
+    """The Browser sources in every OBS scene, and whether each is switched on there."""
+    return JSONResponse(await scene_sources(), headers=_NOCACHE)
+
+
+@router.post("/api/source/active")
+async def api_source_active(request: Request):
+    """{"url": "http://localhost:4747/chips/overlay", "scene": "Talk", "on": true, "name": "Hexcast chips"}.
+    On adds the Browser source to the scene (or switches it back on); off switches it off there."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "error": "send a JSON object"}, status_code=400)
+    url, scene = str(body.get("url") or "").strip(), str(body.get("scene") or "").strip()
+    name = str(body.get("name") or "").strip()[:120] or "Hexcast"
+    if not scene or not url.lower().startswith(("http://", "https://")):
+        return JSONResponse({"ok": False, "error": "url (http...) and scene are needed"}, status_code=400)
+    r = await source_active(name, url, scene, bool(body.get("on")))
     return JSONResponse(r, status_code=200 if r["ok"] else 503, headers=_NOCACHE)
 
 

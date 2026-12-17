@@ -20,7 +20,7 @@ OBS must be version 28 or later. If OBS runs on another computer, put that compu
 
 ## 3. Put the Soundboard in OBS
 
-On the **OBS Link** tab, under **Add Hexcast to OBS**, press **Add to OBS** next to the Soundboard address and press **Add to every scene**. This is the source that plays your clips, and the Twitch alerts and the games use it too.
+On the **OBS Link** tab, under **Scene layout**, find **Soundboard** in the list and tick every scene. This is the source that plays your clips, and the Twitch alerts and the games use it too.
 
 If you want its volume in the OBS mixer, open the source's properties in OBS once and tick **Control audio via OBS**.
 
