@@ -533,7 +533,9 @@ def _procedural_meta(mid: str, folder: Path) -> dict:
         values = manifest.get(key)
         if not isinstance(values, list):
             return []
-        return list(dict.fromkeys(v for v in values[:128] if isinstance(v, str)
+        # Match the number of inputs a single params command can address.
+        limit = 512 if key == "inputs" else 128
+        return list(dict.fromkeys(v for v in values[:limit] if isinstance(v, str)
                                   and re.fullmatch(r"[A-Za-z][A-Za-z0-9_ -]{0,47}", v)
                                   and v not in ("constructor", "prototype")))
 

@@ -116,6 +116,8 @@ A bot's own mouth values win over the lipsync for as long as it holds them (with
 
 ## Procedural avatars
 
+Avatars 1.17.1 reads up to 512 input entries per procedural character. It reads up to 128 motions and 128 expressions separately. A bot can send up to 512 values in one `params` command. Use the avatar's `info` endpoint to check the available names before sending control values.
+
 Avatars 1.15 adds a local renderer for characters drawn by code. The plugin still owns the overlay, positioning, idle tracker, audio analysis and bot commands. The character supplies the artwork, animation logic and a transparent canvas.
 
 ### Install a character

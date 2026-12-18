@@ -81,6 +81,31 @@ def _upload(c, data=None, name="model.zip"):
     return r.json()["model"]
 
 
+def test_procedural_control_limits(av, tmp_path, monkeypatch):
+    from hexcast_core import paths
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    trusted = tmp_path / "avatar_renderers"
+    trusted.mkdir()
+    (trusted / "wide.html").write_text("installed")
+    folder = av.lib.MODELS_DIR / "wide"
+    folder.mkdir()
+    keys = [f"Joint{i}" for i in range(513)]
+    ranges = {key: [-1, 1, 0] for key in keys}
+    (folder / "procedural.json").write_text(json.dumps({
+        "version": 1, "inputs": keys, "ranges": ranges, "motions": keys, "expressions": keys,
+    }))
+    url = "/avatar/api/models/wide"
+    engine = av.get(url + "/engine").json()
+    assert engine["inputs"] == keys[:512]
+    assert list(engine["ranges"]) == keys[:512]
+    av.post("/avatar/api/avatars", json={"name": "main", "model": "wide"}).raise_for_status()
+    base = "/avatar/api/avatars/main"
+    info = av.get(base + "/info").json()
+    assert info["custom_inputs"] == keys[:512]
+    assert len(info["motions"]) == len(info["expressions"]) == 128
+    av.post(base + "/params", json={"values": dict.fromkeys(keys[:512], 0.5)}).raise_for_status()
+
+
 def test_local_procedural_renderer(av, tmp_path, monkeypatch):
     from hexcast_core import paths
     from hexcast_plugins.avatar import runtime
