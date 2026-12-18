@@ -36,6 +36,15 @@ saw it first.
 
 An object can have a size of its own (`scale`: so many times the throw's size - a small coin, a big anvil) and a
 sound of its own for when it hits (`sound`, a Soundboard clip, instead of the two above).
+
+Drop (`/throw/api/drop`, mode=drop): things are let go above the streamer and fall onto them, each at its own pace
+(an object's `fall`: a feather drifts down, a brick drops), land, slide round the streamer's outline and fall past. A
+landing nudges the head - a brick more than a feather - and plays the sound; nothing splats in a drop. The outline is
+VTube Studio's own (`hull`), the spot's circle, or, on a Hexcast avatar, a head-and-shoulders shape the Avatars
+engine makes of the avatar.
+
+Each event (throw, rain, stream, drop, giant) has its own number and its own objects (`<mode>_items`): a call that
+names no objects uses the event's own, and an event with none of its own uses the ticked ones.
 """
 
 from __future__ import annotations
@@ -85,7 +94,8 @@ FROM = ("sides", "left", "right", "top", "random")
 KNOCKS = ("params", "move")
 MAX_THROW = 60                                       # things in one throw
 MAX_RAIN = 150                                       # things in one rain
-MODES = ("throw", "rain", "stream", "giant")
+MODES = ("throw", "rain", "stream", "giant", "drop")
+EVENTS = ("throw", "rain", "stream", "giant", "drop")    # each has its own objects: `<event>_items`
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "target": "spot",           # who gets hit: spot | vts | avatar
@@ -111,12 +121,23 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "splat_sound": "",          # a Soundboard clip for a hit that splats (empty: the hit sound)
     "splat_stay": 3.0,          # seconds a mark stays before it fades: raise it and a barrage piles up
     "scales": {},               # object id -> its own size, as so many times the throw's (the ones that are not 1)
+    "falls": {"feather": 0.25, "heart": 0.6, "rubber-duck": 0.8, "brick": 2.2},   # object id -> how fast it falls in a drop
     "sounds": {},               # object id -> its own Soundboard clip for when it hits (instead of the two above)
     # --- a stream: a jet of things from one side for a few seconds ---
     "stream_count": 60,
     "stream_seconds": 4.0,
     # --- a giant: one big, slow thing with a hard knock ---
     "giant_size": 1.6,
+    # --- a drop: things fall onto the streamer at their own pace, land and slide off ---
+    "drop_count": 12,
+    "drop_seconds": 3.0,        # they are let go over so long
+    "drop_speed": 1.0,          # how fast everything falls (each object's own `falls` on top of it)
+    # --- each event's own objects (empty: the ticked ones) ---
+    "throw_items": [],
+    "rain_items": [],
+    "stream_items": [],
+    "giant_items": [],
+    "drop_items": [],
     # --- bullseye: for a while every thrown thing is aimed loosely, and only the ones that land on the streamer count ---
     "bullseye_seconds": 30,
     "bullseye_spread": 260,     # how far off a thing can land, in stage px (the bigger, the more miss)
@@ -129,9 +150,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
 _RANGES = {"spot_x": (0, 100), "spot_y": (0, 100), "vts_port": (1, 65535), "vts_u": (-1, 2), "vts_v": (-1, 2),
            "count": (1, MAX_THROW), "rain_count": (1, MAX_RAIN), "rain_seconds": (0.2, 60), "spot_radius": (20, 600),
            "splat_stay": (0.5, 600), "stream_count": (1, MAX_RAIN), "stream_seconds": (0.2, 60), "giant_size": (0.2, 4),
+           "drop_count": (1, MAX_RAIN), "drop_seconds": (0.2, 60), "drop_speed": (0.2, 4),
            "bullseye_seconds": (5, 3600), "bullseye_spread": (0, 1200), "interval": (0, 5), "size": (0.03, 4), "speed": (0.2, 4), "force": (0, 3)}
 _CHOICES = {"target": TARGETS, "from": FROM, "vts_knock": KNOCKS}
 SCALE = (0.2, 4.0)                                   # an object's own size, times the throw's
+FALL = (0.1, 4.0)                                    # how fast an object falls in a drop (1 = the drop's speed)
+_PER_RANGE = {"scales": SCALE, "falls": FALL}        # (`sounds` are clip names)
 _HOST = re.compile(r"^[A-Za-z0-9.\-]{1,80}$")
 
 
@@ -161,8 +185,8 @@ def clean_config(cfg: Any) -> dict:
             v = int(v) if isinstance(dv, int) else round(v, 4)
         elif isinstance(dv, list):
             v = [str(x)[:80] for x in v][:500] if isinstance(v, list) else []
-        elif isinstance(dv, dict):                   # per object: `scales` (numbers) and `sounds` (clip names)
-            v = _per_object(v, k == "scales")
+        elif isinstance(dv, dict):                   # per object: `scales`, `falls` (numbers) and `sounds` (clip names)
+            v = _per_object(v, _PER_RANGE.get(k))
         else:
             v = str(v if v is not None else "").strip()[:120]
         if k in _CHOICES and v not in _CHOICES[k]:
@@ -173,11 +197,12 @@ def clean_config(cfg: Any) -> dict:
     return out
 
 
-def _per_object(raw: Any, numbers: bool) -> dict:
-    """{object id: its own size} or {object id: its own sound}, without the ones that say nothing (size 1, no sound)."""
+def _per_object(raw: Any, rng: tuple[float, float] | None) -> dict:
+    """{object id: a number in `rng`} or, with no range, {object id: a clip name} - without the ones that say
+    nothing (1, no sound)."""
     out: dict[str, Any] = {}
     for oid, v in list(raw.items())[:500] if isinstance(raw, dict) else []:
-        v = round(_num(v, *SCALE, 1.0), 3) if numbers else str(v if v is not None else "").strip()[:120]
+        v = round(_num(v, *rng, 1.0), 3) if rng else str(v if v is not None else "").strip()[:120]
         if v and v != 1:
             out[str(oid)[:80]] = v
     return out
@@ -243,20 +268,20 @@ def objects() -> list[dict]:
     the streamer's with a starter's name stands in for it."""
     own, starter = _scan(OBJECTS_DIR), _scan(STARTER_DIR)
     off, splat = set(CONFIG["off"]), set(CONFIG["splat"])
-    scales, sounds = CONFIG["scales"], CONFIG["sounds"]
+    scales, sounds, falls = CONFIG["scales"], CONFIG["sounds"], CONFIG["falls"]
     marks = {oid: f"/throw/splats/{quote(f.name)}?v={int(f.stat().st_mtime)}" for oid, f in _scan(SPLATS_DIR).items()}
     out = []
     for oid, f in sorted(own.items(), key=lambda kv: -kv[1].stat().st_mtime):
         out.append({"id": oid, "name": oid.replace("-", " "), "kind": KINDS[f.suffix.lower()], "starter": False,
                     "url": f"/throw/objects/{quote(f.name)}?v={int(f.stat().st_mtime)}", "on": oid not in off,
                     "splat": oid in splat, "splat_url": marks.get(oid, ""),
-                    "scale": scales.get(oid, 1.0), "sound": sounds.get(oid, "")})
+                    "scale": scales.get(oid, 1.0), "sound": sounds.get(oid, ""), "fall": falls.get(oid, 1.0)})
     for oid, f in starter.items():
         if oid not in own:
             out.append({"id": oid, "name": oid.replace("-", " "), "kind": KINDS[f.suffix.lower()], "starter": True,
                         "url": f"/plugins/throw/static/starter/{quote(f.name)}", "on": oid not in off,
                         "splat": oid in splat, "splat_url": marks.get(oid, ""),
-                        "scale": scales.get(oid, 1.0), "sound": sounds.get(oid, "")})
+                        "scale": scales.get(oid, 1.0), "sound": sounds.get(oid, ""), "fall": falls.get(oid, 1.0)})
     return out
 
 
@@ -381,7 +406,8 @@ def target_msg() -> dict:
     x, y = target_point()
     box = VTS.box if CONFIG["target"] == "vts" else None
     return {"type": "target", "x": round(x, 3), "y": round(y, 3), "r": hit_radius(), "mode": CONFIG["target"], "aim": AIM,
-            "box": [round(v, 3) for v in box] if box else None}
+            "box": [round(v, 3) for v in box] if box else None,
+            "hull": VTS.hull if box else []}            # (what a drop lands on; a spot's is its circle)
 
 
 def status() -> dict:
@@ -419,6 +445,7 @@ def sync_vts() -> None:
 # --------------------------------------------------------------------------
 
 RECENT: dict[str, dict] = {}                         # throw id -> the throw, for the hits its overlay reports
+DROP_NUDGE = 0.4                                     # a landing knocks this much of a hit, times how fast it fell
 HIT_SOUND_GAP = 0.06
 _HEARD: set[tuple[str, int]] = set()
 _last_sound = 0.0
@@ -437,9 +464,9 @@ async def inside(method: str, path: str, body: dict | None = None) -> tuple[int,
     return r.status_code, data if isinstance(data, dict) else {}
 
 
-def pick_things(p: dict) -> list[dict]:
+def pick_things(p: dict, mode: str = "throw") -> list[dict]:
     """The objects a throw picks from: the ones it names (`items`, a list or "pie,tomato"; or `item`), else the
-    ticked ones."""
+    event's own (`<mode>_items`, the ones of them that are still there), else the ticked ones."""
     lib = objects()
     asked = p.get("items") if p.get("items") not in (None, "", []) else p.get("item")
     if asked not in (None, "", []):
@@ -455,6 +482,10 @@ def pick_things(p: dict) -> list[dict]:
                 raise Problem(f"no object {str(a)!r}", 404, objects=[o["id"] for o in lib])
             out.append(o)
         return out
+    by_id = {o["id"]: o for o in lib}
+    own = [by_id[i] for i in CONFIG.get(f"{mode}_items") or [] if i in by_id]
+    if own:
+        return own
     out = [o for o in lib if o["on"]]
     if not out:
         raise Problem("there is nothing to throw: tick an object in the Throw tab, or add a picture", 404)
@@ -477,7 +508,7 @@ def build_throw(p: dict) -> dict:
     mode = str(p.get("mode") or "throw").strip().lower()
     if mode not in MODES:
         raise Problem("mode is one of: " + ", ".join(MODES))
-    things = pick_things(p)
+    things = pick_things(p, mode)
     count = int(_num(p.get("count"), 1, MAX_THROW, c["count"]))
     seconds = _num(p.get("seconds"), 0.2, 60, c["rain_seconds"])
     interval = _num(p.get("interval"), 0, 5, c["interval"])
@@ -497,9 +528,15 @@ def build_throw(p: dict) -> dict:
         size = _num(p.get("size"), 0.03, 4, c["giant_size"])
         speed = _num(p.get("speed"), 0.2, 4, max(0.2, c["speed"] * 0.45))
         force = _num(p.get("force"), 0, 3, min(3.0, max(1.5, c["force"] * 2.5)))
+    elif mode == "drop":                             # let go above the streamer, each falls at its own pace
+        count = int(_num(p.get("count"), 1, MAX_RAIN, c["drop_count"]))
+        seconds = _num(p.get("seconds"), 0.2, 60, c["drop_seconds"])
+        speed = _num(p.get("speed"), 0.2, 4, c["drop_speed"])
+        src = "top"
     return {"id": uuid.uuid4().hex[:8], "target": target, "mode": mode,
             "things": [{"id": o["id"], "url": o["url"], "kind": o["kind"], "splat": o["splat"],
-                        "splat_url": o["splat_url"], "scale": o["scale"], "sound": o["sound"]} for o in things],
+                        "splat_url": o["splat_url"], "scale": o["scale"], "sound": o["sound"], "fall": o["fall"]}
+                       for o in things],
             "count": count, "seconds": seconds, "interval": interval, "size": size, "force": force, "speed": speed,
             "from": src,
             "sound": str(p["sound"] or "").strip()[:120] if "sound" in p else c["sound"],
@@ -568,7 +605,7 @@ async def bull_stop() -> dict:
 def bull_aim(t: dict) -> None:
     """While a round is on, each thing of a throw gets its own miss: how far off the target it lands (stage px,
     anywhere in a disc `spread` wide). The overlay flies it there; inside the streamer's radius it hits."""
-    if not bull_on() or t["mode"] == "rain" or t["target"] == "avatar":
+    if not bull_on() or t["mode"] in ("rain", "drop") or t["target"] == "avatar":
         return
     aims = []
     for _ in range(t["count"]):
@@ -608,8 +645,10 @@ async def throw_at_avatar(t: dict, name: str = "") -> dict:
     name = await avatar_name(name)
     body = {k: t[k] for k in ("count", "interval", "size", "force", "speed", "from", "sound", "flinch")}
     body["things"] = [{"url": x["url"], "kind": x["kind"], "splat": x["splat"], "mark": x["splat_url"],
-                       "scale": x["scale"], "sound": x["sound"]} for x in t["things"]]
+                       "scale": x["scale"], "sound": x["sound"], "fall": x["fall"]} for x in t["things"]]
     body["stay"], body["splat_sound"] = t["stay"], t["splat_sound"]
+    if t["mode"] == "drop":                          # (Avatars 1.17+ drops; an older one throws them instead)
+        body["mode"], body["seconds"] = "drop", t["seconds"]
     code, r = await inside("POST", f"/avatar/api/avatars/{quote(name)}/throw", body)
     if code >= 400:
         why = str(r.get("error") or f"the Avatars plugin answered {code}")
@@ -624,6 +663,9 @@ async def throw(p: dict) -> dict:
     out = {"ok": True, "id": t["id"], "target": t["target"], "mode": t["mode"], "count": t["count"],
            "objects": sorted({x["id"] for x in t["things"]})}
     if t["target"] == "avatar":
+        if t["mode"] == "drop" and t["count"] > MAX_THROW:      # the avatar's overlay takes 60 at most
+            t = {**t, "count": MAX_THROW}
+            out["count"] = MAX_THROW
         if t["mode"] in ("rain", "stream"):          # the avatar's own overlay only knows a throw of 60 at most
             n = min(t["count"], MAX_THROW)
             t = {**t, "count": n, "interval": round(t["seconds"] / n, 3),
@@ -668,9 +710,13 @@ def hit(msg: dict) -> None:
     _HEARD.add(key)
     if len(_HEARD) > 4000:
         _HEARD.clear()
+    thing = next((x for x in t["things"] if x["id"] == str(msg.get("thing") or "")), None)
     if t["target"] == "vts":
         x, y = _num(msg.get("dx"), -1, 1, 0), _num(msg.get("dy"), -1, 1, 0)
-        VTS.knock(x, y, t["force"], t["flinch"])
+        if t["mode"] == "drop":                      # a landing nudges, as hard as the thing falls; no blink
+            VTS.knock(x, y, min(3.0, t["force"] * DROP_NUDGE * (thing["fall"] if thing else 1.0)), False)
+        else:
+            VTS.knock(x, y, t["force"], t["flinch"])
     now = time.time()
     if BULL is not None and t.get("bull") == BULL["id"] and now < BULL["ends_at"] + BULL_LATE:
         BULL["hits"] += 1
@@ -679,8 +725,8 @@ def hit(msg: dict) -> None:
             while len(BULL["by"]) > 500:
                 BULL["by"].pop(min(BULL["by"], key=BULL["by"].get))
         _later(tell_bull())
-    own = next((x["sound"] for x in t["things"] if x["id"] == str(msg.get("thing") or "")), "")
-    sound = own or (t["splat_sound"] if _flag(msg.get("splat")) else "") or t["sound"]
+    own = thing["sound"] if thing else ""
+    sound = own or (t["splat_sound"] if _flag(msg.get("splat")) and t["mode"] != "drop" else "") or t["sound"]
     if sound and now - _last_sound >= HIT_SOUND_GAP:
         _last_sound = now
         _later(_play(sound))
@@ -704,6 +750,9 @@ API_DOC = {
     "GET|POST /throw/api/stream": "a jet of things from one side: count (1-150), seconds, from (left|right) "
                                   "(/throw with mode=stream)",
     "GET|POST /throw/api/giant": "one big, slow thing with a hard knock: item, size, speed, force (/throw with mode=giant)",
+    "GET|POST /throw/api/drop": "things are let go above the streamer, fall at their own pace (each object's `fall`), "
+                                "land, slide round the streamer and fall past: count (1-150), seconds (how long they "
+                                "keep coming), speed, item/items (/throw with mode=drop)",
     "GET|POST /throw/api/bullseye": "start a bullseye round: for `seconds` every thrown thing is aimed loosely "
                                     "(`spread`, stage px) and only the ones that land on the streamer count; send "
                                     "`user` with a throw and the round keeps score by name. The score: /status",
@@ -712,18 +761,21 @@ API_DOC = {
     "POST /throw/api/objects/<id>/splat?name=mark.png": "a picture of its own for the mark this object leaves (the "
                                                         "file is the body); DELETE goes back to the drawn mark",
     "GET|POST /throw/api/stop": "take everything that is in flight off the screen",
-    "GET /throw/api/objects": "the objects: id, name, url, on (in the mix), splat, scale, sound",
+    "GET /throw/api/objects": "the objects: id, name, url, on (in the mix), splat, scale, sound, fall",
     "POST /throw/api/objects?name=pie.png": "add a picture (the file is the request body); the same name replaces it",
     "POST /throw/api/objects/<id>": "{on: true|false} - in the mix or not; {splat: true|false} - bursts on a hit "
                                     "and leaves a mark, or bounces off; {scale: 0.2-4} - its own size, as so many "
                                     "times the throw's (1 = as the others); {sound: \"clip\"} - its own Soundboard "
-                                    "clip for when it hits (\"\" = the usual hit sound)",
+                                    "clip for when it hits (\"\" = the usual hit sound); {fall: 0.1-4} - how fast "
+                                    "it falls in a drop (0.25 a feather, 1 normal, 2.2 a brick)",
     "DELETE /throw/api/objects/<id>": "delete one of your own objects",
     "GET /throw/api/config": "the settings",
     "POST /throw/api/config": "change settings: target, spot_x, spot_y, avatar, count, size, speed, force, interval, "
                               "from, sound, flinch, rain_count, rain_seconds, spot_radius, splat_sound, splat_stay, "
-                              "stream_count, stream_seconds, giant_size, bullseye_seconds, bullseye_spread, vts_host, vts_port, "
-                              "vts_knock (params|move)",
+                              "stream_count, stream_seconds, giant_size, drop_count, drop_seconds, drop_speed, "
+                              "bullseye_seconds, bullseye_spread, vts_host, vts_port, vts_knock (params|move); "
+                              "throw_items, rain_items, stream_items, giant_items, drop_items (each event's own objects, "
+                              "[] = the ticked ones)",
     "GET|POST /throw/api/target": "x, y (percent of the stage): put the target there - the spot, or on a VTube "
                                   "Studio model the point of the model that is there now",
     "GET /throw/api/status": "overlays connected, who gets hit, VTube Studio's state",
@@ -813,6 +865,14 @@ async def api_stream(request: Request):
 async def api_giant(request: Request):
     try:
         return await throw({**await _params(request), "mode": "giant"})
+    except Problem as exc:
+        return _err(exc)
+
+
+@router.api_route("/api/drop", methods=["GET", "POST"])
+async def api_drop(request: Request):
+    try:
+        return await throw({**await _params(request), "mode": "drop"})
     except Problem as exc:
         return _err(exc)
 
@@ -917,6 +977,8 @@ async def api_set_object(oid: str, request: Request):
             change[listed] = ids
     if "scale" in p:                                 # its own size and its own sound: 1 and "" say "as the others"
         change["scales"] = {**CONFIG["scales"], oid: p["scale"]}
+    if "fall" in p:
+        change["falls"] = {**CONFIG["falls"], oid: p["fall"]}
     if "sound" in p:
         change["sounds"] = {**CONFIG["sounds"], oid: p["sound"]}
     CONFIG = save_config({**CONFIG, **change})
@@ -966,7 +1028,9 @@ async def api_remove_object(oid: str):
         CONFIG = save_config({**CONFIG, "off": [x for x in CONFIG["off"] if x != oid],
                               "splat": [x for x in CONFIG["splat"] if x != oid],
                               "scales": {k: v for k, v in CONFIG["scales"].items() if k != oid},
-                              "sounds": {k: v for k, v in CONFIG["sounds"].items() if k != oid}})
+                              "sounds": {k: v for k, v in CONFIG["sounds"].items() if k != oid},
+                              "falls": {k: v for k, v in CONFIG["falls"].items() if k != oid},
+                              **{f"{e}_items": [x for x in CONFIG[f"{e}_items"] if x != oid] for e in EVENTS}})
     await tell_panels()
     return {"ok": True}
 

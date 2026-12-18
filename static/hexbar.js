@@ -176,7 +176,9 @@
           esc(fmtVer(core.latest)) + '</a>';
       }
       out += chip('hb-core', 'Hexcast', fmtVer(core.version), cx, 'Hexcast ' + fmtVer(core.version) +
-        (core.update_available ? ' - version ' + fmtVer(core.latest) + ' is available' : core.latest ? ' (up to date)' : ''));
+        (core.update_available ? ' - version ' + fmtVer(core.latest) + ' is available' :
+         cu.done ? ' - ' + fmtVer(cu.version) + ' is installed and starts the next time Hexcast starts' :
+         core.latest ? ' (up to date)' : ''));
     }
     if (versEl.innerHTML !== out) versEl.innerHTML = out;
   }

@@ -18,6 +18,10 @@ modules are not changed: their own "Update to ..." buttons appear as usual.
 A git checkout is updated with git itself instead (pull_checkout below): the same button runs a
 fast-forward-only `git pull`, and refuses - changing nothing - when the checkout has changes of
 its own. A Docker container (rebuild the image) is refused.
+
+When the files are already the newest version and only the running program is older (a `git pull`
+or a commit made while Hexcast ran, a ZIP unpacked over it), there is nothing to update: the top
+bar asks for the restart instead (hexcast.py, _core_state).
 """
 
 from __future__ import annotations
@@ -205,7 +209,10 @@ def _last_line(r: subprocess.CompletedProcess) -> str:
     return lines[-1][:300] if lines else "git gave no reason"
 
 
-def _version(root: Path) -> str:
+def version_on_disk(root: Path) -> str:
+    """The version this copy's files are ("" when VERSION cannot be read). It can be newer than the
+    running program's: after the update button, a `git pull` or a ZIP unpacked over the folder, the
+    new files wait for the next start."""
     try:
         return (root / "VERSION").read_text(encoding="utf-8").strip()
     except OSError:
@@ -217,7 +224,7 @@ def pull_checkout(root: Path, log=lambda line: None) -> dict:
     checkout already follows. Nothing is changed when the checkout has edits of its own, or when
     its history and the published one have gone different ways."""
     root = Path(root)
-    before = _version(root)
+    before = version_on_disk(root)
     r = _git(root, "status", "--porcelain", "--untracked-files=no")
     if r.returncode:
         raise InstallError(f"git could not read this checkout: {_last_line(r)}")
@@ -230,7 +237,7 @@ def pull_checkout(root: Path, log=lambda line: None) -> dict:
     r = _git(root, "pull", "--ff-only")
     if r.returncode:
         raise InstallError(f"git pull did not work: {_last_line(r)}")
-    version = _version(root)
+    version = version_on_disk(root)
     if not version or len(version) > 40:
         raise InstallError("the checkout has no usable VERSION after git pull")
     if version == before:

@@ -2266,6 +2266,33 @@
      gravity. Everything random about it comes from the throw's seed, so every page that draws the avatar draws the same throw.
      Drawn in stage space, just over the avatar. */
   var SHOT_SPEED = 1700, SHOT_GRAVITY = 3000;                // stage px / s, px / s2
+  var DROP_SPEED = 420, DROP_NUDGE = 0.4;                    // a dropped thing at fall 1: stage px / s; a landing's knock
+
+  /* what a dropped thing lands on: the avatar's head and shoulders - a convex shape made from its bounds (the head where a
+     throw aims, `_throwPoint`), in stage px, in order round it. Worked out once a frame. */
+  function hullOf(pts) {                                     // (Andrew's monotone chain)
+    pts = pts.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    var cross = function (o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); };
+    var lo = [], up = [], i;
+    for (i = 0; i < pts.length; i++) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pts[i]) <= 0) lo.pop(); lo.push(pts[i]); }
+    for (i = pts.length - 1; i >= 0; i--) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], pts[i]) <= 0) up.pop(); up.push(pts[i]); }
+    return lo.slice(0, -1).concat(up.slice(0, -1));
+  }
+  function touchOf(px, py, poly) {                           // how far from the outline (below 0: inside), and the way out
+    var best = Infinity, qx = px, qy = py, inside = false, n = poly.length;
+    for (var i = 0, j = n - 1; i < n; j = i++) {
+      var ax = poly[j][0], ay = poly[j][1], bx = poly[i][0], by = poly[i][1];
+      if ((ay > py) !== (by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax) inside = !inside;
+      var ex = bx - ax, ey = by - ay, u = clamp(((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey || 1), 0, 1);
+      var cx = ax + ex * u, cy = ay + ey * u, d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+      if (d2 < best) { best = d2; qx = cx; qy = cy; }
+    }
+    var d = Math.sqrt(best);
+    if (d < 1e-6) return { d: 0, nx: 0, ny: -1 };
+    var nx = (px - qx) / d, ny = (py - qy) / d;
+    return inside ? { d: -d, nx: -nx, ny: -ny } : { d: d, nx: nx, ny: ny };
+  }
+  HA.hullOf = hullOf; HA.touchOf = touchOf;
 
   function Shot(av, c, i, item, t0) {
     this.av = av; this.c = c; this.i = i; this.item = item; this.t0 = t0;
@@ -2281,6 +2308,14 @@
     this.spin = (r(5) * 2 - 1) * 9;                           // rad / s
     var own = c.things && c.things[item];                     // (a thing by URL can have a size of its own: `scale`)
     this.h = H * 0.25 * (c.size || 0.4) * ((own && own.scale) || 1);   // (size 1 = a quarter of the stage's height, like an item)
+    if (c.mode === 'drop') {                                  // its own pace; a light thing sways and flutters
+      this.fall = (own && own.fall) || 1;
+      this.vt = DROP_SPEED * (c.speed || 1) * this.fall;
+      this.rr = this.h * 0.36;
+      this.sway = 120 * clamp(1 - this.fall, 0, 1);
+      this.freq = 0.45 + 0.35 * r(7); this.phase = r(8) * Math.PI * 2;
+      this.lean = r(9) < 0.5 ? -1 : 1;
+    }
     this.pos = { x: 0, y: 0 }; this.vel = { x: 0, y: 0 }; this.from = null;
     this.node = new PIXI.Container();
     this.node.visible = false;
@@ -2308,6 +2343,7 @@
     if (!this.ready) { if (this.t0 < now) this.t0 = now; return; }      // (a picture still loading is thrown when it is there)
     if (now < this.t0) return;
     var av = this.av, n = this.node;
+    if (this.c.mode === 'drop') { this._dropTick(dt, now); return; }
     if (this.state === 'wait') {
       var pad = this.h;
       this.from = this.side === 'top' ? { x: W * (0.12 + 0.76 * this.r2), y: -pad }
@@ -2355,6 +2391,58 @@
     n.position.set(this.pos.x, this.pos.y);
   };
 
+  /* a dropped thing: let go above the avatar, it falls at its own pace; on the head and shoulders it slides round (the part of
+     its speed that goes into them is taken away, a push downhill is added) and falls past. The landing knocks the head a
+     little - a brick more than a feather - and says `throw_hit`. */
+  Shot.prototype._dropTick = function (dt, now) {
+    var av = this.av, n = this.node, poly = av._dropShape(now);
+    if (this.state === 'wait') {
+      var l = W * 0.4, rt = W * 0.6;
+      if (poly) { l = Infinity; rt = -Infinity; for (var k = 0; k < poly.length; k++) { l = Math.min(l, poly[k][0]); rt = Math.max(rt, poly[k][0]); } }
+      var span = Math.max(240, (rt - l) * 1.1);
+      this.pos.x = clamp((l + rt) / 2 + (this.r2 - 0.5) * span, 30, W - 30); this.pos.y = -this.h;
+      this.vel.x = 0; this.vel.y = this.vt * 0.3;
+      this.state = 'drop'; this.tDrop = now; this.touching = false;
+      n.visible = true;
+    }
+    var age = now - this.tDrop, vt = this.vt;
+    if (!this.touching) {                                      // in the air: a light thing sways; a heavy one keeps going
+      var want = this.sway * Math.sin(age * this.freq * Math.PI * 2 + this.phase);
+      this.vel.x += (want - this.vel.x) * Math.min(1, dt * (0.4 + 2.2 * clamp(1 - this.fall, 0, 1)));
+    }
+    if (this.vel.y < vt) this.vel.y = Math.min(vt, this.vel.y + vt * 2.4 * dt);
+    else this.vel.y += (vt - this.vel.y) * Math.min(1, dt * 3);
+    this.pos.x += this.vel.x * dt; this.pos.y += this.vel.y * dt;
+    var c = poly ? touchOf(this.pos.x, this.pos.y, poly) : { d: Infinity };
+    this.touching = c.d < this.rr;
+    if (this.touching) {
+      this.pos.x += c.nx * (this.rr - c.d); this.pos.y += c.ny * (this.rr - c.d);
+      var vn = this.vel.x * c.nx + this.vel.y * c.ny;
+      if (!this.landed) {                                      // the landing is the hit
+        this.landed = true;
+        var v = Math.hypot(this.vel.x, this.vel.y) || 1;
+        av._knock(this.vel.x / v, this.vel.y / v, Math.min(3, (this.c.force == null ? 1 : this.c.force) * DROP_NUDGE * this.fall), false, now);
+        av.stage.emit('event', { event: 'throw_hit', avatar: av.name, id: this.c.id, n: this.i, item: this.item, splat: false,
+                                 sound: (this.meta && this.meta.sound) || this.c.sound || '' });
+      }
+      if (vn < 0) { this.vel.x -= vn * c.nx; this.vel.y -= vn * c.ny; }
+      var tx = -c.ny, ty = c.nx;                               // along the outline, downhill
+      if (ty < 0) { tx = -tx; ty = -ty; }
+      if (Math.abs(c.nx) < 0.05) { tx = this.lean; ty = 0; }  // on the very top: off its own side
+      if (c.ny < 0.3) {                                        // on top of it (under it, it just falls away)
+        var a = vt * 3 * (Math.max(ty, 0) + 0.2);
+        this.vel.x += tx * a * dt; this.vel.y += ty * a * dt;
+      }
+      var sp = Math.hypot(this.vel.x, this.vel.y), cap = vt * 1.25;
+      if (sp > cap) { this.vel.x *= cap / sp; this.vel.y *= cap / sp; }
+      n.rotation += (this.vel.x * tx + this.vel.y * ty) / Math.max(12, this.rr) * dt * 0.8;
+    } else if (this.sway > 30) n.rotation = 0.5 * (this.vel.x / this.sway);
+    else n.rotation += this.spin * 0.25 * dt;
+    if (age > 40) n.alpha = clamp(1 - (age - 40) / 1.5, 0, 1);
+    if (this.pos.y > H + this.h * 2 || this.pos.x < -this.h * 2 || this.pos.x > W + this.h * 2 || age > 41.5) { this.destroy(); return; }
+    n.position.set(this.pos.x, this.pos.y);
+  };
+
   Shot.prototype.destroy = function () {
     this.dead = true;
     try { this.node.destroy({ children: true }); } catch (e) {}
@@ -2368,10 +2456,30 @@
     var lib = this.stage.items || {}, own = c.things || {};         // (`things`: pictures by URL, not of the item library)
     var ids = (c.items || []).filter(function (id) { var m = own[id] || lib[id]; return m && m.ok && m.kind !== 'live2d'; });
     if (!ids.length) return;
-    var n = clamp(c.count || 1, 1, 60), now = nowSec();
+    var n = clamp(c.count || 1, 1, 60), now = nowSec(), drop = c.mode === 'drop';
     for (var i = 0; i < n && this.shots.length < 200; i++) {
-      this.shots.push(new Shot(this, c, i, ids[Math.floor(hash((c.seed || 1) + 17, i) * ids.length) % ids.length], now + i * (c.interval || 0)));
+      this.shots.push(new Shot(this, c, i, ids[Math.floor(hash((c.seed || 1) + 17, i) * ids.length) % ids.length],
+                               now + (drop ? hash((c.seed || 1) + 29, i) * (c.seconds || 3) : i * (c.interval || 0))));
     }
+  };
+
+  /* the avatar's head and shoulders, for a drop: the head is a circle where a throw aims, the shoulders and the body go
+     down to the bottom of its bounds; the convex hull of that. null while it has no size. */
+  Avatar.prototype._dropShape = function (now) {
+    if (this._dropAt === now) return this._dropPoly;
+    var b = null, poly = null;
+    try { b = this.model ? this.model.getBounds() : null; } catch (e) {}
+    if (b && b.width > 0 && b.height > 0) {
+      var s = this.stage.scale || 1, r = this.stage.root.position;
+      var x0 = (b.x - r.x) / s, y0 = (b.y - r.y) / s, w = b.width / s, h = b.height / s;
+      var hx = x0 + w / 2, hy = y0 + h * 0.22, hr = Math.min(w * 0.3, h * 0.17), pts = [];
+      for (var k = 0; k <= 12; k++) { var a = Math.PI + k / 12 * Math.PI; pts.push([hx + Math.cos(a) * hr, hy + Math.sin(a) * hr]); }
+      pts.push([hx - hr, hy + hr * 0.6], [hx + hr, hy + hr * 0.6]);
+      pts.push([hx - w * 0.36, hy + h * 0.24], [hx + w * 0.36, hy + h * 0.24], [hx - w * 0.4, y0 + h], [hx + w * 0.4, y0 + h]);
+      poly = hullOf(pts);
+    }
+    this._dropAt = now; this._dropPoly = poly;
+    return poly;
   };
 
   Avatar.prototype._shotsTick = function (dt, now) {

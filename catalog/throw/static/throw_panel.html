@@ -92,6 +92,34 @@
   #drop{margin-top:14px;border:2px dashed var(--line);border-radius:10px;padding:18px;text-align:center;color:var(--dim);font-size:14px;cursor:pointer}
   #drop.over{border-color:var(--accent);color:var(--ink)}
   .val{font:12px var(--mono);color:var(--ink);float:right;text-transform:none;letter-spacing:0}
+
+  /* one row per event: what it is, its own numbers, its own objects, its button */
+  .evs{display:flex;flex-direction:column;gap:8px}
+  .ev{display:grid;grid-template-columns:minmax(190px,1.4fr) 112px 112px minmax(170px,1fr) 150px;gap:12px;align-items:center;
+      border:1px solid var(--line);border-radius:10px;background:#0d0d13;padding:10px 12px}
+  .ev .nm b{display:block;font-size:15px}
+  .ev .nm span{display:block;color:var(--dim);font-size:12.5px;line-height:1.35;margin-top:1px}
+  .ev label.n{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  .ev label.n input{padding:6px 8px;font-size:14px}
+  .ev .none{color:var(--dim);font-size:12px}
+  .ev button.go{width:100%}
+  @media (max-width:900px){ .ev{grid-template-columns:1fr 1fr} .ev .nm{grid-column:1/-1} }
+  details.pick{position:relative}
+  details.pick summary{list-style:none;cursor:pointer;background:#08080c;border:1px solid var(--line);border-radius:8px;
+                       padding:7px 10px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  details.pick summary::-webkit-details-marker{display:none}
+  details.pick summary::after{content:' \25BE';color:var(--dim)}
+  details.pick summary small{display:block;font-size:11px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+  details.pick[open] summary{border-color:var(--accent)}
+  .pick-box{position:absolute;z-index:15;top:calc(100% + 6px);left:0;width:330px;background:var(--panel);border:1px solid var(--accent);
+            border-radius:10px;padding:10px;box-shadow:0 12px 30px rgba(0,0,0,.6)}
+  .pick-box p{margin:0 0 8px;color:var(--dim);font-size:12.5px}
+  .pick-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-height:260px;overflow:auto}
+  .pk{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:4px;cursor:pointer;color:var(--dim);font:11px inherit;text-align:center}
+  .pk img{display:block;width:100%;height:42px;object-fit:contain;margin-bottom:2px}
+  .pk span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pk.on{border-color:var(--accent);background:#1a1426;color:var(--ink)}
+  .pick-box .row{margin-top:8px}
   pre.api{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:12px;
           font:12.5px/1.55 var(--mono);color:#cfd3ff;overflow:auto;white-space:pre}
 </style></head>
@@ -101,15 +129,9 @@
 <main>
   <div class="card">
     <h2>Throw</h2>
-    <p class="hint">Things fly in from off screen, hit you and drop away. Try it here; on stream a bot calls the address at the bottom of this page, or <a href="/redeems" style="color:var(--accent)">Bot-Free Redeems</a> throws from a channel point redeem, a <b>!command</b> or bits.</p>
-    <div class="row" style="margin-top:0">
-      <button class="act" data-n="1">Throw one</button>
-      <button class="sec" data-n="10">Throw 10</button>
-      <button class="sec" data-n="40">Throw 40</button>
-      <button class="sec" id="btn-rain" title="Things fall from above all over the screen; the ones that land on you hit">Make it rain</button>
-      <button class="sec" id="btn-stream" title="A jet of things from one side for a few seconds">Stream</button>
-      <button class="sec" id="btn-giant" title="One big, slow thing with a hard knock">Giant</button>
-      <button class="sec" id="btn-bull" title="A round in which thrown things are aimed loosely: only the ones that land on you count, and the score is kept on screen">Start bullseye</button>
+    <p class="hint">Each row is one way to throw things at you, with its own number and its own objects. Set them and press the row's button to try it. What a row is set to is also what a redeem or a bot gets when it does not say otherwise. On stream a bot calls the address at the bottom of this page, or <a href="/redeems" style="color:var(--accent)">Bot-Free Redeems</a> throws from a channel point redeem, a <b>!command</b> or bits.</p>
+    <div class="evs" id="evs"></div>
+    <div class="row">
       <button class="sec" id="btn-wipe" title="Wipe the splat marks off; things in flight keep flying">Wipe the marks</button>
       <button class="sec" id="btn-stop">Clear the screen</button>
       <span style="flex:1"></span>
@@ -166,7 +188,7 @@
 
   <div class="card">
     <h2>Objects</h2>
-    <p class="hint">What gets thrown. A ticked object is <b>in the mix</b>: a throw picks from the ticked ones at random. A redeem or a bot can also name the objects it throws, ticked or not. An object that <b>splats</b> bursts where it hits and leaves a mark in its own color that runs down and fades (or a picture of your own: <b>its own mark picture</b>); the others bounce off. <b>Size</b> makes one object bigger or smaller than the rest (a small coin, a big anvil), and <b>Sound when it hits</b> gives it a Soundboard clip of its own instead of the hit sound further down. Click a picture to throw that one.</p>
+    <p class="hint">What gets thrown. A ticked object is <b>in the mix</b>: a throw that has no objects of its own (the <b>Objects</b> list on each row at the top) picks from the ticked ones at random. A redeem or a bot can also name the objects it throws, ticked or not. An object that <b>splats</b> bursts where it hits and leaves a mark in its own color that runs down and fades (or a picture of your own: <b>its own mark picture</b>); the others bounce off. <b>Size</b> makes one object bigger or smaller than the rest (a small coin, a big anvil), and <b>Sound when it hits</b> gives it a Soundboard clip of its own instead of the hit sound further down. <b>Falls</b> is how fast it comes down in a Drop: slowly for a feather, fast for a brick. Click a picture to throw that one.</p>
     <div id="objs"></div>
     <div id="drop">Drop pictures or GIFs here, or click to pick them (.png with a see-through background looks best)</div>
     <input type="file" id="file" accept=".png,.jpg,.jpeg,.webp,.gif" multiple hidden>
@@ -175,9 +197,8 @@
 
   <div class="card">
     <h2>How they fly</h2>
-    <p class="hint">What a throw uses when the call says nothing else. Saved as you change it.</p>
+    <p class="hint">What every throw uses when the call says nothing else (how many, and which objects, are on each row at the top). Saved as you change it.</p>
     <div class="grid">
-      <label class="f">How many at once<span class="val" id="v-count"></span><input type="range" id="count" min="1" max="60" step="1"></label>
       <label class="f">Size<span class="val" id="v-size"></span><input type="range" id="size" min="0.1" max="1.5" step="0.05"></label>
       <label class="f">Speed<span class="val" id="v-speed"></span><input type="range" id="speed" min="0.3" max="3" step="0.1"></label>
       <label class="f">How hard a hit knocks<span class="val" id="v-force"></span><input type="range" id="force" min="0" max="3" step="0.1"></label>
@@ -188,12 +209,11 @@
       </select></label>
       <label class="f">Sound at each hit<select id="sound"></select></label>
     </div>
-    <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Make it rain</h2>
-    <p class="hint">Things fall from above all over the screen. The ones that land on you hit (and knock, splat and sound like any other); the rest fall past. Size, speed and the knock are the ones above.</p>
+    <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Rain and drop</h2>
+    <p class="hint">Rain: what lands on you hits (knocks, splats and sounds like any other); the rest falls past. Drop: things fall on you, land, slide round you and fall past; a landing nudges you a little - a brick more than a feather - and plays the sound. How fast each object falls is its <b>Falls</b> under its picture; <b>How fast things fall</b> here speeds all of them up or slows all of them down.</p>
     <div class="grid">
-      <label class="f">How many fall<span class="val" id="v-rain_count"></span><input type="range" id="rain_count" min="1" max="150" step="1"></label>
-      <label class="f">For how long<span class="val" id="v-rain_seconds"></span><input type="range" id="rain_seconds" min="0.5" max="30" step="0.5"></label>
-      <label class="f" id="f-radius">How big you are<span class="val" id="v-spot_radius"></span><input type="range" id="spot_radius" min="30" max="450" step="5"></label>
+      <label class="f">Drop: how fast things fall<span class="val" id="v-drop_speed"></span><input type="range" id="drop_speed" min="0.3" max="3" step="0.1"></label>
+      <label class="f" id="f-radius" title="On a spot: what rain can hit, what a drop lands on and how big the bullseye rings are">How big you are<span class="val" id="v-spot_radius"></span><input type="range" id="spot_radius" min="30" max="450" step="5"></label>
     </div>
     <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Splats</h2>
     <p class="hint">Raise how long a mark stays and a barrage piles up on you; <b>Wipe the marks</b> at the top cleans you off.</p>
@@ -201,17 +221,9 @@
       <label class="f">A mark stays for<span class="val" id="v-splat_stay"></span><input type="range" id="splat_stay" min="1" max="120" step="1"></label>
       <label class="f">Sound of a splat<select id="splat_sound"></select></label>
     </div>
-    <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Stream and giant</h2>
-    <p class="hint">A stream is a jet of things from one side. A giant is one big, slow thing that knocks hard (and shakes the screen).</p>
-    <div class="grid">
-      <label class="f">Stream: how many<span class="val" id="v-stream_count"></span><input type="range" id="stream_count" min="5" max="150" step="1"></label>
-      <label class="f">Stream: for how long<span class="val" id="v-stream_seconds"></span><input type="range" id="stream_seconds" min="0.5" max="20" step="0.5"></label>
-      <label class="f">Giant: size<span class="val" id="v-giant_size"></span><input type="range" id="giant_size" min="0.8" max="4" step="0.1"></label>
-    </div>
     <h2 style="font-size:12px;color:var(--dim);margin:18px 0 4px">Bullseye</h2>
-    <p class="hint">A round with rings on you and a score on screen. While it runs, things thrown at you are aimed loosely and only the ones that land on you count (rain is not part of it). Throws from chat are scored by name. How big the rings are is how big you are: your model, or <b>How big you are</b> for a spot.</p>
+    <p class="hint">While a round runs, things thrown at you are aimed loosely and only the ones that land on you count (rain and drops are not part of it). Throws from chat are scored by name. How big the rings are is how big you are: your model, or <b>How big you are</b> for a spot.</p>
     <div class="grid">
-      <label class="f">A round lasts<span class="val" id="v-bullseye_seconds"></span><input type="range" id="bullseye_seconds" min="10" max="300" step="5"></label>
       <label class="f">How wild the aim is<span class="val" id="v-bullseye_spread"></span><input type="range" id="bullseye_spread" min="0" max="900" step="10"></label>
     </div>
     <div class="row">
@@ -232,8 +244,7 @@
 <script>
 var $ = function(id){ return document.getElementById(id); };
 var CFG = null, OBJECTS = [], STATUS = null, ORIGIN = location.origin;
-var NUMS = ['count', 'size', 'speed', 'force', 'interval', 'rain_count', 'rain_seconds', 'spot_radius', 'splat_stay',
-            'stream_count', 'stream_seconds', 'giant_size', 'bullseye_seconds', 'bullseye_spread'];
+var NUMS = ['size', 'speed', 'force', 'interval', 'spot_radius', 'splat_stay', 'drop_speed', 'bullseye_spread'];
 var _toastT = 0;
 function toast(msg){
   var t = $('toast'); t.textContent = msg; t.classList.add('up');
@@ -258,14 +269,91 @@ function throwNow(q){
     else if(r.note) toast(r.note);
   });
 }
-Array.prototype.forEach.call(document.querySelectorAll('button[data-n]'), function(b){
-  b.onclick = function(){ throwNow({count: +b.dataset.n}); };
-});
-$('btn-rain').onclick = function(){ api('POST', 'rain', {}).then(function(r){ if(!r.ok) toast(r.error || 'That did not work'); else if(r.note) toast(r.note); }); };
 function said(r){ if(!r.ok) toast(r.error || 'That did not work'); else if(r.note) toast(r.note); }
-$('btn-stream').onclick = function(){ api('POST', 'stream', {}).then(said); };
-$('btn-giant').onclick = function(){ api('POST', 'giant', {}).then(said); };
-$('btn-bull').onclick = function(){ api('POST', STATUS && STATUS.bullseye && STATUS.bullseye.on ? 'bullseye/stop' : 'bullseye', {}).then(said); };
+
+/* ---- the events: one row each, with its own number (and how long, or how big), its own objects and its button.
+   The button sends what the row shows, so a try is always what you see. */
+var EVENTS = [
+  {id: 'throw', name: 'Throw', what: 'Each one flies at you and hits.', n: 'count', max: 60, go: 'Throw'},
+  {id: 'rain', name: 'Rain', what: 'They fall all over the screen; the ones that land on you hit.', n: 'rain_count', max: 150,
+   s: 'rain_seconds', sLabel: 'For (s)', sMax: 30, go: 'Make it rain'},
+  {id: 'stream', name: 'Stream', what: 'A jet from one side.', n: 'stream_count', max: 150, s: 'stream_seconds', sLabel: 'For (s)', sMax: 20, go: 'Stream'},
+  {id: 'drop', name: 'Drop', what: 'They fall on you, each at its own pace (Falls, under each picture), land and slide off.',
+   n: 'drop_count', max: 150, s: 'drop_seconds', sLabel: 'Over (s)', sMax: 30, go: 'Drop'},
+  {id: 'giant', name: 'Giant', what: 'One big, slow one that knocks hard and shakes the screen.', s: 'giant_size', sLabel: 'Size (×)', sMin: 0.8, sMax: 4, sStep: 0.1, go: 'Giant'},
+  {id: 'bullseye', name: 'Bullseye', what: 'A round: throws are aimed loosely, and only what lands on you counts.', s: 'bullseye_seconds', sLabel: 'Lasts (s)', sMin: 10, sMax: 300, sStep: 5,
+   noItems: true, go: 'Start bullseye'}
+];
+function evRow(e){
+  return '<div class="ev" data-ev="' + e.id + '"><div class="nm"><b>' + e.name + '</b><span>' + e.what + '</span></div>'
+    + (e.n ? '<label class="n">How many<input type="number" class="ev-n" data-k="' + e.n + '" min="1" max="' + e.max + '" step="1"></label>'
+           : '<span class="none">' + (e.id === 'giant' ? 'one' : '') + '</span>')
+    + (e.s ? '<label class="n">' + e.sLabel + '<input type="number" class="ev-s" data-k="' + e.s + '" min="' + (e.sMin || 0.5) + '" max="' + e.sMax + '" step="' + (e.sStep || 0.5) + '"></label>'
+           : '<span></span>')
+    + (e.noItems ? '<span class="none">what is thrown at you while it runs</span>'
+                 : '<details class="pick" data-ev="' + e.id + '"><summary></summary><div class="pick-box"><p>Which objects this one uses. None picked: the ones ticked <b>in the mix</b> under Objects.</p>'
+                   + '<div class="pick-grid"></div><div class="row"><button class="sec pk-mix">Use the mix</button><button class="sec pk-done">Done</button></div></div></details>')
+    + '<button class="act go"' + (e.id === 'bullseye' ? ' id="btn-bull"' : '') + '>' + e.go + '</button></div>';
+}
+$('evs').innerHTML = EVENTS.map(evRow).join('');
+function evOf(id){ return EVENTS.filter(function(e){ return e.id === id; })[0]; }
+function evItems(id){ return (CFG && CFG[id + '_items']) || []; }
+function showEvents(){
+  if(!CFG) return;
+  Array.prototype.forEach.call(document.querySelectorAll('#evs input[data-k]'), function(inp){
+    if(document.activeElement !== inp) inp.value = CFG[inp.dataset.k];
+  });
+  var names = {}; OBJECTS.forEach(function(o){ names[o.id] = o; });
+  Array.prototype.forEach.call(document.querySelectorAll('#evs details.pick'), function(d){
+    var ids = evItems(d.dataset.ev).filter(function(i){ return names[i]; });
+    d.querySelector('summary').innerHTML = '<small>Objects</small>' + (ids.length
+      ? esc(ids.slice(0, 2).map(function(i){ return names[i].name; }).join(', ') + (ids.length > 2 ? ' +' + (ids.length - 2) : ''))
+      : 'the mix');
+    d.querySelector('.pick-grid').innerHTML = OBJECTS.map(function(o){
+      return '<button class="pk' + (ids.indexOf(o.id) >= 0 ? ' on' : '') + '" data-id="' + esc(o.id) + '" title="' + esc(o.name) + '"><img src="' + esc(o.url) + '" alt=""><span>' + esc(o.name) + '</span></button>';
+    }).join('');
+  });
+}
+function evValue(inp){
+  var v = +inp.value, lo = +inp.min, hi = +inp.max;
+  if(!isFinite(v) || inp.value === '') v = CFG[inp.dataset.k];
+  v = Math.max(lo, Math.min(hi, v));
+  if(inp.step === '1') v = Math.round(v);
+  inp.value = v;
+  return v;
+}
+$('evs').addEventListener('change', function(e){
+  var inp = e.target;
+  if(!inp.dataset || !inp.dataset.k) return;
+  var part = {}; part[inp.dataset.k] = evValue(inp); save(part, true);
+});
+$('evs').addEventListener('click', function(e){
+  var row = e.target.closest('.ev'); if(!row) return;
+  var ev = row.dataset.ev, pk = e.target.closest('.pk');
+  if(pk){                                                       // pick or unpick an object for this event
+    e.preventDefault();
+    var ids = evItems(ev).slice(), at = ids.indexOf(pk.dataset.id);
+    if(at >= 0) ids.splice(at, 1); else ids.push(pk.dataset.id);
+    var part = {}; part[ev + '_items'] = ids; save(part, true); showEvents();
+    return;
+  }
+  if(e.target.classList.contains('pk-mix')){ var p2 = {}; p2[ev + '_items'] = []; save(p2, true); showEvents(); return; }
+  if(e.target.classList.contains('pk-done')){ row.querySelector('details').open = false; return; }
+  if(!e.target.classList.contains('go')) return;
+  if(ev === 'bullseye'){
+    var on = STATUS && STATUS.bullseye && STATUS.bullseye.on;
+    api('POST', on ? 'bullseye/stop' : 'bullseye', on ? {} : {seconds: evValue(row.querySelector('.ev-s'))}).then(said);
+    return;
+  }
+  var q = {}, n = row.querySelector('.ev-n'), s = row.querySelector('.ev-s'), ids = evItems(ev);
+  if(n) q.count = evValue(n);
+  if(s) q[ev === 'giant' ? 'size' : 'seconds'] = evValue(s);
+  if(ids.length) q.items = ids;
+  api('POST', ev, q).then(said);
+});
+document.addEventListener('click', function(e){                 // a click anywhere else closes an open picker
+  Array.prototype.forEach.call(document.querySelectorAll('#evs details.pick[open]'), function(d){ if(!d.contains(e.target)) d.open = false; });
+});
 $('btn-wipe').onclick = function(){ api('POST', 'wipe'); };
 $('btn-stop').onclick = function(){ api('POST', 'stop'); };
 
@@ -280,9 +368,7 @@ function save(part, now){
   }, now ? 0 : 250);
 }
 function fmt(k, v){
-  if(k === 'count' || k === 'rain_count' || k === 'stream_count') return String(v);
-  if(k === 'rain_seconds' || k === 'stream_seconds') return (+v).toFixed(1) + ' s';
-  if(k === 'splat_stay' || k === 'bullseye_seconds') return Math.round(v) + ' s';
+  if(k === 'splat_stay') return Math.round(v) + ' s';
   if(k === 'spot_radius' || k === 'bullseye_spread') return Math.round(v) + ' px';
   if(k === 'interval') return (+v).toFixed(2) + ' s';
   if(k === 'force' && +v === 0) return 'not at all';
@@ -309,7 +395,7 @@ function showConfig(){
   $('vts_knock').value = CFG.vts_knock;
   if(document.activeElement !== $('vts_host')) $('vts_host').value = CFG.vts_host;
   if(document.activeElement !== $('vts_port')) $('vts_port').value = CFG.vts_port;
-  fillSound(); fillAvatars();
+  fillSound(); fillAvatars(); showEvents();
 }
 Array.prototype.forEach.call(document.querySelectorAll('input[name=target]'), function(r){
   r.onchange = function(){ save({target: r.value}, true); showConfig(); if(r.value === 'avatar') loadAvatars(); };
@@ -383,8 +469,7 @@ function showStatus(){
   }
   $('aim').checked = !!s.aim;
   var b = s.bullseye;
-  $('btn-bull').textContent = b && b.on ? 'Stop bullseye (' + b.hits + ' of ' + b.thrown + ' hit)' : 'Start bullseye';
-  $('btn-bull').classList.toggle('act', !!(b && b.on)); $('btn-bull').classList.toggle('sec', !(b && b.on));
+  $('btn-bull').textContent = b && b.on ? 'Stop (' + b.hits + ' of ' + b.thrown + ' hit)' : 'Start bullseye';
 }
 
 /* ---- objects */
@@ -402,11 +487,14 @@ function showObjects(){
       + '<div class="own"><label title="How big this one is next to the others: it multiplies the Size further down">Size <b>' + fmtScale(o.scale) + '</b>'
       + '<input type="range" class="scl" min="0.2" max="4" step="0.05" value="' + (+o.scale || 1) + '"></label>'
       + '<label title="A Soundboard clip played when this one hits, instead of the hit sound (or the splat sound) further down">Sound when it hits'
-      + '<select class="snd">' + soundOptions(o.sound) + '</select></label></div>'
+      + '<select class="snd">' + soundOptions(o.sound) + '</select></label>'
+      + '<label title="How fast it falls in a Drop: a feather drifts down and flutters, a brick drops">Falls <b>' + fmtFall(o.fall) + '</b>'
+      + '<input type="range" class="fal" min="0.1" max="4" step="0.05" value="' + (+o.fall || 1) + '"></label></div>'
       + '</div>';
   }).join('') || '<p class="hint">No objects yet - add a picture below.</p>';
 }
 function fmtScale(v){ return '×' + (+v || 1).toFixed(2); }
+function fmtFall(v){ v = +v || 1; return (v <= 0.5 ? 'slowly ' : v >= 1.6 ? 'fast ' : '') + '×' + v.toFixed(2); }
 function soundOptions(cur){
   var names = (CLIPS || []).slice();
   if(cur && names.indexOf(cur) < 0) names.unshift(cur);
@@ -416,7 +504,7 @@ function soundOptions(cur){
 var _objsLate = false;
 function objsBusy(){
   var a = document.activeElement;
-  return !!(a && a.classList && (a.classList.contains('scl') || a.classList.contains('snd')) && $('objs').contains(a));
+  return !!(a && a.classList && (a.classList.contains('scl') || a.classList.contains('snd') || a.classList.contains('fal')) && $('objs').contains(a));
 }
 function drawObjects(){
   if(objsBusy()){ _objsLate = true; return; }
@@ -425,6 +513,7 @@ function drawObjects(){
 $('objs').addEventListener('focusout', function(){ setTimeout(function(){ if(_objsLate) drawObjects(); }, 0); });
 $('objs').addEventListener('input', function(e){
   if(e.target.classList.contains('scl')) e.target.parentNode.querySelector('b').textContent = fmtScale(e.target.value);
+  if(e.target.classList.contains('fal')) e.target.parentNode.querySelector('b').textContent = fmtFall(e.target.value);
 });
 $('objs').addEventListener('click', function(e){
   var card = e.target.closest('.obj'); if(!card) return;
@@ -442,6 +531,7 @@ $('objs').addEventListener('change', function(e){
   else if(e.target.classList.contains('spl')) api('POST', path, {splat: e.target.checked});
   else if(e.target.classList.contains('scl')) api('POST', path, {scale: +e.target.value}).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
   else if(e.target.classList.contains('snd')) api('POST', path, {sound: e.target.value}).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
+  else if(e.target.classList.contains('fal')) api('POST', path, {fall: +e.target.value}).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
 });
 function upload(files){
   Array.prototype.reduce.call(files, function(chain, f){
@@ -490,6 +580,7 @@ $('api').textContent =
   ORIGIN + '/throw/api/rain?count=60&seconds=8\n' +
   ORIGIN + '/throw/api/stream?count=80&seconds=5&from=left\n' +
   ORIGIN + '/throw/api/giant?item=brick\n' +
+  ORIGIN + '/throw/api/drop?count=20&items=feather,brick\n' +
   ORIGIN + '/throw/api/bullseye?seconds=30        then: /throw/api/throw?count=3&user=SomeViewer\n' +
   ORIGIN + '/throw/api/wipe\n' +
   ORIGIN + '/throw/api/stop\n\n' +
@@ -506,7 +597,7 @@ function connect(){
     var mine = _pending;                              // (what was changed here a moment ago is not overwritten)
     CFG = m.config; for(var k in mine) CFG[k] = mine[k];
     OBJECTS = m.objects; STATUS = m.status;
-    showConfig(); drawObjects(); showStatus();
+    showConfig(); drawObjects(); showEvents(); showStatus();
     if(first && CFG.target === 'avatar') loadAvatars();
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };

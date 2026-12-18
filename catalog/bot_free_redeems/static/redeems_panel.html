@@ -328,8 +328,8 @@ function throwField(t){
   if(!list && !t.throw) return '';                       // no Throw plugin and nothing set: nothing to show
   var html = '<label class="f" title="Things thrown at you on stream (the Throw tab). 0 = this row throws nothing.">Throw at me (0 = nothing)'
     + '<input type="number" class="r-throw" min="0" max="150" value="' + esc(t.throw || 0) + '"></label>'
-    + '<label class="f" title="Thrown: every one flies at you (60 at most). Rain: they fall from above all over the screen, and only the ones that land on you hit. Stream: a jet from one side. Giant: one big, slow one that knocks hard. Bullseye: starts a round in which throws only count when they land on you.">How'
-    + '<select class="r-how">' + [['throw', 'thrown at me'], ['rain', 'rain from above'], ['stream', 'a stream from one side'],
+    + '<label class="f" title="Thrown: every one flies at you (60 at most). Rain: they fall from above all over the screen, and only the ones that land on you hit. Stream: a jet from one side. Dropped: they fall on you at their own pace, land and slide off. Giant: one big, slow one that knocks hard. Bullseye: starts a round in which throws only count when they land on you.">How'
+    + '<select class="r-how">' + [['throw', 'thrown at me'], ['rain', 'rain from above'], ['stream', 'a stream from one side'], ['drop', 'dropped on me (they land and slide off)'],
         ['giant', 'one giant one (the number is not used)'], ['bullseye', 'start a bullseye round (the number is not used)']].map(function(o){
           return '<option value="' + o[0] + '"' + (o[0] === (t.throw_how || 'throw') ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
   if(t.kind === 'bits') html += '<label class="f" title="e.g. 100: a cheer of 500 bits throws 5 - never more than the number on the left. 0 = every cheer throws that number.">One for every (bits, 0 = off)'

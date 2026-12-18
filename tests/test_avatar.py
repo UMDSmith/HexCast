@@ -2415,6 +2415,12 @@ def test_a_throw_takes_pictures_that_are_not_in_the_item_library(av):
         assert av.post("/avatar/api/avatars/main/throw", json={"clear": "marks"}).json()["clear"] == "marks"
         assert ws.receive_json()["clear"] == "marks"
         assert av.post("/avatar/api/avatars/main/throw", json={"clear": True}).json()["clear"] == "all"
+        ws.receive_json()
+        r = av.post("/avatar/api/avatars/main/throw", json={"things": [{"url": "/a/feather.png", "fall": 0.25}, {"url": "/a/b.png", "fall": 99}],
+                                                            "mode": "drop", "seconds": 5, "count": 9}).json()
+        assert (r["mode"], r["seconds"], r["count"]) == ("drop", 5, 9)          # let go over 5 s, each at its own pace
+        assert r["things"]["~0"]["fall"] == 0.25 and r["things"]["~1"]["fall"] == 4
+        assert "mode" not in av.post("/avatar/api/avatars/main/throw", json={"things": [{"url": "/a/b.png"}], "mode": "hail"}).json()
     assert av.post("/avatar/api/avatars/main/throw", json={"things": [{"url": "/a.png", "splat": True, "mark": "https://x/a.png"}]}).status_code == 400
     for bad in ([{"url": "https://example.com/a.png"}], [{"url": "//example.com/a.png"}], "pie.png", [{}]):
         assert av.post("/avatar/api/avatars/main/throw", json={"things": bad}).status_code == 400
@@ -2494,6 +2500,14 @@ def test_a_throw_flies_in_hits_once_each_and_is_gone(thrown):
     assert all(abs(x - 1300) < 60 and abs(y - 332) < 80 for x, y in s["moved"])           # and they go where the head goes
     assert s["after"] == 0 and s["gone"] is True                                          # `stay` seconds later they are off
     assert s["wiped"] == [2, 0] and s["cleared"] == [1, 0, 0]
+    # a drop: feathers and bricks let go above the avatar land on its head and shoulders, each once, slide off and are gone
+    d = thrown["drop"]
+    assert d["made"] == 10 and d["landed"] >= 8 and d["once"] and d["gone"] and d["seconds"] < 25
+    assert all(h == ["throw_hit", h[1], "bonk", False] for h in d["hits"]) and d["knocks"] and not d["flinch"]
+    assert d["counts"][0] and d["counts"][1] and d["feather"] > 3 * d["brick"]        # a feather takes far longer to land
+    assert d["nudge"]["brick"] > 5 * d["nudge"]["feather"]                            # and nudges far less
+    assert d["deepest"] < 1 and d["inside"] == 0 and d["slid"]                        # never into the avatar: round it and off
+    assert 320 < d["headTop"] < 400                                                   # (the head's top, near the bounds' top)
     # a thing by URL with a size and a sound of its own: twice as big as the other, and its own clip at the hit
     assert t["own"]["sizes"] == {"~0": 216, "~1": 108} and t["own"]["sounds"] == {"~0": "clonk", "~1": "bonk"}
 

@@ -4,7 +4,8 @@ The Throw plugin's link to VTube Studio (its public plugin API, a websocket on t
 What it is used for:
   * where the model is: the `ModelOutlineEvent` (15 times a second) is the model's rough outline in the VTube Studio
     window. The head is a point of that outline's box (`u`, `v`: half-way across, a fifth down - or wherever the
-    streamer dragged the target), so it follows the model when it is moved, resized or swapped.
+    streamer dragged the target), so it follows the model when it is moved, resized or swapped. The outline itself
+    (`hull`) is what a dropped thing lands on and slides along.
   * the knock: a hit adds to the face-angle inputs for a moment (`InjectParameterDataRequest`, mode `add`, so the
     streamer's own tracking keeps running under it) - or, for a model that does not take that, nudges the whole
     model (`MoveModelRequest`).
@@ -63,6 +64,30 @@ def hull_box(points: Any) -> tuple[float, float, float, float] | None:
     return left, top, right, bottom
 
 
+MAX_HULL = 48                   # corners of the outline that are passed on
+
+
+def hull_points(points: Any) -> list[list[float]]:
+    """The outline itself, in percent of the screen (y down), going round it: what a dropped thing slides along.
+    VTube Studio sends the convex hull of the model; sorted by the angle around its middle, the corners are in order.
+    At most MAX_HULL corners (picked evenly from a longer outline)."""
+    pts = []
+    for p in points if isinstance(points, list) else []:
+        try:
+            x, y = float(p["x"]), float(p["y"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if math.isfinite(x) and math.isfinite(y):
+            pts.append(((x + 1) * 50, (1 - y) * 50))
+    if len(pts) < 3:
+        return []
+    cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+    pts.sort(key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
+    if len(pts) > MAX_HULL:
+        pts = [pts[int(i * len(pts) / MAX_HULL)] for i in range(MAX_HULL)]
+    return [[round(x, 2), round(y, 2)] for x, y in pts]
+
+
 def point_in(box: tuple[float, float, float, float], u: float, v: float) -> tuple[float, float]:
     """The point `u` across and `v` down a box (0..1 inside it)."""
     return box[0] + (box[2] - box[0]) * u, box[1] + (box[3] - box[1]) * v
@@ -107,6 +132,7 @@ class Link:
         self.url = "ws://localhost:8001"
         self.state, self.note, self.model = OFF, "", ""
         self.box: tuple[float, float, float, float] | None = None
+        self._hull: list[list[float]] = []      # the outline (see hull)
         self.rest: dict | None = None           # the model's own position (see _nudge)
         self.mode = "params"                    # how a knock shows: params | move
         self.ws: Any = None
@@ -140,6 +166,11 @@ class Link:
         host, _, port = self.url[5:].rpartition(":")
         self.stop()
         self.start(host, int(port))
+
+    @property
+    def hull(self) -> list[list[float]]:
+        """The model's outline right now (percent of the screen, in order round it); [] while no model is seen."""
+        return self._hull if self.box is not None else []
 
     def info(self) -> dict:
         return {"state": self.state, "note": self.note, "model": self.model, "url": self.url,
@@ -294,6 +325,7 @@ class Link:
             self.on_change("state")
         if box is None:
             return
+        self._hull = hull_points(data.get("convexHull"))
         old = self.box
         if old is not None:                     # hair and sleeves swing the outline about: ease it
             box = tuple(o + (b - o) * 0.45 for o, b in zip(old, box))

@@ -15,6 +15,10 @@
     gives it a Soundboard clip of its own.
     <b>Make it rain</b> drops objects from above all over the screen: only the ones that land on you hit.
     <b>Stream</b> is a jet from one side, <b>Giant</b> one big slow object with a hard knock.
+    <b>Drop</b> lets objects go above you: each falls at its own pace (its <b>Falls</b>: a feather drifts, a brick
+    drops), lands on you, slides round you and falls past.
+    Each of these is a row at the top of the tab with its own number and its own objects; what a row is set to is
+    also what a redeem or a bot gets when it does not say.
     <b>Start bullseye</b> starts a round with rings on you and a score on screen: throws are aimed loosely and
     only the ones that land on you count.
     With <b>Bot-Free Redeems</b> a channel point redeem, a <b>!command</b> or bits can throw (so many per
@@ -31,13 +35,14 @@
     <tr><td>GET|POST /throw/api/rain</td><td>make it rain: <code>count</code> (1-150), <code>seconds</code> (how long), plus <code>item</code>/<code>items</code>, <code>size</code>, <code>speed</code>, <code>force</code>, <code>sound</code>. The same as <code>/throw?mode=rain</code>.</td></tr>
     <tr><td>GET|POST /throw/api/stream</td><td>a jet from one side: <code>count</code> (1-150), <code>seconds</code>, <code>from</code> (<code>left</code>, <code>right</code>). The same as <code>/throw?mode=stream</code>.</td></tr>
     <tr><td>GET|POST /throw/api/giant</td><td>one big, slow object with a hard knock: <code>item</code>, <code>size</code>, <code>speed</code>, <code>force</code>. The same as <code>/throw?mode=giant</code>.</td></tr>
+    <tr><td>GET|POST /throw/api/drop</td><td>let objects go above you: they fall at their own pace, land and slide off. <code>count</code> (1-150), <code>seconds</code> (over how long), <code>speed</code>, <code>item</code>/<code>items</code>. The same as <code>/throw?mode=drop</code>.</td></tr>
     <tr><td>GET|POST /throw/api/bullseye</td><td>start a bullseye round: <code>seconds</code>, <code>spread</code> (how far off a throw can land, px). Send <code>user</code> with a throw to score it by name; the score is in <code>/throw/api/status</code>. <code>/throw/api/bullseye/stop</code> ends it.</td></tr>
     <tr><td>GET|POST /throw/api/wipe</td><td>wipe the splat marks off</td></tr>
     <tr><td>POST /throw/api/objects/&lt;id&gt;/splat?name=mark.png</td><td>the object's own mark picture (the file is the body); <code>DELETE</code> goes back to the drawn mark</td></tr>
     <tr><td>GET|POST /throw/api/stop</td><td>take everything in flight off the screen</td></tr>
-    <tr><td>GET /throw/api/objects</td><td>the objects: <code>id</code>, <code>name</code>, <code>url</code>, <code>on</code> (in the mix), <code>splat</code>, <code>scale</code>, <code>sound</code></td></tr>
+    <tr><td>GET /throw/api/objects</td><td>the objects: <code>id</code>, <code>name</code>, <code>url</code>, <code>on</code> (in the mix), <code>splat</code>, <code>scale</code>, <code>sound</code>, <code>fall</code></td></tr>
     <tr><td>POST /throw/api/objects?name=pie.png</td><td>add a picture (.png, .jpg, .webp, .gif): the file is the request body. The same name replaces it.</td></tr>
-    <tr><td>POST /throw/api/objects/&lt;id&gt;</td><td><code>{"on": false}</code> takes it out of the mix · <code>{"splat": true}</code> makes it splat · <code>{"scale": 2}</code> its own size, times the throw's (0.2-4) · <code>{"sound": "boing"}</code> its own Soundboard clip when it hits (<code>""</code>: the usual one) · <code>DELETE</code> deletes one of your own</td></tr>
+    <tr><td>POST /throw/api/objects/&lt;id&gt;</td><td><code>{"on": false}</code> takes it out of the mix · <code>{"splat": true}</code> makes it splat · <code>{"scale": 2}</code> its own size, times the throw's (0.2-4) · <code>{"sound": "boing"}</code> its own Soundboard clip when it hits (<code>""</code>: the usual one) · <code>{"fall": 0.25}</code> how fast it falls in a drop · <code>DELETE</code> deletes one of your own</td></tr>
     <tr><td>GET|POST /throw/api/target</td><td><code>x</code>, <code>y</code> in percent of the screen: put the target there</td></tr>
     <tr><td>GET|POST /throw/api/config</td><td>the settings: merge-and-save any subset of keys</td></tr>
     <tr><td>GET /throw/api/status</td><td>overlays connected, who gets hit, VTube Studio's state</td></tr>
@@ -45,6 +50,7 @@
   <pre>curl "http://localhost:4747/throw/api/throw?count=10"
 curl "http://localhost:4747/throw/api/throw?count=3&amp;items=tomato,pie&amp;from=top"
 curl "http://localhost:4747/throw/api/rain?count=80&amp;seconds=8"
+curl "http://localhost:4747/throw/api/drop?count=20&amp;items=feather,brick"
 curl -X POST "http://localhost:4747/throw/api/objects?name=shoe.png" --data-binary @shoe.png</pre>
 </div>
 </section>

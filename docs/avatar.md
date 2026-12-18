@@ -266,6 +266,8 @@ A thing with `"splat": true` bursts where it hits and leaves a mark on the avata
 a blob in the picture's commonest color with drips, or the picture at `"mark"` (a path on this Hexcast). The throw's
 A thing can also carry `"scale"` (0.2-4: its own size, as so many times the throw's `size`) and `"sound"` (its own Soundboard clip for when it hits, instead of the throw's `sound` and `splat_sound`) (Avatars 1.16+).
 
+`"mode": "drop"` (Avatars 1.17+) lets the things go above the avatar over `"seconds"` (3) instead of throwing them. Each falls at its own pace - a thing's `"fall"` (0.1-4, 1 = 420 px a second times the throw's `speed`; a slow one sways) - lands on the avatar's head and shoulders (a convex shape made from its bounds), slides round them and falls past. The landing says `throw_hit` and nudges the head by `force` × 0.4 × `fall`, without the flinch; nothing splats.
+
 `"stay"` is how many seconds a mark stays (3), `"splat_sound"` a Soundboard clip for those hits. `{"clear": "marks"}`
 wipes the marks off, `{"clear": "all"}` takes everything thrown off.
 

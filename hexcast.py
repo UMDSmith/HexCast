@@ -751,14 +751,31 @@ def _parse_ver(s: str) -> tuple:
     return tuple(int(n) for n in nums) if nums else (0,)
 
 
+def _core_state() -> tuple[str | None, bool, str, dict]:
+    """(latest published version, whether an update would bring something, the version of the files
+    on disk, the updater's view). The files can already be newer than the running program - a
+    `git pull` or a commit made while Hexcast ran, a ZIP unpacked over it. Then there is nothing to
+    download or pull, only a restart: the view says "done" with that version, which the top bar
+    shows as "Restart Hexcast to finish" (an update button there could only fail)."""
+    up = plugin_host.upstream
+    latest = up.core_latest if up.enabled else None
+    on_disk = selfupdate.version_on_disk(ROOT)
+    waiting = bool(VERSION != "dev" and on_disk and _parse_ver(on_disk) > _parse_ver(VERSION))
+    have = on_disk if waiting else VERSION
+    update = bool(latest and VERSION != "dev" and _parse_ver(latest) > _parse_ver(have))
+    view = core_updater.view()
+    if waiting and not update and not view["busy"]:
+        view = {**view, "done": True, "version": view["version"] or on_disk, "error": "", "step": ""}
+    return latest, update, on_disk, view
+
+
 @app.get("/api/version")
 async def api_version():
     up = plugin_host.upstream
     up.kick([p for p, i in plugin_host.scan().items() if i.meta.get("source") in ("bundled", "upstream")])
-    latest = up.core_latest if up.enabled else None
-    update = bool(latest and VERSION != "dev" and _parse_ver(latest) > _parse_ver(VERSION))
+    latest, update, on_disk, view = _core_state()
     blocked = selfupdate.blocked(ROOT)
-    return {"version": VERSION, "latest": latest, "update_available": update,
+    return {"version": VERSION, "latest": latest, "update_available": update, "on_disk": on_disk,
             "checking": bool(up.enabled and latest is None and not up.checked_at),
             "check_enabled": up.enabled,
             "repo_url": up.repo_url(), "download_url": up.download_url() if up.enabled else up.repo_url(),
@@ -767,7 +784,7 @@ async def api_version():
             # download link and the reason instead.
             "can_update": bool(up.enabled and not blocked), "update_blocked": blocked,
             "update_how": "git" if selfupdate.is_checkout(ROOT) else "download",
-            "update": core_updater.view()}
+            "update": view}
 
 
 core_updater = selfupdate.CoreUpdater(ROOT)
@@ -788,8 +805,9 @@ async def api_core_update(request: Request):
     blocked = selfupdate.blocked(ROOT)
     if blocked:
         raise HTTPException(400, blocked)
-    if core_updater.done_version:
-        return {"ok": True, **core_updater.view()}
+    _latest, update, _on_disk, view = _core_state()
+    if view["done"] and not update:                # already on disk (or just installed): only a restart is left
+        return {"ok": True, **view}
     core_updater.start(up.archive_url())
     log.info("updating Hexcast itself from %s", up.repo)
     return {"ok": True, **core_updater.view()}

@@ -2,6 +2,7 @@
  *   knock   - a hit's push on the head through the model's own mappings: how far it goes, that it comes back, the flinch
  *   owned   - the same hit while an idle animation is moving the head: it shows on top of the animation, and nothing piles up
  *   throw   - a throw of three: each flies in from the left to the head, says `throw_hit` once, knocks, and is gone
+ *   drop    - feathers and bricks let go above the avatar: each lands on the head and shoulders once, slides off and is gone
  *   node avatar_engine_throw.js <path to avatar_engine.js> */
 'use strict';
 const { load, bare, attach, rig, STD } = require('./avatar_engine_harness.js');
@@ -161,6 +162,55 @@ async function thrown() {
            knocks, dirs, hitAt, firstSeen, gone, nodes };
 }
 
+/* a drop: things are let go above the avatar over `seconds`, fall at their own pace, land on its head and shoulders (a
+   convex shape made from its bounds), slide round it and fall past */
+async function dropped() {
+  class Sprite { constructor(t) { this.texture = t; this.anchor = { set() {} }; this.scale = { set() {} }; } destroy() {} }
+  class Container {
+    constructor() { this.children = []; this.position = { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } }; this.scale = { x: 1, y: 1, set() {} }; this.rotation = 0; }
+    addChild(c) { this.children.push(c); } destroy() { this.gone = true; }
+  }
+  const { HA, env } = load(file, { PIXI: { Sprite, Container, Graphics: Container, Assets: { load: async () => ({ height: 64 }) } } });
+  const av = bare(HA, STILL);
+  attach(av, STD);
+  const events = [];
+  av.stage.emit = (ev, data) => { if (ev === 'event') events.push(Object.assign({ at: env.clock }, data)); };
+  av.stage.root = { addChild() {}, position: { x: 0, y: 0 } };
+  av.stage.scale = 1;
+  av.stage.items = {};
+  av.model.getBounds = () => ({ x: 760, y: 300, width: 400, height: 780 });
+  const things = { '~0': { id: '~0', ok: true, kind: 'image', url: '/t/feather.png', fall: 0.25 },
+                   '~1': { id: '~1', ok: true, kind: 'image', url: '/t/brick.png', fall: 2.2 } };
+  av.knocks.length = 0;
+  av.command({ cmd: 'throw', id: 'd1', mode: 'drop', seconds: 0.5, items: ['~0', '~1'], things, count: 10, size: 0.3, force: 1, seed: 21, sound: 'bonk' });
+  await new Promise((r) => setTimeout(r, 5));
+  const shots = av.shots.slice(), poly = av._dropShape(env.clock);
+  const born = {}, lands = {}, x0 = {}, xEnd = {};
+  let deepest = -Infinity, inside = 0, frames = 0;
+  for (let i = 0; i < 60 * 25 && av.shots.length; i++) {
+    env.clock += 1 / 60; frames++;
+    const before = events.length;
+    av._shotsTick(1 / 60, env.clock);
+    for (const s of shots) {
+      if (s.state !== 'drop') continue;
+      if (born[s.i] == null) { born[s.i] = s.tDrop; x0[s.i] = s.pos.x; }
+      if (!s.dead) { const c = HA.touchOf(s.pos.x, s.pos.y, poly); deepest = Math.max(deepest, s.rr - c.d); if (c.d < 0) inside++; xEnd[s.i] = s.pos.x; }
+    }
+    for (const e of events.slice(before)) lands[e.n] = env.clock;
+  }
+  const by = { '~0': [], '~1': [] };
+  shots.forEach((s) => { if (lands[s.i] != null) by[s.item].push(lands[s.i] - born[s.i]); });
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+  const head = poly.reduce((m, p) => Math.min(m, p[1]), Infinity);
+  return { made: shots.length, landed: Object.keys(lands).length, hits: events.map((e) => [e.event, e.item, e.sound, e.splat]),
+           once: events.length === new Set(events.map((e) => e.n)).size, gone: av.shots.length === 0, seconds: +(frames / 60).toFixed(1),
+           feather: +mean(by['~0']).toFixed(2), brick: +mean(by['~1']).toFixed(2), counts: [by['~0'].length, by['~1'].length],
+           knocks: shots.filter((s) => lands[s.i] != null).length === av.knocks.length,
+           nudge: { feather: Math.max(...av.knocks.filter((k, n) => events[n].item === '~0').map((k) => k.a)), brick: Math.max(...av.knocks.filter((k, n) => events[n].item === '~1').map((k) => k.a)) },
+           flinch: av.knocks.some((k) => k.flinch), deepest: +deepest.toFixed(2), inside, headTop: Math.round(head),
+           slid: shots.filter((s) => lands[s.i] != null).every((s) => Math.abs(xEnd[s.i] - 960) > 120) };
+}
+
 (async () => {
-  console.log(JSON.stringify({ knock: knock(false), mirrored: knock(true), owned: owned(), throw: await thrown() }));
+  console.log(JSON.stringify({ knock: knock(false), mirrored: knock(true), owned: owned(), throw: await thrown(), drop: await dropped() }));
 })().catch((e) => { console.error(e); process.exit(1); });

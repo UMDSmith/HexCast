@@ -4,6 +4,7 @@ VTube Studio link (against a stand-in for VTube Studio)."""
 import asyncio
 import importlib
 import json
+import math
 import shutil
 
 import pytest
@@ -206,6 +207,63 @@ def test_an_object_has_a_size_and_a_hit_sound_of_its_own(c, mod, monkeypatch):
     assert "anvil" not in cfg["scales"] and "anvil" not in cfg["sounds"]
 
 
+def test_a_drop_falls_at_each_objects_own_pace_and_a_landing_nudges(c, mod, monkeypatch):
+    played, knocks = [], []
+
+    async def fake_play(name):
+        played.append(name)
+
+    monkeypatch.setattr(mod, "_play", fake_play)
+    monkeypatch.setattr(mod, "HIT_SOUND_GAP", 0)
+    monkeypatch.setattr(mod.VTS, "knock", lambda x, y, force, flinch: knocks.append((round(force, 3), flinch)))
+    falls = {o["id"]: o["fall"] for o in c.get("/throw/api/objects").json()["objects"]}
+    assert (falls["feather"], falls["brick"], falls["tomato"]) == (0.25, 2.2, 1.0)  # a feather drifts, a brick drops
+    assert c.post("/throw/api/objects/pie", json={"fall": 99}).json()["object"]["fall"] == 4.0
+    assert c.post("/throw/api/objects/brick", json={"fall": 1}).json()["object"]["fall"] == 1.0
+    assert "brick" not in c.get("/throw/api/config").json()["falls"]             # 1 = as fast as the drop
+    c.post("/throw/api/objects/brick", json={"fall": 2.2})
+    c.post("/throw/api/config", json={"drop_count": 8, "drop_seconds": 2, "drop_speed": 1.5, "sound": "bonk",
+                                      "splat_sound": "squish", "force": 1})
+    with c.websocket_connect("/throw/ws/overlay") as ws:
+        ws.receive_json()
+        r = c.get("/throw/api/drop?items=feather,brick,tomato&target=vts").json()
+        assert r["ok"] and r["mode"] == "drop" and r["count"] == 8
+        t = ws.receive_json()["throw"]
+        assert (t["from"], t["seconds"], t["speed"], t["count"]) == ("top", 2, 1.5, 8)
+        assert {x["id"]: x["fall"] for x in t["things"]} == {"feather": 0.25, "brick": 2.2, "tomato": 1.0}
+        for n, thing in enumerate(("brick", "feather", "tomato")):        # each lands once; a tomato does not splat here
+            ws.send_json({"type": "hit", "id": t["id"], "n": n, "dx": 0, "dy": 1, "thing": thing, "splat": True})
+        ws.send_json({"type": "hit", "id": t["id"], "n": 0, "dx": 0, "dy": 1, "thing": "brick"})
+        c.get("/throw/api/status")
+        r = c.get("/throw/api/throw?mode=drop&count=500&seconds=9&speed=0.5&items=pie").json()
+        assert r["count"] == 150
+        t = ws.receive_json()["throw"]
+        assert (t["seconds"], t["speed"]) == (9, 0.5)
+    assert knocks == [(0.88, False), (0.1, False), (0.4, False)]            # a brick nudges more than a feather; no blink
+    assert played == ["bonk", "bonk", "bonk"]
+    mod.BULL = {"id": "b", "ends_at": mod.time.time() + 60, "seconds": 60, "hits": 0, "thrown": 0, "by": {}, "spread": 300}
+    try:
+        assert "aim" not in mod.build_throw({"mode": "drop"})              # a drop is not aimed in a bullseye round
+    finally:
+        mod.BULL = None
+
+
+def test_each_event_has_its_own_objects(c):
+    every = set(ids(c))
+    c.post("/throw/api/objects?name=anvil.png", content=PNG)
+    c.post("/throw/api/config", json={"rain_items": ["snowball"], "drop_items": ["feather", "anvil"], "giant_items": ["brick"],
+                                      "stream_items": ["nope"]})
+    assert c.get("/throw/api/rain").json()["objects"] == ["snowball"]
+    assert c.get("/throw/api/drop").json()["objects"] == ["anvil", "feather"]
+    assert c.get("/throw/api/giant").json()["objects"] == ["brick"]
+    assert set(c.get("/throw/api/throw").json()["objects"]) == every | {"anvil"}     # no objects of its own: the mix
+    assert set(c.get("/throw/api/stream").json()["objects"]) == every | {"anvil"}    # (its own are gone: the mix)
+    assert c.get("/throw/api/rain?items=pie").json()["objects"] == ["pie"]           # a call that names some: those
+    c.delete("/throw/api/objects/anvil")                                             # deleted: off the event's list too
+    assert c.get("/throw/api/config").json()["drop_items"] == ["feather"]
+    assert c.get("/throw/api/drop").json()["objects"] == ["feather"]
+
+
 def test_a_bullseye_round_counts_only_what_lands(c, mod, monkeypatch):
     clock = {"now": 1_800_000_000.0}
     monkeypatch.setattr(mod.time, "time", lambda: clock["now"])
@@ -330,6 +388,10 @@ def test_a_hexcast_avatar_gets_the_objects_on_its_own_overlay(world, mod):
             brick = ws.receive_json()["things"]["~0"]
             assert (brick["scale"], brick["sound"]) == (2, "clonk")
             c.post("/throw/api/objects/brick", json={"scale": 1, "sound": ""})
+            r = c.get("/throw/api/drop?count=90&items=feather&seconds=4").json()   # a drop on the avatar's own overlay
+            assert r["count"] == 60 and r["mode"] == "drop"
+            msg = ws.receive_json()
+            assert (msg["mode"], msg["seconds"], msg["count"]) == ("drop", 4, 60) and msg["things"]["~0"]["fall"] == 0.25
             c.get("/throw/api/wipe")                                   # the marks come off the avatar's own overlay
             msg = ws.receive_json()
             assert msg["cmd"] == "throw" and msg["clear"] == "marks" and msg["avatar"] == "main"
@@ -401,6 +463,13 @@ def test_vts_outline_box_and_head(vts):
     assert vts.point_in(box, 0.5, 0.2) == (50.0, 40.0)                 # half-way across, a fifth down: the head
     assert vts.uv_of(box, 50.0, 40.0) == pytest.approx((0.5, 0.2))
     assert vts.hull_box([{"x": 0, "y": 0}]) is None and vts.hull_box("junk") is None
+    # the outline itself, in order round it (VTube Studio's points come in any order), in percent of the screen
+    pts = vts.hull_points([hull[2], hull[0], hull[3], hull[1]])
+    assert sorted(map(tuple, pts)) == [(25.0, 25.0), (25.0, 100.0), (75.0, 25.0), (75.0, 100.0)]
+    turns = [(b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) for a, b, c in zip(pts, pts[1:] + pts[:1], pts[2:] + pts[:2])]
+    assert all(x > 0 for x in turns) or all(x < 0 for x in turns)       # one way round: a convex outline
+    many = [{"x": math.cos(k / 100 * 6.283), "y": math.sin(k / 100 * 6.283)} for k in range(100)]
+    assert len(vts.hull_points(many)) == vts.MAX_HULL and vts.hull_points("junk") == []
 
 
 def test_vts_knock_turns_the_head_the_way_the_thing_flew(vts):
@@ -490,5 +559,10 @@ def test_on_a_vts_model_the_target_follows_the_outline(c, mod, vts, monkeypatch)
         assert mod.hit_radius() == 192.0                               # a fifth of the model's width (50 % of 1920 px)
         mod.VTS.box = (0.0, 0.0, 50.0, 100.0)                          # the model moved: so does the target
         assert c.get("/throw/api/status").json()["at"] == {"x": 25.0, "y": 50.0}
+        mod.VTS._hull = [[0.0, 0.0], [50.0, 0.0], [50.0, 100.0], [0.0, 100.0]]
+        assert mod.target_msg()["hull"] == mod.VTS._hull                   # the outline a drop lands on
+        c.post("/throw/api/config", json={"target": "spot"})
+        assert mod.target_msg()["hull"] == []                             # a spot: its circle
     finally:
         mod.VTS.box = None
+        mod.VTS._hull = []

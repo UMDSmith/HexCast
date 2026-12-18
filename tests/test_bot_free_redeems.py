@@ -545,7 +545,8 @@ def test_a_row_throws_so_many_and_bits_throw_one_for_every_n(rd):
     rows(rd, {"kind": "command", "command": "!rain", "throw": 80, "throw_rain": True},     # (1.4.0's switch still reads)
          {"kind": "command", "command": "!hose", "throw": 50, "throw_how": "stream"},
          {"kind": "command", "command": "!big", "throw": 1, "throw_how": "giant", "throw_items": ["pie"]},
-         {"kind": "command", "command": "!bullseye", "throw": 1, "throw_how": "bullseye"})
+         {"kind": "command", "command": "!bullseye", "throw": 1, "throw_how": "bullseye"},
+         {"kind": "command", "command": "!feathers", "throw": 30, "throw_how": "drop", "throw_items": ["feather"]})
     assert rd.CONFIG["triggers"][0]["throw_how"] == "rain" and "throw_rain" not in rd.CONFIG["triggers"][0]
     chat(rd, "!rain", mid="t6")
     assert rd.board.thrown[-1] == {"count": 80, "mode": "rain", "user": "Viewer"}             # rained, not thrown
@@ -555,6 +556,8 @@ def test_a_row_throws_so_many_and_bits_throw_one_for_every_n(rd):
     assert rd.board.thrown[-1] == {"count": 1, "items": ["pie"], "mode": "giant", "user": "Viewer"}
     chat(rd, "!bullseye", mid="t9")
     assert rd.board.thrown[-1] == "bullseye" and last(rd)["result"] == "played"
+    chat(rd, "!feathers", mid="t10")
+    assert rd.board.thrown[-1] == {"count": 30, "items": ["feather"], "mode": "drop", "user": "Viewer"}
     with pytest.raises(rd.Problem):
         rd.clean_trigger({"kind": "redeem", "throw": 5, "throw_how": "hail"})
 

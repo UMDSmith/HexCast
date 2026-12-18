@@ -586,6 +586,40 @@ def test_core_version_says_where_the_download_is(hexcast):
         hexcast.plugin_host.upstream = old
 
 
+def test_files_already_newer_than_the_running_program_ask_for_a_restart(hexcast, monkeypatch):
+    """A git pull or a commit made while Hexcast ran (or a ZIP unpacked over it): the files are the
+    newest version, only the running program is old. Nothing is offered for download or pulled -
+    that could only fail (a checkout with edits of its own is refused) - the bar asks for the restart."""
+    c = TestClient(hexcast.app)
+    old = hexcast.plugin_host.upstream
+    up = FakeUpstream()
+    up._core_at = up.checked_at = time.time()
+    hexcast.plugin_host.upstream = up
+    started = []
+    monkeypatch.setattr(hexcast.core_updater, "start", lambda url: started.append(url) or True)
+    monkeypatch.setattr(hexcast, "VERSION", "2.7.1")
+    monkeypatch.setattr(hexcast.selfupdate, "version_on_disk", lambda root: "2.7.2")
+    try:
+        for latest in ("2.7.2", "2.7.1", None):                      # the files are the newest one / GitHub is behind / not asked
+            up.core_latest = latest
+            d = c.get("/api/version").json()
+            assert d["version"] == "2.7.1" and d["on_disk"] == "2.7.2" and d["update_available"] is False
+            assert d["update"] == {"busy": False, "step": "", "error": "", "done": True, "version": "2.7.2"}
+        up.core_latest = "2.7.2"
+        r = c.post("/api/core/update")                                # (a page still showing the old button)
+        assert r.json()["ok"] and r.json()["done"] and started == []
+        up.core_latest = "2.8"                                        # GitHub has more than the files: the button stays
+        d = c.get("/api/version").json()
+        assert d["update_available"] and d["update"]["done"] is False
+        assert c.post("/api/core/update").json()["ok"] and started == [up.archive_url()]
+        monkeypatch.setattr(hexcast.selfupdate, "version_on_disk", lambda root: "2.7.1")
+        up.core_latest = "2.7.2"                                      # the ordinary case: files and program both old
+        d = c.get("/api/version").json()
+        assert d["update_available"] and d["update"]["done"] is False and d["on_disk"] == "2.7.1"
+    finally:
+        hexcast.plugin_host.upstream = old
+
+
 def test_core_version_is_fetched_with_the_modules_and_cached():
     up = FakeUpstream()
     up.answers = {up.version_url(): b"2.1\n", **raw(up, "alpha", "1.1.0")}

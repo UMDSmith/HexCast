@@ -1605,13 +1605,17 @@ def _throw_things(raw: Any) -> dict:
                 out[key]["scale"] = scale
         if isinstance(t, dict) and t.get("sound"):               # its own Soundboard clip for when it hits
             out[key]["sound"] = str(t["sound"]).strip()[:120]
+        if isinstance(t, dict) and t.get("fall") is not None:    # how fast it falls in a drop (1 = the drop's speed)
+            out[key]["fall"] = _num(t.get("fall"), 0.1, 4, 1)
     return out
 
 
 def _throw_command(a: dict, cmd: dict) -> dict:
     """`throw`: things of the item library fly in from off screen, hit the avatar (its head, or a pin point) and drop away;
     each hit knocks the head. What the call leaves out comes from the avatar's own throw settings (its Throw tab). Nothing is
-    saved: the renderers get the whole throw - with a seed, so OBS and the tab's preview draw the same one."""
+    saved: the renderers get the whole throw - with a seed, so OBS and the tab's preview draw the same one.
+    `mode: "drop"`: the things are let go above the avatar over `seconds` instead, fall at their own pace (`things[].fall`),
+    land on its head and shoulders, slide off and fall past; a landing nudges the head."""
     d = a.get("throw") or norm_throw(None)
     if cmd.get("clear"):                         # take things off: `marks` (what the splats left), or everything in flight too
         return {"clear": "marks" if str(cmd["clear"]).strip().lower() == "marks" else "all"}
@@ -1653,7 +1657,9 @@ def _throw_command(a: dict, cmd: dict) -> dict:
             "from": src, "at": at, "sound": str(cmd["sound"] or "").strip()[:120] if "sound" in cmd else d["sound"],
             "flinch": bool(cmd["flinch"]) if "flinch" in cmd else d["flinch"], "seed": random.randrange(1, 2 ** 31),
             **({"stay": _num(cmd.get("stay"), 0.5, 600, 3), "splat_sound": str(cmd.get("splat_sound") or "").strip()[:120]}
-               if any(t.get("splat") for t in things.values()) else {})}
+               if any(t.get("splat") for t in things.values()) else {}),
+            **({"mode": "drop", "seconds": _num(cmd.get("seconds"), 0.2, 60, 3)}
+               if str(cmd.get("mode") or "").strip().lower() == "drop" else {})}
 
 
 # A hit plays the throw's Soundboard clip: the OBS source says when (`throw_hit`), the core plays it like any other
@@ -2934,7 +2940,7 @@ API_ROUTES = [
     "POST /avatar/api/avatars/<name>/face          {smile, brows, eyes, mouth_open, cheek, mouth_x, tilt, wink_left, wink_right}",
     "POST /avatar/api/avatars/<name>/look          {x,y} -1..1, {at:camera|left|...}, {stage_x,stage_y} or {release:true}",
     "POST /avatar/api/avatars/<name>/gesture       {name:nod|shake|tilt|bounce|lean_left|lean_right|look_away|double_nod}",
-    "POST /avatar/api/avatars/<name>/throw         {things:[{url, splat, mark, scale, sound}] + stay, splat_sound: pictures by URL, the ones with splat leave a mark, scale = its own size (times the throw's), sound = its own clip at a hit; clear: marks|all; item or items:[...], count, interval, size, force, speed, from:sides|left|right|top|random, at:head|body|<pin point>, sound, flinch} - "
+    "POST /avatar/api/avatars/<name>/throw         {things:[{url, splat, mark, scale, sound, fall}] + stay, splat_sound: pictures by URL, the ones with splat leave a mark, scale = its own size (times the throw's), sound = its own clip at a hit, fall = how fast it falls in a drop; mode:drop + seconds: let go above the avatar, they land and slide off; clear: marks|all; item or items:[...], count, interval, size, force, speed, from:sides|left|right|top|random, at:head|body|<pin point>, sound, flinch} - "
     "throw things of the item library at the avatar: each one flies in, knocks the head and drops away ({} uses the avatar's Throw tab); things:[{url:\"/...\"}] throws pictures by URL instead (the Throw plugin's objects)",
     "POST /avatar/api/avatars/<name>/transform     {x,y,scale,rotation,flip, duration, save}",
     "POST /avatar/api/avatars/<name>/show | hide   {fade, save}  |  .../visible {state:on|off|toggle, fade, save} - the answer has visible",

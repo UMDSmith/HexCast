@@ -23,6 +23,8 @@
   #score b{color:#ffd23f}
   #zone{position:absolute;border:2px dashed rgba(255,210,63,.5);border-radius:50%;display:none;pointer-events:none}
   #box{position:absolute;border:2px dashed rgba(255,210,63,.55);border-radius:10px;display:none;pointer-events:none}
+  #hull{position:absolute;left:0;top:0;width:1920px;height:1080px;display:none;pointer-events:none;overflow:visible}
+  #hull polygon{fill:rgba(255,210,63,.06);stroke:rgba(255,210,63,.6);stroke-width:2;stroke-dasharray:8 6}
   #aim{position:absolute;width:0;height:0;display:none;pointer-events:none}
   #aim i{position:absolute;left:-46px;top:-46px;width:92px;height:92px;border-radius:50%;
          border:4px solid #ffd23f;box-shadow:0 0 0 2px rgba(0,0,0,.55),inset 0 0 0 2px rgba(0,0,0,.55)}
@@ -31,7 +33,7 @@
   #aim b.v{left:-2px;top:-64px;width:4px;height:128px}
 </style></head>
 <body>
-<div id="stage"><div id="rings"></div><div id="box"></div><div id="zone"></div><div id="score"></div><div id="aim"><i></i><b class="h"></b><b class="v"></b></div></div>
+<div id="stage"><div id="rings"></div><svg id="hull"><polygon></polygon></svg><div id="box"></div><div id="zone"></div><div id="score"></div><div id="aim"><i></i><b class="h"></b><b class="v"></b></div></div>
 <script>
 /* Throw overlay. The server sends {type:'throw', throw:{...}} and where the target is ({type:'target'});
    each thing waits its turn, flies in from off screen on a shallow arc to the target (followed while it moves),
@@ -43,8 +45,13 @@
    off. A throw with `aim` (a bullseye round is on) lands each thing that far off the target: outside the target's
    radius it misses and flies on. {type:'bullseye'} draws the rings and the score.
    A thing can have a size of its own (`scale`, times the throw's size); a hit says which thing it was (`thing`),
-   so the server can play that object's own sound. */
+   so the server can play that object's own sound.
+   mode 'drop': the things are let go above the streamer and fall at their own pace (`fall`: a feather drifts and
+   flutters, a brick drops), land on the streamer's outline - VTube Studio's (`hull`) or the spot's circle - slide
+   round it and fall past. The landing is the hit. */
 var W = 1920, H = 1080, SPEED = 1700, GRAVITY = 3000;          // stage px, px / s, px / s2
+var DROP = 420;                                                 // stage px / s: how fast a dropped thing falls at fall 1
+var hullEl = document.getElementById('hull'), SHAPE = null;
 var PREVIEW = /[?&]preview=1/.test(location.search);
 var stage = document.getElementById('stage'), aimEl = document.getElementById('aim'), boxEl = document.getElementById('box');
 var TARGET = { x: 50, y: 32, r: 110, mode: 'spot', aim: false, box: null };
@@ -76,7 +83,10 @@ function showTarget(){
   ringsEl.style.display = br ? 'block' : 'none';
   ringsEl.style.left = TARGET.x / 100 * W - br + 'px'; ringsEl.style.top = TARGET.y / 100 * H - br + 'px';
   ringsEl.style.width = ringsEl.style.height = br * 2 + 'px';
-  var b = on && TARGET.box;
+  var hull = on && TARGET.hull && TARGET.hull.length > 2;
+  hullEl.style.display = hull ? 'block' : 'none';
+  if(hull) hullEl.firstChild.setAttribute('points', TARGET.hull.map(function(p){ return p[0] / 100 * W + ',' + p[1] / 100 * H; }).join(' '));
+  var b = on && TARGET.box && !hull;
   boxEl.style.display = b ? 'block' : 'none';
   if(b){
     boxEl.style.left = b[0] / 100 * W + 'px'; boxEl.style.top = b[1] / 100 * H + 'px';
@@ -152,8 +162,37 @@ function splatsTick(t){
   }
 }
 
+/* ---- what a dropped thing lands on: VTube Studio's outline of the model, else a circle round the target.
+   In stage px, in order round it; worked out once a frame. */
+function shapeNow(){
+  if(SHAPE) return SHAPE;
+  if(TARGET.hull && TARGET.hull.length > 2) SHAPE = TARGET.hull.map(function(p){ return [p[0] / 100 * W, p[1] / 100 * H]; });
+  else {
+    var cx = TARGET.x / 100 * W, cy = TARGET.y / 100 * H, r = TARGET.r || 110;
+    SHAPE = [];
+    for(var k = 0; k < 28; k++) SHAPE.push([cx + Math.cos(k / 28 * Math.PI * 2) * r, cy + Math.sin(k / 28 * Math.PI * 2) * r]);
+  }
+  return SHAPE;
+}
+/* how far a point is from the outline (below 0: inside it), and the way out (a unit vector) */
+function touch(px, py, poly){
+  var best = Infinity, qx = px, qy = py, inside = false, n = poly.length;
+  for(var i = 0, j = n - 1; i < n; j = i++){
+    var ax = poly[j][0], ay = poly[j][1], bx = poly[i][0], by = poly[i][1];
+    if((ay > py) !== (by > py) && px < (bx - ax) * (py - ay) / (by - ay) + ax) inside = !inside;
+    var ex = bx - ax, ey = by - ay, u = clamp(((px - ax) * ex + (py - ay) * ey) / (ex * ex + ey * ey || 1), 0, 1);
+    var cx = ax + ex * u, cy = ay + ey * u, d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+    if(d2 < best){ best = d2; qx = cx; qy = cy; }
+  }
+  var d = Math.sqrt(best);
+  if(d < 1e-6) return { d: 0, nx: 0, ny: -1 };
+  var nx = (px - qx) / d, ny = (py - qy) / d;
+  return inside ? { d: -d, nx: -nx, ny: -ny } : { d: d, nx: nx, ny: ny };
+}
+
 function Shot(c, i, thing, t0){
   this.c = c; this.i = i; this.t0 = t0; this.thing = thing; this.rain = c.mode === 'rain'; this.state = 'wait'; this.ready = false; this.dead = false;
+  this.drop = c.mode === 'drop';
   var seed = (c.seed || 1) + i * 131, r = function(k){ return hash(seed, k); };
   var side = c.from || 'sides';
   if(side === 'sides') side = r(1) < 0.5 ? 'left' : 'right';
@@ -164,6 +203,14 @@ function Shot(c, i, thing, t0){
   this.rot = 0;
   this.h = H * 0.25 * (c.size || 0.4) * (thing.scale || 1);
   this.pos = { x: 0, y: 0 }; this.vel = { x: 0, y: 0 }; this.from = null;
+  if(this.drop){                                                // its own pace; a light thing sways and flutters
+    var fall = thing.fall || 1;
+    this.vt = DROP * (c.speed || 1) * fall;
+    this.rr = this.h * 0.36;                                    // how near the outline it touches
+    this.sway = 120 * clamp(1 - fall, 0, 1);
+    this.freq = 0.45 + 0.35 * r(7); this.phase = r(8) * Math.PI * 2;
+    this.lean = r(9) < 0.5 ? -1 : 1;                            // which way it goes off the very top
+  }
   var img = this.el = new Image(), self = this;
   img.className = 'shot';
   img.style.height = this.h + 'px';
@@ -177,6 +224,7 @@ Shot.prototype.tick = function(dt, t){
   if(this.dead) return;
   if(!this.ready){ if(this.t0 < t) this.t0 = t; return; }       // (a picture still loading is thrown when it is there)
   if(t < this.t0) return;
+  if(this.drop){ this.dropTick(dt, t); return; }
   if(this.state === 'wait' && this.rain){                       // rain: somewhere along the top, straight down
     this.pos.x = W * (0.03 + 0.94 * this.r2); this.pos.y = -this.h;
     this.vel.x = this.jx * 70; this.vel.y = 520 * (this.c.speed || 1);
@@ -243,6 +291,55 @@ Shot.prototype.tick = function(dt, t){
   this.rot += this.spin * dt;
   this.el.style.transform = 'translate(' + this.pos.x + 'px,' + this.pos.y + 'px) translate(-50%,-50%) rotate(' + this.rot + 'rad)';
 };
+/* a dropped thing: let go above the streamer, it falls at its own pace; on the outline it slides round (the
+   part of its speed that goes into the outline is taken away, a push downhill is added) and goes on falling past */
+Shot.prototype.dropTick = function(dt, t){
+  var poly = shapeNow();
+  if(this.state === 'wait'){
+    var l = Infinity, rgt = -Infinity;
+    for(var k = 0; k < poly.length; k++){ l = Math.min(l, poly[k][0]); rgt = Math.max(rgt, poly[k][0]); }
+    var span = Math.max(240, (rgt - l) * 1.1);
+    this.pos.x = clamp((l + rgt) / 2 + (this.r2 - 0.5) * span, 30, W - 30); this.pos.y = -this.h;
+    this.vel.x = 0; this.vel.y = this.vt * 0.3;
+    this.state = 'drop'; this.tDrop = t; this.touching = false;
+    this.el.style.visibility = 'visible';
+  }
+  var age = t - this.tDrop, vt = this.vt;
+  if(!this.touching){                                           // in the air: a light thing sways; a heavy one keeps going
+    var want = this.sway * Math.sin(age * this.freq * Math.PI * 2 + this.phase);
+    this.vel.x += (want - this.vel.x) * Math.min(1, dt * (0.4 + 2.2 * clamp(1 - (this.thing.fall || 1), 0, 1)));
+  }
+  if(this.vel.y < vt) this.vel.y = Math.min(vt, this.vel.y + vt * 2.4 * dt);
+  else this.vel.y += (vt - this.vel.y) * Math.min(1, dt * 3);
+  this.pos.x += this.vel.x * dt; this.pos.y += this.vel.y * dt;
+  var c = touch(this.pos.x, this.pos.y, poly);
+  this.touching = c.d < this.rr;
+  if(this.touching){
+    this.pos.x += c.nx * (this.rr - c.d); this.pos.y += c.ny * (this.rr - c.d);
+    var vn = this.vel.x * c.nx + this.vel.y * c.ny;
+    if(!this.landed){                                           // the landing is the hit
+      this.landed = true;
+      var v = Math.hypot(this.vel.x, this.vel.y) || 1;
+      send({ type: 'hit', id: this.c.id, n: this.i, dx: this.vel.x / v, dy: this.vel.y / v, thing: this.thing.id });
+    }
+    if(vn < 0){ this.vel.x -= vn * c.nx; this.vel.y -= vn * c.ny; }
+    var tx = -c.ny, ty = c.nx;                                  // along the outline, downhill
+    if(ty < 0 || (ty === 0 && tx * (c.nx || this.lean) < 0)){ tx = -tx; ty = -ty; }
+    if(Math.abs(c.nx) < 0.05){ tx = this.lean; ty = 0; }        // on the very top: off its own side
+    if(c.ny < 0.3){                                             // on top of the outline (under it, it just falls away)
+      var a = vt * 3 * (Math.max(ty, 0) + 0.2);                 // (a little even where it is flat: nothing stays on top)
+      this.vel.x += tx * a * dt; this.vel.y += ty * a * dt;
+    }
+    var sp = Math.hypot(this.vel.x, this.vel.y), cap = vt * 1.25;          // it slides at its own pace too
+    if(sp > cap){ this.vel.x *= cap / sp; this.vel.y *= cap / sp; }
+    this.rot += (this.vel.x * tx + this.vel.y * ty) / Math.max(12, this.rr) * dt * 0.8;   // it rolls a little
+  } else if(this.sway > 30) this.rot = 0.5 * (this.vel.x / this.sway);   // a feather tilts as it sways
+  else this.rot += this.spin * 0.25 * dt;
+  if(age > 40) this.el.style.opacity = clamp(1 - (age - 40) / 1.5, 0, 1);
+  if(this.pos.y > H + this.h * 2 || this.pos.x < -this.h * 2 || this.pos.x > W + this.h * 2 || age > 41.5){ this.destroy(); return; }
+  this.el.style.transform = 'translate(' + this.pos.x + 'px,' + this.pos.y + 'px) translate(-50%,-50%) rotate(' + this.rot + 'rad)';
+};
+
 /* a thing that splats bursts where it hit, and is gone */
 Shot.prototype.burst = function(x, y){
   if(!this.thing.splat) return false;
@@ -262,7 +359,7 @@ function pow(x, y){
 function startThrow(c){
   var things = c.things || [];
   if(!things.length) return;
-  var rain = c.mode === 'rain', n = clamp(c.count || 1, 1, rain || c.mode === 'stream' ? 150 : 60), t = now();
+  var rain = c.mode === 'rain' || c.mode === 'drop', n = clamp(c.count || 1, 1, rain || c.mode === 'stream' ? 150 : 60), t = now();
   for(var i = 0; i < n && shots.length < 400; i++){
     var thing = things[Math.floor(hash((c.seed || 1) + 17, i) * things.length) % things.length];
     shots.push(new Shot(c, i, thing, t + (rain ? hash((c.seed || 1) + 29, i) * (c.seconds || 5) : i * (c.interval || 0))));
@@ -289,6 +386,7 @@ setInterval(bullTick, 250);
 function frame(ms){
   var t = ms / 1000, dt = Math.min(0.05, last ? t - last : 0);
   last = t;
+  SHAPE = null;                                                 // (the outline is worked out again this frame)
   for(var i = shots.length - 1; i >= 0; i--){
     shots[i].tick(dt, t);
     if(shots[i].dead) shots.splice(i, 1);
@@ -304,7 +402,7 @@ function connect(){
   ws = new WebSocket(proto + '://' + location.host + '/throw/ws/overlay' + (PREVIEW ? '?preview=1' : ''));
   ws.onmessage = function(e){
     var m; try { m = JSON.parse(e.data); } catch(err){ return; }
-    if(m.type === 'target'){ TARGET = m; showTarget(); }
+    if(m.type === 'target'){ TARGET = m; SHAPE = null; showTarget(); }
     else if(m.type === 'throw') startThrow(m.throw);
     else if(m.type === 'stop') clearShots();
     else if(m.type === 'wipe') wipe();
@@ -319,6 +417,6 @@ function connect(){
   ws.onclose = function(){ setTimeout(connect, 1500); };
 }
 connect();
-window.ThrowOverlay = { shots: function(){ return shots; }, splats: function(){ return splats; }, bull: function(){ return BULL; }, target: function(){ return TARGET; } };   // (for tests)
+window.ThrowOverlay = { shape: shapeNow, touch: touch, shots: function(){ return shots; }, splats: function(){ return splats; }, bull: function(){ return BULL; }, target: function(){ return TARGET; } };   // (for tests)
 </script>
 </body></html>

@@ -162,6 +162,7 @@ a line, or any one of them.
 
 - **How**: **thrown at me** (every one flies at you and hits; 60 at most), **rain from above** (they fall all over
   the screen and only the ones that land on you hit; 150 at most), **a stream from one side** (a jet; 150 at most),
+  **dropped on me** (they fall on you, each at its own pace, land and slide off; 150 at most),
   **one giant one** (one big, slow object with a hard knock) or **start a bullseye round** (for a while, throws are
   aimed loosely and only the ones that land on you count; throws are scored by the viewer's name). For the last two the
   number only has to be above 0.

@@ -78,7 +78,8 @@ TRIGGER_DEFAULTS: dict[str, Any] = {
     "throw_per_bits": 0,        # bits: one thing for every so many bits, up to `throw` (0 = always `throw`)
     "throw_items": [],          # which of the Throw tab's objects (their ids); empty = the ticked ones
     "throw_how": "throw",       # throw (each flies at the streamer) | rain (from above; the ones that land hit) |
-                                # stream (a jet from one side) | giant (one big one) | bullseye (starts a round)
+                                # stream (a jet from one side) | drop (they land on the streamer and slide off) |
+                                # giant (one big one) | bullseye (starts a round)
     "who": "everyone",          # command: who may use it (everyone | subs | vips | mods | broadcaster)
     "cooldown": 30,             # command: seconds before anyone can use it again
     "user_cooldown": 0,         # command: seconds before the same viewer can use it again
@@ -87,7 +88,7 @@ TRIGGER_DEFAULTS: dict[str, Any] = {
 LIMITS = {"bits": (1, 1_000_000), "cooldown": (0, 86400), "user_cooldown": (0, 86400),
           "throw": (0, 150), "throw_per_bits": (0, 1_000_000)}
 MAX_THROW_ITEMS = 40
-THROW_HOW = ("throw", "rain", "stream", "giant", "bullseye")
+THROW_HOW = ("throw", "rain", "stream", "drop", "giant", "bullseye")
 TRIGGER_ID = re.compile(r"^[a-z0-9]{4,16}$")
 REWARD_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 REWARD_TITLE_MAX = 45           # what Twitch allows for a reward's title
@@ -420,7 +421,7 @@ async def throw_objects() -> list[dict] | None:
 
 
 async def throw_now(count: int, items: list[str], how: str = "throw", user: str = "") -> str:
-    """Throw `count` things - or rain them, stream them, throw one giant, or start a bullseye round (the Throw
+    """Throw `count` things - or rain them, stream them, drop them, throw one giant, or start a bullseye round (the Throw
     plugin). `user`: who set it off, for a bullseye round's score. '' when they flew, else why nobody saw them."""
     try:
         if how == "bullseye":
