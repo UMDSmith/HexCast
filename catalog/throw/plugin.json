@@ -1,9 +1,9 @@
 {
   "id": "throw",
   "name": "Throw",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "api": 1,
-  "description": "Viewers throw things at you: tomatoes, pies, or any picture or GIF you add. Works on a VTube Studio model (the head is found and knocked through VTube Studio), on a Hexcast avatar, or on a spot you place over a webcam or any other program. Make it rain: objects fall all over the screen and the ones that land on you hit. Tomatoes, snowballs and pies splat. Each object can have its own size and its own sound when it hits. Drop lets things fall onto you at their own pace (a feather drifts, a brick drops); they land and slide off. One call throws; Bot-Free Redeems can throw from a redeem, a !command or bits.",
+  "description": "Viewers throw things at you: tomatoes, pies, or any picture or GIF you add. Works on a VTube Studio model (the head is found and knocked through VTube Studio), on a Hexcast avatar, or on a spot you place over a webcam or any other program. Make it rain: objects fall all over the screen and the ones that land on you hit. Tomatoes, snowballs and pies splat. Each object can have its own size and its own sound when it hits. Drop lets things fall onto you at their own pace (a feather drifts, a brick drops); they land and slide off. Put objects in named groups (food, soft things) and pick a group for each kind of throw or redeem. One call throws; Bot-Free Redeems can throw from a redeem, a !command or bits.",
   "icon": "🍅",
   "color": "#ef4444",
   "category": "Overlays",

@@ -45,6 +45,10 @@ engine makes of the avatar.
 
 Each event (throw, rain, stream, drop, giant) has its own number and its own objects (`<mode>_items`): a call that
 names no objects uses the event's own, and an event with none of its own uses the ticked ones.
+
+Groups (`groups`): named sets of objects - food, soft things, heavy things. Wherever objects are named (a call's
+`items`, an event's own, a Bot-Free Redeems row) a group is written `@<id>` (`items=@food,brick`, or `group=food`),
+and stands for the objects in it now. `@mix` is the built-in group of the ticked ones.
 """
 
 from __future__ import annotations
@@ -96,6 +100,8 @@ MAX_THROW = 60                                       # things in one throw
 MAX_RAIN = 150                                       # things in one rain
 MODES = ("throw", "rain", "stream", "giant", "drop")
 EVENTS = ("throw", "rain", "stream", "giant", "drop")    # each has its own objects: `<event>_items`
+MIX = "mix"                                          # the built-in group: the ticked objects (`@mix`)
+MAX_GROUPS = 40
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "target": "spot",           # who gets hit: spot | vts | avatar
@@ -123,6 +129,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "scales": {},               # object id -> its own size, as so many times the throw's (the ones that are not 1)
     "falls": {"feather": 0.25, "heart": 0.6, "rubber-duck": 0.8, "brick": 2.2},   # object id -> how fast it falls in a drop
     "sounds": {},               # object id -> its own Soundboard clip for when it hits (instead of the two above)
+    "groups": [],               # [{id, name, items}]: named sets of objects, called "@<id>" wherever objects are named
     # --- a stream: a jet of things from one side for a few seconds ---
     "stream_count": 60,
     "stream_seconds": 4.0,
@@ -132,7 +139,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "drop_count": 12,
     "drop_seconds": 3.0,        # they are let go over so long
     "drop_speed": 1.0,          # how fast everything falls (each object's own `falls` on top of it)
-    # --- each event's own objects (empty: the ticked ones) ---
+    # --- each event's own objects and groups ("@<id>"); empty: the ticked ones ---
     "throw_items": [],
     "rain_items": [],
     "stream_items": [],
@@ -177,7 +184,9 @@ def clean_config(cfg: Any) -> dict:
     out: dict[str, Any] = {}
     for k, dv in DEFAULT_CONFIG.items():
         v = cfg.get(k, dv)
-        if isinstance(dv, bool):
+        if k == "groups":
+            v = _clean_groups(v)
+        elif isinstance(dv, bool):
             v = _flag(v)
         elif isinstance(dv, (int, float)):
             lo, hi = _RANGES[k]
@@ -194,6 +203,29 @@ def clean_config(cfg: Any) -> dict:
         out[k] = v
     if not _HOST.match(out["vts_host"]):
         out["vts_host"] = "localhost"
+    return out
+
+
+def gid(name: Any) -> str:
+    """'Food Fight!' -> 'food-fight': what a group is called by (`@food-fight`)."""
+    return re.sub(r"[^a-z0-9]+", "-", str(name if name is not None else "").strip().lower().lstrip("@")).strip("-")[:32]
+
+
+def _clean_groups(raw: Any) -> list[dict]:
+    """[{id, name, items}]: an id once each (never `mix`, the built-in one), a name, object ids once each."""
+    out: list[dict] = []
+    seen = {MIX}
+    for g in raw[:MAX_GROUPS] if isinstance(raw, list) else []:
+        if not isinstance(g, dict):
+            continue
+        name = " ".join(str(g.get("name") if g.get("name") is not None else "").split())[:40]
+        key = gid(g.get("id") or name)
+        if not key or key in seen:
+            continue
+        items = g.get("items") if isinstance(g.get("items"), list) else []
+        seen.add(key)
+        out.append({"id": key, "name": name or key.replace("-", " "),
+                    "items": list(dict.fromkeys(s for s in (slug(str(i)) for i in items[:500]) if s))})
     return out
 
 
@@ -418,7 +450,8 @@ def status() -> dict:
 
 
 def state_msg() -> dict:
-    return {"type": "state", "config": CONFIG, "objects": objects(), "status": status()}
+    lib = objects()
+    return {"type": "state", "config": CONFIG, "objects": lib, "groups": groups(lib), "status": status()}
 
 
 async def tell_panels() -> None:
@@ -464,26 +497,79 @@ async def inside(method: str, path: str, body: dict | None = None) -> tuple[int,
     return r.status_code, data if isinstance(data, dict) else {}
 
 
-def pick_things(p: dict, mode: str = "throw") -> list[dict]:
-    """The objects a throw picks from: the ones it names (`items`, a list or "pie,tomato"; or `item`), else the
-    event's own (`<mode>_items`, the ones of them that are still there), else the ticked ones."""
-    lib = objects()
-    asked = p.get("items") if p.get("items") not in (None, "", []) else p.get("item")
-    if asked not in (None, "", []):
-        if isinstance(asked, str):
-            asked = [s for s in re.split(r"[,\s]+", asked) if s]
-        if not isinstance(asked, list):
-            raise Problem("`items` is a list of object ids (or \"pie,tomato\")")
-        by_id = {o["id"]: o for o in lib}
-        out = []
-        for a in asked[:40]:
-            o = by_id.get(slug(str(a))) or by_id.get(str(a))
-            if o is None:
-                raise Problem(f"no object {str(a)!r}", 404, objects=[o["id"] for o in lib])
-            out.append(o)
-        return out
+def groups(lib: list[dict] | None = None) -> list[dict]:
+    """Every group, the mix first: {id, name, items (the objects in it that are still there), builtin, call}.
+    `call` is what to write for it ("@" + call): its name as an id (`soft-things`), so a renamed group is called by
+    its new name - its id, which rows and redeems keep, answers too. (Its id when the name would mean another group.)"""
+    lib = objects() if lib is None else lib
+    have = {o["id"] for o in lib}
+    out = [{"id": MIX, "name": "the mix", "items": [o["id"] for o in lib if o["on"]], "builtin": True, "call": MIX}]
+    taken = {MIX} | {g["id"] for g in CONFIG["groups"]}
+    for g in CONFIG["groups"]:
+        key = gid(g["name"])
+        call = key if key == g["id"] or (key and key not in taken) else g["id"]
+        taken.add(call)
+        out.append({"id": g["id"], "name": g["name"], "items": [i for i in g["items"] if i in have], "builtin": False,
+                    "call": call})
+    return out
+
+
+def find_group(ref: Any, every: list[dict]) -> dict | None:
+    """A group by its id, or by its name as it is now (a renamed group still answers to its old id)."""
+    key = gid(ref)
+    return next((g for g in every if g["id"] == key), None) or next((g for g in every if gid(g["name"]) == key), None)
+
+
+def _refs(v: Any) -> list[str]:
+    if v in (None, "", []):
+        return []
+    if isinstance(v, str):
+        return [s for s in re.split(r"[,\s]+", v) if s]
+    if not isinstance(v, list):
+        raise Problem("`items` is a list of object ids and @groups (or \"pie,tomato\", \"@food\")")
+    return [str(x) for x in v]
+
+
+def expand(refs: list[str], lib: list[dict], strict: bool) -> list[dict]:
+    """Object ids and "@group"s -> the objects, each once. `strict` (what a call names): an unknown one is an
+    error; otherwise (an event's own, saved earlier) it is skipped."""
     by_id = {o["id"]: o for o in lib}
-    own = [by_id[i] for i in CONFIG.get(f"{mode}_items") or [] if i in by_id]
+    every = groups(lib)
+    out: dict[str, dict] = {}
+    for r in refs[:60]:
+        r = r.strip()
+        if r.startswith("@"):
+            g = find_group(r, every)
+            if g is None:
+                if strict:
+                    raise Problem(f"no group {r!r}", 404, groups=["@" + x["id"] for x in every])
+                continue
+            for i in g["items"]:
+                out.setdefault(i, by_id[i])
+        else:
+            o = by_id.get(slug(r)) or by_id.get(r)
+            if o is None:
+                if strict:
+                    raise Problem(f"no object {r!r}", 404, objects=[o["id"] for o in lib])
+                continue
+            out.setdefault(o["id"], o)
+    return list(out.values())
+
+
+def pick_things(p: dict, mode: str = "throw") -> list[dict]:
+    """The objects a throw picks from: the ones it names (`items`, a list or "pie,tomato"; or `item`; a group as
+    "@food", or `group=food`), else the event's own (`<mode>_items`, the ones of them that are still there), else the
+    ticked ones."""
+    lib = objects()
+    asked = _refs(p.get("items") if p.get("items") not in (None, "", []) else p.get("item"))
+    asked += ["@" + g.lstrip("@") for g in _refs(p.get("group") if p.get("group") not in (None, "", []) else p.get("groups"))]
+    if asked:
+        out = expand(asked, lib, strict=True)
+        if not out:
+            raise Problem("there is nothing in " + ", ".join(a for a in asked if a.startswith("@")) +
+                          " - put objects in the group in the Throw tab (Groups)", 404)
+        return out
+    own = expand(CONFIG.get(f"{mode}_items") or [], lib, strict=False)
     if own:
         return own
     out = [o for o in lib if o["on"]]
@@ -740,8 +826,9 @@ router = APIRouter(prefix="/throw", tags=["throw"])
 _NOCACHE = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
 
 API_DOC = {
-    "GET|POST /throw/api/throw": "throw now. All optional: count (1-60), item or items (object ids: \"pie,tomato\" "
-                                 "or a list; default: the ticked ones), size, speed, force, interval, "
+    "GET|POST /throw/api/throw": "throw now. All optional: count (1-60), item or items (object ids and @groups: "
+                                 "\"pie,tomato\", \"@food,brick\" or a list; default: the event's own, else the "
+                                 "ticked ones), group (\"food\": the same as items=@food), size, speed, force, interval, "
                                  "from (sides|left|right|top|random), sound (a Soundboard clip), flinch, "
                                  "target (spot|vts|avatar), avatar",
     "GET|POST /throw/api/rain": "make it rain: things fall from above all over the screen, and the ones that land on "
@@ -761,7 +848,13 @@ API_DOC = {
     "POST /throw/api/objects/<id>/splat?name=mark.png": "a picture of its own for the mark this object leaves (the "
                                                         "file is the body); DELETE goes back to the drawn mark",
     "GET|POST /throw/api/stop": "take everything that is in flight off the screen",
-    "GET /throw/api/objects": "the objects: id, name, url, on (in the mix), splat, scale, sound, fall",
+    "GET /throw/api/objects": "the objects: id, name, url, on (in the mix), splat, scale, sound, fall; and the groups",
+    "GET /throw/api/groups": "the groups: id, name, call (write it @call: its name, \"@soft-things\"; its id answers too), "
+                             "items (the objects in it); `mix` is the ticked ones",
+    "POST /throw/api/groups": "{name, items: [object ids]} - a new group; its id is made from the name",
+    "POST /throw/api/groups/<id>": "{name} renames it (it still answers to its id), {items: [...]} sets what is in it, "
+                                   "{add: id} / {remove: id} puts one object in or takes it out",
+    "DELETE /throw/api/groups/<id>": "delete a group (the objects stay; rows that used it use what else they name)",
     "POST /throw/api/objects?name=pie.png": "add a picture (the file is the request body); the same name replaces it",
     "POST /throw/api/objects/<id>": "{on: true|false} - in the mix or not; {splat: true|false} - bursts on a hit "
                                     "and leaves a mark, or bounces off; {scale: 0.2-4} - its own size, as so many "
@@ -774,8 +867,8 @@ API_DOC = {
                               "from, sound, flinch, rain_count, rain_seconds, spot_radius, splat_sound, splat_stay, "
                               "stream_count, stream_seconds, giant_size, drop_count, drop_seconds, drop_speed, "
                               "bullseye_seconds, bullseye_spread, vts_host, vts_port, vts_knock (params|move); "
-                              "throw_items, rain_items, stream_items, giant_items, drop_items (each event's own objects, "
-                              "[] = the ticked ones)",
+                              "throw_items, rain_items, stream_items, giant_items, drop_items (each event's own objects "
+                              "and @groups, [] = the ticked ones)",
     "GET|POST /throw/api/target": "x, y (percent of the stage): put the target there - the spot, or on a VTube "
                                   "Studio model the point of the model that is there now",
     "GET /throw/api/status": "overlays connected, who gets hit, VTube Studio's state",
@@ -949,7 +1042,90 @@ async def api_vts_connect():
 
 @router.get("/api/objects")
 async def api_objects():
-    return {"ok": True, "objects": objects()}
+    lib = objects()
+    return {"ok": True, "objects": lib, "groups": groups(lib)}
+
+
+@router.get("/api/groups")
+async def api_groups():
+    return {"ok": True, "groups": groups()}
+
+
+def _group_items(v: Any, have: set[str]) -> list[str]:
+    if not isinstance(v, list):
+        raise Problem("items is a list of object ids")
+    ids = [slug(str(i)) for i in v]
+    gone = [i for i in ids if i not in have]
+    if gone:
+        raise Problem("no object " + ", ".join(repr(i) for i in gone[:5]), 404)
+    return list(dict.fromkeys(ids))
+
+
+@router.post("/api/groups")
+async def api_add_group(request: Request):
+    """{name, items}: a new group. Its id comes from the name (food, food-2, ...)."""
+    global CONFIG
+    p = await _params(request)
+    name = " ".join(str(p.get("name") or "").split())[:40] or "new group"
+    if len(CONFIG["groups"]) >= MAX_GROUPS:
+        return _err(Problem(f"at most {MAX_GROUPS} groups"))
+    try:
+        items = _group_items(p.get("items") or [], {o["id"] for o in objects()})
+    except Problem as exc:
+        return _err(exc)
+    taken = {MIX} | {g["id"] for g in CONFIG["groups"]}
+    base = gid(name) or "group"
+    key, n = base, 2
+    while key in taken:
+        key, n = f"{base[:28]}-{n}", n + 1
+    CONFIG = save_config({**CONFIG, "groups": CONFIG["groups"] + [{"id": key, "name": name, "items": items}]})
+    await tell_panels()
+    return {"ok": True, "group": next(g for g in groups() if g["id"] == key)}
+
+
+@router.post("/api/groups/{key}")
+async def api_set_group(key: str, request: Request):
+    """{name}, {items: [...]}, {add: id}, {remove: id}."""
+    global CONFIG
+    p = await _params(request)
+    if gid(key) == MIX:
+        return _err(Problem("the mix is the objects ticked 'in the mix' - tick them under Objects"))
+    g = find_group(key, groups())
+    if g is None:
+        return _err(Problem(f"no group {key!r}", 404))
+    have = {o["id"] for o in objects()}
+    stored = next(x for x in CONFIG["groups"] if x["id"] == g["id"])
+    new = {**stored}
+    try:
+        if "name" in p:
+            new["name"] = " ".join(str(p.get("name") or "").split())[:40] or stored["name"]
+        if "items" in p:
+            new["items"] = _group_items(p["items"], have)
+        for k, put in (("add", True), ("remove", False)):
+            if p.get(k):
+                one = _group_items([p[k]], have)[0]
+                new["items"] = [i for i in new["items"] if i != one] + ([one] if put else [])
+    except Problem as exc:
+        return _err(exc)
+    CONFIG = save_config({**CONFIG, "groups": [new if x["id"] == g["id"] else x for x in CONFIG["groups"]]})
+    await tell_panels()
+    return {"ok": True, "group": next(x for x in groups() if x["id"] == g["id"])}
+
+
+@router.delete("/api/groups/{key}")
+async def api_remove_group(key: str):
+    """The group goes, and with it every event's mention of it; the objects stay."""
+    global CONFIG
+    if gid(key) == MIX:
+        return _err(Problem("the mix cannot be deleted - it is the objects ticked 'in the mix'"))
+    g = find_group(key, groups())
+    if g is None:
+        return _err(Problem(f"no group {key!r}", 404))
+    ref = "@" + g["id"]
+    CONFIG = save_config({**CONFIG, "groups": [x for x in CONFIG["groups"] if x["id"] != g["id"]],
+                          **{f"{e}_items": [x for x in CONFIG[f"{e}_items"] if x != ref] for e in EVENTS}})
+    await tell_panels()
+    return {"ok": True}
 
 
 @router.post("/api/objects")
@@ -1030,6 +1206,7 @@ async def api_remove_object(oid: str):
                               "scales": {k: v for k, v in CONFIG["scales"].items() if k != oid},
                               "sounds": {k: v for k, v in CONFIG["sounds"].items() if k != oid},
                               "falls": {k: v for k, v in CONFIG["falls"].items() if k != oid},
+                              "groups": [{**g, "items": [x for x in g["items"] if x != oid]} for g in CONFIG["groups"]],
                               **{f"{e}_items": [x for x in CONFIG[f"{e}_items"] if x != oid] for e in EVENTS}})
     await tell_panels()
     return {"ok": True}

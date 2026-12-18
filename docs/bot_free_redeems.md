@@ -170,8 +170,10 @@ a line, or any one of them.
 - **Bits**: fill in **One for every (bits)** and the number follows the cheer. With 100 there, 500 bits throw 5 and
   150 bits throw 1 - never more than **Throw at me**, which is the most one cheer can throw.
   Leave it at 0 and every cheer that reaches the row throws the row's number.
-- **Which objects**: tick some and the row throws only those (a tomato redeem). With none ticked it uses the objects
-  that are ticked in the Throw tab.
+- **Which groups and objects**: tick some and the row throws only those (a tomato redeem). The Throw tab's groups
+  come first (Throw 1.5 and newer; **the mix**, **Food fight**...): tick a group and the row throws from it as it is
+  now, so changing the group in the Throw tab changes the redeem too. With none ticked it uses what the Throw tab's
+  row for that kind uses (its own objects, else the mix).
 
 **▶ Test** throws too. If nothing flies, the row's status and the Recent list say why (the Throw source is not open in
 OBS, the plugin is not installed, an object was renamed).

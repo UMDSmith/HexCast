@@ -43,12 +43,14 @@ class Board:
         self.played, self.reply = [], None
         self.clips = {"audio": ["airhorn", "bonk", "ding"], "video": ["wow"]}
         self.things, self.thrown, self.throw_reply = None, [], (200, {"ok": True})    # the Throw plugin (None: not installed)
+        self.groups = None                                                            # its groups (Throw 1.5+)
 
     async def call(self, path, body=None):
         if path == "/api/list":
             return 200, self.clips
         if path == "/throw/api/objects":
-            return (404, {}) if self.things is None else (200, {"ok": True, "objects": self.things})
+            return (404, {}) if self.things is None else (200, {"ok": True, "objects": self.things,
+                                                                **({"groups": self.groups} if self.groups is not None else {})})
         if path in ("/throw/api/throw", "/throw/api/bullseye"):
             if self.things is None:
                 return 404, {}
@@ -560,6 +562,28 @@ def test_a_row_throws_so_many_and_bits_throw_one_for_every_n(rd):
     assert rd.board.thrown[-1] == {"count": 30, "items": ["feather"], "mode": "drop", "user": "Viewer"}
     with pytest.raises(rd.Problem):
         rd.clean_trigger({"kind": "redeem", "throw": 5, "throw_how": "hail"})
+
+
+def test_a_row_can_throw_the_throw_tabs_groups(rd):
+    watch(rd.tc)
+    rd.board.things = THINGS
+    rd.board.groups = [{"id": "mix", "name": "the mix", "items": ["tomato", "pie"], "builtin": True},
+                       {"id": "food", "name": "Food", "items": ["pie"]}, {"id": "empty", "name": "Empty", "items": []}]
+    s = run(rd.status())
+    assert s["throw"][:3] == [{"id": "@mix", "name": "the mix", "group": True, "items": ["tomato", "pie"], "url": "/t.png"},
+                              {"id": "@food", "name": "Food", "group": True, "items": ["pie"], "url": "/p.png"},
+                              {"id": "@empty", "name": "Empty", "group": True, "items": [], "url": ""}]
+    assert s["throw"][3:] == THINGS                                         # the groups first, then the objects
+    rows(rd, {"kind": "command", "command": "!food", "throw": 6, "throw_items": ["@Food", "tomato"]})
+    assert rd.CONFIG["triggers"][0]["throw_items"] == ["@food", "tomato"]
+    assert run(rd.status())["triggers"][0]["problem"] == ""
+    chat(rd, "!food", mid="g1")
+    assert rd.board.thrown[-1] == {"count": 6, "items": ["@food", "tomato"], "user": "Viewer"}    # Throw opens the group
+    rd.board.groups = rd.board.groups[:1]                                   # the group was deleted in the Throw tab
+    p = run(rd.status())["triggers"][0]["problem"]
+    assert "not in the Throw tab" in p and "@food" in p
+    rd.board.groups = None                                                  # an older Throw, with no groups: only objects
+    assert run(rd.status())["throw"] == THINGS
 
 
 def test_a_throw_that_nobody_saw_is_said(rd):

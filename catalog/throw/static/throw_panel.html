@@ -120,6 +120,25 @@
   .pk span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .pk.on{border-color:var(--accent);background:#1a1426;color:var(--ink)}
   .pick-box .row{margin-top:8px}
+  .pick-box .cap{font-size:11px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase;font-weight:600;margin:0 0 5px}
+  .pick-groups{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px;align-items:center}
+  .pick-groups .none{font-size:12px;color:var(--dim)}
+  .pg{background:#08080c;border:1px solid var(--line);border-radius:99px;padding:4px 11px;cursor:pointer;color:var(--dim);font:12.5px inherit}
+  .pg i{font-style:normal;font-size:11px;margin-left:5px;opacity:.75}
+  .pg.on{border-color:var(--accent);background:#1a1426;color:var(--ink)}
+  /* the groups: named sets of objects */
+  .grps{display:flex;flex-direction:column;gap:8px}
+  .grp{border:1px solid var(--line);border-radius:10px;background:#0d0d13;padding:8px 10px}
+  .grp-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .grp-head input.g-name{flex:0 0 190px;padding:6px 8px;font-size:14px}
+  .grp-head .g-nm{flex:0 0 190px;font-size:14px;font-weight:600;padding-left:9px}
+  .grp-head code{font:12px var(--mono);color:var(--dim);min-width:70px}
+  .grp-head .none{font-size:12.5px;color:var(--dim)}
+  .g-strip{flex:1;display:flex;gap:4px;align-items:center;min-width:120px;overflow:hidden;color:var(--dim);font-size:12.5px}
+  .g-strip img{width:28px;height:28px;object-fit:contain}
+  .grp .pick-grid{grid-template-columns:repeat(auto-fill,minmax(78px,1fr));max-height:none;margin-top:10px}
+  .grp button.sec{padding:6px 11px;font-size:12.5px}
+  .grp button.g-del:hover{border-color:#ff5a5a;color:#ff8a8a}
   pre.api{background:#08080c;border:1px solid var(--line);border-radius:8px;padding:12px;
           font:12.5px/1.55 var(--mono);color:#cfd3ff;overflow:auto;white-space:pre}
 </style></head>
@@ -196,6 +215,13 @@
   </div>
 
   <div class="card">
+    <h2>Groups</h2>
+    <p class="hint">A group is a set of objects with a name: food, soft things, heavy things. Pick a group in a row's <b>Objects</b> at the top, or on a Bot-Free Redeems row, and it throws from that group; change the group here and everything that uses it follows. A row can use several groups, and single objects too. <b>The mix</b> is the group of the objects ticked <b>in the mix</b>. A bot names a group with an @: <code>items=@food</code>.</p>
+    <div class="grps" id="groups"></div>
+    <div class="row"><input type="text" id="g-new" maxlength="40" placeholder="A new group's name: food, soft things..." style="flex:0 0 300px"><button class="sec" id="btn-group">+ Make the group</button></div>
+  </div>
+
+  <div class="card">
     <h2>How they fly</h2>
     <p class="hint">What every throw uses when the call says nothing else (how many, and which objects, are on each row at the top). Saved as you change it.</p>
     <div class="grid">
@@ -243,7 +269,7 @@
 <script src="/static/hexbar.js?v=2"></script>
 <script>
 var $ = function(id){ return document.getElementById(id); };
-var CFG = null, OBJECTS = [], STATUS = null, ORIGIN = location.origin;
+var CFG = null, OBJECTS = [], GROUPS = [], STATUS = null, ORIGIN = location.origin;
 var NUMS = ['size', 'speed', 'force', 'interval', 'spot_radius', 'splat_stay', 'drop_speed', 'bullseye_spread'];
 var _toastT = 0;
 function toast(msg){
@@ -291,27 +317,50 @@ function evRow(e){
     + (e.s ? '<label class="n">' + e.sLabel + '<input type="number" class="ev-s" data-k="' + e.s + '" min="' + (e.sMin || 0.5) + '" max="' + e.sMax + '" step="' + (e.sStep || 0.5) + '"></label>'
            : '<span></span>')
     + (e.noItems ? '<span class="none">what is thrown at you while it runs</span>'
-                 : '<details class="pick" data-ev="' + e.id + '"><summary></summary><div class="pick-box"><p>Which objects this one uses. None picked: the ones ticked <b>in the mix</b> under Objects.</p>'
-                   + '<div class="pick-grid"></div><div class="row"><button class="sec pk-mix">Use the mix</button><button class="sec pk-done">Done</button></div></div></details>')
+                 : '<details class="pick" data-ev="' + e.id + '"><summary></summary><div class="pick-box"><p>What this one throws: whole groups, single objects, or both. Nothing picked: <b>the mix</b>.</p>'
+                   + '<div class="cap">Groups</div><div class="pick-groups"></div><div class="cap">Objects</div><div class="pick-grid"></div>'
+                   + '<div class="row"><button class="sec pk-mix">Use the mix</button><button class="sec pk-done">Done</button></div></div></details>')
     + '<button class="act go"' + (e.id === 'bullseye' ? ' id="btn-bull"' : '') + '>' + e.go + '</button></div>';
 }
 $('evs').innerHTML = EVENTS.map(evRow).join('');
 function evOf(id){ return EVENTS.filter(function(e){ return e.id === id; })[0]; }
 function evItems(id){ return (CFG && CFG[id + '_items']) || []; }
+function objIndex(){ var names = {}; OBJECTS.forEach(function(o){ names[o.id] = o; }); return names; }
+function groupOf(ref){ var id = String(ref).slice(1); return GROUPS.filter(function(g){ return g.id === id; })[0]; }
+/* what a row names (object ids and "@group"s) that is still there */
+function refsOf(ev){
+  var names = objIndex();
+  return evItems(ev).filter(function(r){ return r.charAt(0) === '@' ? !!groupOf(r) : !!names[r]; });
+}
+function refName(r, names){ return r.charAt(0) === '@' ? groupOf(r).name : names[r].name; }
+/* The pickers' buttons are made once and then only marked on or off: a click must not take away the very button it
+   landed on (the "click anywhere else closes it" below would then see a click outside, and close the picker). */
 function showEvents(){
   if(!CFG) return;
   Array.prototype.forEach.call(document.querySelectorAll('#evs input[data-k]'), function(inp){
     if(document.activeElement !== inp) inp.value = CFG[inp.dataset.k];
   });
-  var names = {}; OBJECTS.forEach(function(o){ names[o.id] = o; });
+  var names = objIndex();
+  var key = JSON.stringify([GROUPS.map(function(g){ return [g.id, g.name, g.items.length]; }), OBJECTS.map(function(o){ return [o.id, o.name, o.url]; })]);
   Array.prototype.forEach.call(document.querySelectorAll('#evs details.pick'), function(d){
-    var ids = evItems(d.dataset.ev).filter(function(i){ return names[i]; });
-    d.querySelector('summary').innerHTML = '<small>Objects</small>' + (ids.length
-      ? esc(ids.slice(0, 2).map(function(i){ return names[i].name; }).join(', ') + (ids.length > 2 ? ' +' + (ids.length - 2) : ''))
+    var refs = refsOf(d.dataset.ev);
+    d.querySelector('summary').innerHTML = '<small>Objects</small>' + (refs.length
+      ? esc(refs.slice(0, 2).map(function(r){ return refName(r, names); }).join(', ') + (refs.length > 2 ? ' +' + (refs.length - 2) : ''))
       : 'the mix');
-    d.querySelector('.pick-grid').innerHTML = OBJECTS.map(function(o){
-      return '<button class="pk' + (ids.indexOf(o.id) >= 0 ? ' on' : '') + '" data-id="' + esc(o.id) + '" title="' + esc(o.name) + '"><img src="' + esc(o.url) + '" alt=""><span>' + esc(o.name) + '</span></button>';
-    }).join('');
+    if(d.dataset.key !== key){
+      d.querySelector('.pick-groups').innerHTML = GROUPS.map(function(g){
+        return '<button class="pg" data-ref="@' + esc(g.id) + '" title="' + esc(g.items.length + ' object' + (g.items.length === 1 ? '' : 's') + (g.builtin ? ': the ones ticked in the mix' : '') + ' - @' + (g.call || g.id)) + '">'
+          + esc(g.name) + '<i>' + g.items.length + '</i></button>';
+      }).join('') + (GROUPS.length < 2 ? '<span class="none">make more under <b>Groups</b>, further down</span>' : '');
+      d.querySelector('.pick-grid').innerHTML = OBJECTS.map(function(o){
+        return '<button class="pk" data-ref="' + esc(o.id) + '" data-id="' + esc(o.id) + '" title="' + esc(o.name) + '"><img src="' + esc(o.url) + '" alt=""><span>' + esc(o.name) + '</span></button>';
+      }).join('');
+      d.dataset.key = key;
+    }
+    Array.prototype.forEach.call(d.querySelectorAll('[data-ref]'), function(b){
+      var r = b.dataset.ref;
+      b.classList.toggle('on', refs.indexOf(r) >= 0 || (r === '@mix' && !refs.length));
+    });
   });
 }
 function evValue(inp){
@@ -329,11 +378,12 @@ $('evs').addEventListener('change', function(e){
 });
 $('evs').addEventListener('click', function(e){
   var row = e.target.closest('.ev'); if(!row) return;
-  var ev = row.dataset.ev, pk = e.target.closest('.pk');
-  if(pk){                                                       // pick or unpick an object for this event
+  var ev = row.dataset.ev, pk = e.target.closest('[data-ref]');
+  if(pk){                                                       // pick or unpick a group or an object for this event
     e.preventDefault();
-    var ids = evItems(ev).slice(), at = ids.indexOf(pk.dataset.id);
-    if(at >= 0) ids.splice(at, 1); else ids.push(pk.dataset.id);
+    var ids = refsOf(ev), at = ids.indexOf(pk.dataset.ref);
+    if(pk.dataset.ref === '@mix' && !ids.length) return;       // (nothing picked is the mix already)
+    if(at >= 0) ids.splice(at, 1); else ids.push(pk.dataset.ref);
     var part = {}; part[ev + '_items'] = ids; save(part, true); showEvents();
     return;
   }
@@ -352,7 +402,11 @@ $('evs').addEventListener('click', function(e){
   api('POST', ev, q).then(said);
 });
 document.addEventListener('click', function(e){                 // a click anywhere else closes an open picker
-  Array.prototype.forEach.call(document.querySelectorAll('#evs details.pick[open]'), function(d){ if(!d.contains(e.target)) d.open = false; });
+  if(!document.documentElement.contains(e.target)) return;      // (something the click itself redrew: it was inside)
+  var path = e.composedPath ? e.composedPath() : [];
+  Array.prototype.forEach.call(document.querySelectorAll('#evs details.pick[open]'), function(d){
+    if(!d.contains(e.target) && path.indexOf(d) < 0) d.open = false;
+  });
 });
 $('btn-wipe').onclick = function(){ api('POST', 'wipe'); };
 $('btn-stop').onclick = function(){ api('POST', 'stop'); };
@@ -556,6 +610,67 @@ drop.ondragover = function(e){ e.preventDefault(); drop.classList.add('over'); }
 drop.ondragleave = function(){ drop.classList.remove('over'); };
 drop.ondrop = function(e){ e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files); };
 
+/* ---- groups: named sets of objects. A name being typed is not redrawn under the hand. */
+var G_OPEN = {}, _grpHtml = '', _grpLate = false;
+function grpBusy(){ var a = document.activeElement; return !!(a && a.classList && a.classList.contains('g-name') && $('groups').contains(a)); }
+function drawGroups(){
+  if(grpBusy()){ _grpLate = true; return; }
+  _grpLate = false;
+  var names = objIndex();
+  var html = GROUPS.map(function(g){
+    var strip = g.items.slice(0, 12).map(function(i){ var o = names[i]; return o ? '<img src="' + esc(o.url) + '" alt="" title="' + esc(o.name) + '">' : ''; }).join('')
+      + (g.items.length > 12 ? '<span>+' + (g.items.length - 12) + '</span>' : '') + (g.items.length ? '' : '<span>' + (g.builtin ? 'nothing ticked' : 'empty - pick its objects') + '</span>');
+    if(g.builtin) return '<div class="grp" data-id="mix"><div class="grp-head"><span class="g-nm">the mix</span><code>@mix</code><div class="g-strip">' + strip
+      + '</div><span class="none">the objects ticked <b>in the mix</b> under Objects</span></div></div>';
+    var open = !!G_OPEN[g.id];
+    return '<div class="grp" data-id="' + esc(g.id) + '"><div class="grp-head">'
+      + '<input type="text" class="g-name" maxlength="40" value="' + esc(g.name) + '" title="Its name - what you see on the rows">'
+      + '<code title="What a bot calls it (its name; renamed, it still answers to @' + esc(g.id) + ')">@' + esc(g.call || g.id) + '</code>'
+      + '<div class="g-strip">' + strip + '</div>'
+      + '<button class="sec g-edit">' + (open ? 'Done' : 'Pick its objects') + '</button>'
+      + '<button class="sec g-del" title="Delete this group (its objects stay)">Delete</button></div>'
+      + (open ? '<div class="pick-grid">' + OBJECTS.map(function(o){
+          return '<button class="pk' + (g.items.indexOf(o.id) >= 0 ? ' on' : '') + '" data-id="' + esc(o.id) + '" title="' + esc(o.name) + '"><img src="' + esc(o.url) + '" alt=""><span>' + esc(o.name) + '</span></button>';
+        }).join('') + '</div>' : '')
+      + '</div>';
+  }).join('');
+  if(html !== _grpHtml){ _grpHtml = html; $('groups').innerHTML = html; }
+}
+$('groups').addEventListener('focusout', function(){ setTimeout(function(){ if(_grpLate) drawGroups(); }, 0); });
+$('groups').addEventListener('click', function(e){
+  var box = e.target.closest('.grp'); if(!box || box.dataset.id === 'mix') return;
+  var id = box.dataset.id, g = GROUPS.filter(function(x){ return x.id === id; })[0]; if(!g) return;
+  var pk = e.target.closest('.pk');
+  if(pk){                                                       // in the group or out of it
+    var on = g.items.indexOf(pk.dataset.id) < 0;
+    g.items = on ? g.items.concat([pk.dataset.id]) : g.items.filter(function(i){ return i !== pk.dataset.id; });
+    drawGroups(); showEvents();
+    api('POST', 'groups/' + encodeURIComponent(id), on ? {add: pk.dataset.id} : {remove: pk.dataset.id}).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
+  } else if(e.target.classList.contains('g-edit')){ G_OPEN[id] = !G_OPEN[id]; drawGroups(); }
+  else if(e.target.classList.contains('g-del')){
+    if(e.target.dataset.sure !== '1'){ e.target.dataset.sure = '1'; e.target.textContent = 'Sure? Delete'; return; }
+    api('DELETE', 'groups/' + encodeURIComponent(id)).then(function(r){ if(!r.ok) toast(r.error || 'Could not delete'); });
+  }
+});
+$('groups').addEventListener('change', function(e){
+  if(!e.target.classList.contains('g-name')) return;
+  var id = e.target.closest('.grp').dataset.id;
+  api('POST', 'groups/' + encodeURIComponent(id), {name: e.target.value}).then(function(r){ if(!r.ok) toast(r.error || 'Could not save'); });
+});
+$('btn-group').onclick = function(){                            // made with its name; then its objects are picked
+  var name = $('g-new').value.trim();
+  if(!name){ toast('Type the group\'s name first'); $('g-new').focus(); return; }
+  api('POST', 'groups', {name: name}).then(function(r){
+    if(!r.ok){ toast(r.error || 'Could not make it'); return; }
+    $('g-new').value = '';
+    G_OPEN[r.group.id] = true;
+    if(!GROUPS.some(function(g){ return g.id === r.group.id; })) GROUPS.push(r.group);
+    drawGroups(); showEvents();
+    toast('Now click the objects that are in it');
+  });
+};
+$('g-new').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('btn-group').click(); });
+
 /* ---- placing the target: click or drag in the preview */
 var stage = $('pl-stage'), _placeT = 0, _placeAt = null;
 function place(e){
@@ -584,7 +699,7 @@ $('api').textContent =
   ORIGIN + '/throw/api/bullseye?seconds=30        then: /throw/api/throw?count=3&user=SomeViewer\n' +
   ORIGIN + '/throw/api/wipe\n' +
   ORIGIN + '/throw/api/stop\n\n' +
-  'count 1-60 · items: object names (under each picture) · size, speed, force · from: sides, left, right, top, random\n' +
+  'count 1-60 · items: object names (under each picture) and @groups (Groups: items=@food) · size, speed, force · from: sides, left, right, top, random\n' +
   'sound: a Soundboard clip (an object with a sound of its own keeps it) · the whole list: ' + ORIGIN + '/throw/api';
 
 function connect(){
@@ -596,8 +711,8 @@ function connect(){
     var first = !CFG;
     var mine = _pending;                              // (what was changed here a moment ago is not overwritten)
     CFG = m.config; for(var k in mine) CFG[k] = mine[k];
-    OBJECTS = m.objects; STATUS = m.status;
-    showConfig(); drawObjects(); showEvents(); showStatus();
+    OBJECTS = m.objects; GROUPS = m.groups || []; STATUS = m.status;
+    showConfig(); drawObjects(); drawGroups(); showEvents(); showStatus();
     if(first && CFG.target === 'avatar') loadAvatars();
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };

@@ -19,6 +19,9 @@
     drops), lands on you, slides round you and falls past.
     Each of these is a row at the top of the tab with its own number and its own objects; what a row is set to is
     also what a redeem or a bot gets when it does not say.
+    <b>Groups</b> are sets of objects with a name (food, soft things): pick one or several on a row, or on a
+    Bot-Free Redeems row, and change the group in one place. A bot writes a group with an @:
+    <code>items=@food-fight</code>. <b>The mix</b> is the group of the ticked objects.
     <b>Start bullseye</b> starts a round with rings on you and a score on screen: throws are aimed loosely and
     only the ones that land on you count.
     With <b>Bot-Free Redeems</b> a channel point redeem, a <b>!command</b> or bits can throw (so many per
@@ -40,7 +43,9 @@
     <tr><td>GET|POST /throw/api/wipe</td><td>wipe the splat marks off</td></tr>
     <tr><td>POST /throw/api/objects/&lt;id&gt;/splat?name=mark.png</td><td>the object's own mark picture (the file is the body); <code>DELETE</code> goes back to the drawn mark</td></tr>
     <tr><td>GET|POST /throw/api/stop</td><td>take everything in flight off the screen</td></tr>
-    <tr><td>GET /throw/api/objects</td><td>the objects: <code>id</code>, <code>name</code>, <code>url</code>, <code>on</code> (in the mix), <code>splat</code>, <code>scale</code>, <code>sound</code>, <code>fall</code></td></tr>
+    <tr><td>GET /throw/api/objects</td><td>the objects: <code>id</code>, <code>name</code>, <code>url</code>, <code>on</code> (in the mix), <code>splat</code>, <code>scale</code>, <code>sound</code>, <code>fall</code>; and the groups</td></tr>
+    <tr><td>GET|POST /throw/api/groups</td><td>the groups (<code>id</code>, <code>name</code>, <code>call</code>: write it <code>@call</code>, <code>items</code>; <code>mix</code> is the ticked objects) · <code>POST {"name": "Food fight", "items": ["tomato", "pie"]}</code> makes one</td></tr>
+    <tr><td>POST /throw/api/groups/&lt;id&gt;</td><td><code>{"name": ...}</code> renames it (it still answers to its old name) · <code>{"items": [...]}</code> · <code>{"add": "pie"}</code> · <code>{"remove": "pie"}</code> · <code>DELETE</code> deletes it (the objects stay)</td></tr>
     <tr><td>POST /throw/api/objects?name=pie.png</td><td>add a picture (.png, .jpg, .webp, .gif): the file is the request body. The same name replaces it.</td></tr>
     <tr><td>POST /throw/api/objects/&lt;id&gt;</td><td><code>{"on": false}</code> takes it out of the mix · <code>{"splat": true}</code> makes it splat · <code>{"scale": 2}</code> its own size, times the throw's (0.2-4) · <code>{"sound": "boing"}</code> its own Soundboard clip when it hits (<code>""</code>: the usual one) · <code>{"fall": 0.25}</code> how fast it falls in a drop · <code>DELETE</code> deletes one of your own</td></tr>
     <tr><td>GET|POST /throw/api/target</td><td><code>x</code>, <code>y</code> in percent of the screen: put the target there</td></tr>

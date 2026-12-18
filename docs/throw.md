@@ -6,14 +6,14 @@ Viewers throw things at you. Each thing flies in from off screen, hits you and d
 - **OBS browser source:** `http://localhost:4747/throw/overlay` (1920×1080, above whatever shows you)
 - **API:** `http://localhost:4747/throw/api/…`
 
-Contents: [The rows at the top](#the-rows-at-the-top) · [Who gets hit](#who-gets-hit) · [VTube Studio](#vtube-studio) · [Objects](#objects) · [Splats](#splats) · [Make it rain](#make-it-rain) · [Drop](#drop) · [Stream and giant](#stream-and-giant) · [Bullseye](#bullseye) · [How many](#how-many) · [Redeems, commands and bits](#redeems-commands-and-bits) · [API](#api) · [Troubleshooting](#troubleshooting)
+Contents: [The rows at the top](#the-rows-at-the-top) · [Who gets hit](#who-gets-hit) · [VTube Studio](#vtube-studio) · [Objects](#objects) · [Groups](#groups) · [Splats](#splats) · [Make it rain](#make-it-rain) · [Drop](#drop) · [Stream and giant](#stream-and-giant) · [Bullseye](#bullseye) · [How many](#how-many) · [Redeems, commands and bits](#redeems-commands-and-bits) · [API](#api) · [Troubleshooting](#troubleshooting)
 
 ## The rows at the top
 
 The top of the tab has one row for each way to throw things at you: **Throw**, **Rain**, **Stream**, **Drop**, **Giant** and **Bullseye**. Each row has:
 
 - its own **How many** (and **For** / **Over** how many seconds, or a giant's **Size**, or how long a bullseye round **Lasts**);
-- its own **Objects**: click it and pick the ones this row uses. None picked means the ones ticked **in the mix** under Objects;
+- its own **Objects**: click it and pick what this row throws: whole [groups](#groups), single objects, or both (the list stays open while you pick; click **Done** or anywhere else to close it). Nothing picked means **the mix**, the objects ticked **in the mix** under Objects;
 - a button that tries it right away, with what the row shows.
 
 What a row is set to is also what a redeem or a bot gets when its call leaves it out: a Bot-Free Redeems row set to **dropped on me** with no objects of its own drops the Drop row's objects.
@@ -64,6 +64,16 @@ Under each object are two settings of its own (Throw 1.3 and newer):
 - **Falls** (`fall`, 0.1-4, Throw 1.4 and newer): how fast it comes down in a [Drop](#drop). Slow ones (below about ×0.5) drift and flutter like a feather; ×1 is the drop's own speed; ×2 and up drops like a brick. Out of the box the feather (×0.25), the heart and the rubber duck are slow and the brick (×2.2) is fast.
 
 Both work on a Hexcast avatar too, with Avatars 1.16 or newer; an older Avatars throws every object at the same size with the usual sound.
+
+## Groups
+
+A group is a set of objects with a name: food, soft things, heavy things (Throw 1.5 and newer). Make one under **Groups**: type its name, press **+ Make the group**, then click the objects that are in it. **Pick its objects** opens that list again, **Delete** removes the group (the objects stay).
+
+- Pick a group in a row's **Objects** at the top, or tick it on a Bot-Free Redeems row, and that row throws from the group. Change the group and every row that uses it follows.
+- A row can use several groups, and single objects with them: **Soft things** and **Food fight** and the brick throws from all of those, each object once.
+- **The mix** is a group too: the objects ticked **in the mix**. It is what a row with nothing picked throws, and it can be picked with other groups.
+- A bot writes a group with an `@` wherever it names objects: `items=@food-fight`, `items=@soft-things,brick`, or `group=food-fight`. The name to write is shown next to each group (its name, in small letters with `-` for spaces). A renamed group still answers to the name it was made with, so rows and redeems keep working.
+- A group with no objects throws nothing: a call that names it is told so, and a row that uses only that group throws the mix.
 
 ## Splats
 
@@ -123,11 +133,11 @@ Bullseye needs the Throw source, so it does not work with a Hexcast avatar as th
 - A call that doesn't: the **How many** of that event's row at the top of the tab.
 - A redeem or command row in Bot-Free Redeems has its own number; a bits row can throw one for every N bits.
 
-Which objects works the same way: the call's `item` / `items`, else the row's own **Objects** (`throw_items`, `rain_items`, `stream_items`, `drop_items`, `giant_items`), else the ones ticked **in the mix**.
+Which objects works the same way: the call's `item` / `items` / `group`, else the row's own **Objects** (`throw_items`, `rain_items`, `stream_items`, `drop_items`, `giant_items`: objects and `@groups`), else the ones ticked **in the mix**.
 
 ## Redeems, commands and bits
 
-With **Bot-Free Redeems** installed, every row of its tab gets a **Throw at me** number and a **How**: a channel point redeem, a `!command` or a cheer then throws that many **at you**, as **rain from above**, as **a stream from one side** or **dropped on me**, throws **one giant one**, or **starts a bullseye round**. On a bits row, **One for every (bits)** makes the number follow the cheer (100: 500 bits throw 5), up to the row's number. Tick objects on the row to throw only those (a tomato redeem); none ticked uses the mix. See [bot_free_redeems.md](bot_free_redeems.md#throwing-things).
+With **Bot-Free Redeems** installed, every row of its tab gets a **Throw at me** number and a **How**: a channel point redeem, a `!command` or a cheer then throws that many **at you**, as **rain from above**, as **a stream from one side** or **dropped on me**, throws **one giant one**, or **starts a bullseye round**. On a bits row, **One for every (bits)** makes the number follow the cheer (100: 500 bits throw 5), up to the row's number. Tick groups or objects on the row to throw only those (a tomato redeem, a food-fight redeem); none ticked uses what the Throw tab's row for that kind uses. See [bot_free_redeems.md](bot_free_redeems.md#throwing-things).
 
 A bot of your own calls the API instead.
 
@@ -142,7 +152,11 @@ GET|POST /throw/api/drop       let things go above you: they land and slide off 
 GET|POST /throw/api/bullseye   start a bullseye round (seconds, spread)   ·   /throw/api/bullseye/stop ends it
 GET|POST /throw/api/wipe       wipe the splat marks off
 GET|POST /throw/api/stop       take everything in flight off the screen
-GET      /throw/api/objects    the objects
+GET      /throw/api/objects    the objects, and the groups
+GET      /throw/api/groups     the groups: id, name, call (write it @call), items; "mix" is the ticked objects
+POST     /throw/api/groups     {"name": "Food fight", "items": ["tomato", "pie"]}: a new group
+POST     /throw/api/groups/<id>  {"name": ...} renames it · {"items": [...]} sets what is in it · {"add": "pie"} · {"remove": "pie"}
+DELETE   /throw/api/groups/<id>  delete a group (the objects stay; rows that used it use what else they name)
 POST     /throw/api/objects?name=pie.png     add a picture (the file is the request body)
 POST     /throw/api/objects/<id>             {"on": false}: out of the mix · {"splat": true}: it splats
                                              {"scale": 2}: its own size, times the throw's (0.2-4; 1 = as the others)
@@ -167,7 +181,8 @@ GET      /throw/api            this list, as JSON
 | `seconds` | rain and stream: how long it lasts; drop: over how long they are let go (0.2-60) |
 | `user` | who threw: a bullseye round keeps score by this name |
 | `splat_sound`, `stay` | the clip for a hit that splats · seconds a mark stays |
-| `item`, `items` | object names: `tomato`, `pie,tomato`, or a JSON list. Default: the event's own objects, else the ticked ones |
+| `item`, `items` | object names and `@groups`: `tomato`, `pie,tomato`, `@food-fight,brick`, or a JSON list. Default: the event's own objects, else the ticked ones |
+| `group` | a group's name: `group=food-fight` is `items=@food-fight` (several: `group=food-fight,soft-things`) |
 | `size` | 1 = a quarter of the screen's height (default 0.4) |
 | `speed` | 0.2-4 |
 | `force` | 0-3: how hard a hit knocks the head (0 = not at all) |
@@ -183,13 +198,14 @@ curl "http://localhost:4747/throw/api/throw?count=10"
 curl "http://localhost:4747/throw/api/throw?count=3&items=tomato,pie&from=top"
 curl "http://localhost:4747/throw/api/rain?count=80&seconds=8&items=snowball"
 curl "http://localhost:4747/throw/api/drop?count=20&items=feather,brick"
+curl "http://localhost:4747/throw/api/throw?count=8&items=@food-fight"
 curl -X POST http://localhost:4747/throw/api/throw -H "Content-Type: application/json" -d '{"count": 20, "sound": "bonk", "force": 2}'
 curl -X POST "http://localhost:4747/throw/api/objects?name=shoe.png" --data-binary @shoe.png
 ```
 
 The answer: `{"ok": true, "id": "…", "target": "vts", "count": 10, "objects": ["pie", "tomato"], "overlays": 1}`. With no Throw source open in OBS it also carries a `note` saying so.
 
-The settings (`/throw/api/config`): `target`, `spot_x`, `spot_y`, `avatar`, `vts_host`, `vts_port`, `vts_u`, `vts_v`, `vts_knock`, `count`, `interval`, `size`, `speed`, `force`, `from`, `sound`, `flinch`, `rain_count`, `rain_seconds`, `spot_radius`, `splat_sound`, `splat_stay`, `stream_count`, `stream_seconds`, `giant_size`, `drop_count`, `drop_seconds`, `drop_speed`, `bullseye_seconds`, `bullseye_spread`, `off` (the unticked objects), `splat` (the ones that splat), `scales`, `sounds` and `falls` (each object's own size, sound and fall speed, by object name), `throw_items`, `rain_items`, `stream_items`, `drop_items`, `giant_items` (each event's own objects; `[]` = the ticked ones). Kept in `config/throw.json`.
+The settings (`/throw/api/config`): `target`, `spot_x`, `spot_y`, `avatar`, `vts_host`, `vts_port`, `vts_u`, `vts_v`, `vts_knock`, `count`, `interval`, `size`, `speed`, `force`, `from`, `sound`, `flinch`, `rain_count`, `rain_seconds`, `spot_radius`, `splat_sound`, `splat_stay`, `stream_count`, `stream_seconds`, `giant_size`, `drop_count`, `drop_seconds`, `drop_speed`, `bullseye_seconds`, `bullseye_spread`, `off` (the unticked objects), `splat` (the ones that splat), `scales`, `sounds` and `falls` (each object's own size, sound and fall speed, by object name), `throw_items`, `rain_items`, `stream_items`, `drop_items`, `giant_items` (each event's own objects and `@groups`; `[]` = the ticked ones), `groups` (`[{"id", "name", "items"}]`; change them with `/throw/api/groups`). Kept in `config/throw.json`.
 
 The hit sound plays through the Soundboard (`/api/play/<clip>`), so it is heard where your other clips are, and the clip's own cooldown applies.
 

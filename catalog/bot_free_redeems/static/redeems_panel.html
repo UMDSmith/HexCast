@@ -75,6 +75,8 @@
   .tr-throw .thing{display:flex;gap:5px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:3px 8px 3px 5px;font-size:13px;cursor:pointer}
   .tr-throw .thing img{width:24px;height:24px;object-fit:contain}
   .tr-throw .thing input{width:auto}
+  .tr-throw .thing.grp{border-color:#3a2f55;background:#15121f}
+  .tr-throw .thing.grp small{color:var(--dim)}
   .tr-say .hint{font-size:12px;color:var(--dim);margin-top:4px;text-transform:none;letter-spacing:0;font-weight:400}
   .tr-st{margin-top:10px;font:12.5px/1.7 var(--mono);color:var(--dim)}
   .tr-st .ok{color:var(--good)} .tr-st .bad{color:var(--warn)}
@@ -336,10 +338,11 @@ function throwField(t){
     + '<input type="number" class="r-tpb" min="0" max="1000000" value="' + esc(t.throw_per_bits || 0) + '"></label>';
   if(list && t.throw){
     var extra = (t.throw_items || []).filter(function(id){ return !list.some(function(o){ return o.id === id; }); });
-    html += '<div class="things"><span class="cap">Which objects (none ticked = the ones ticked in the Throw tab)</span>'
+    html += '<div class="things"><span class="cap">Which groups and objects (none ticked = what the Throw tab\'s row for it uses)</span>'
       + list.map(function(o){
-          return '<label class="thing"><input type="checkbox" class="r-titem" value="' + esc(o.id) + '"' + ((t.throw_items || []).indexOf(o.id) >= 0 ? ' checked' : '') + '>'
-            + '<img src="' + esc(o.url) + '" alt="">' + esc(o.name) + '</label>'; }).join('')
+          return '<label class="thing' + (o.group ? ' grp' : '') + '"' + (o.group ? ' title="A group of the Throw tab: ' + esc(o.items.length) + ' object' + (o.items.length === 1 ? '' : 's') + ' (change it there, under Groups)"' : '') + '>'
+            + '<input type="checkbox" class="r-titem" value="' + esc(o.id) + '"' + ((t.throw_items || []).indexOf(o.id) >= 0 ? ' checked' : '') + '>'
+            + (o.url ? '<img src="' + esc(o.url) + '" alt="">' : '') + (o.group ? '<b>' + esc(o.name) + '</b> <small>' + esc(o.items.length) + '</small>' : esc(o.name)) + '</label>'; }).join('')
       + extra.map(function(id){ return '<label class="thing"><input type="checkbox" class="r-titem" value="' + esc(id) + '" checked>' + esc(id) + ' (gone)</label>'; }).join('')
       + '</div>';
   }

@@ -76,7 +76,7 @@ TRIGGER_DEFAULTS: dict[str, Any] = {
     "message": "",              # a line said in the Twitch chat ({user}, {channel}, {uptime}, {bits}, {reward})
     "throw": 0,                 # things thrown at the streamer (the Throw plugin); 0 = none
     "throw_per_bits": 0,        # bits: one thing for every so many bits, up to `throw` (0 = always `throw`)
-    "throw_items": [],          # which of the Throw tab's objects (their ids); empty = the ticked ones
+    "throw_items": [],          # which of the Throw tab's objects (their ids) and groups ("@id"); empty = the Throw tab's own
     "throw_how": "throw",       # throw (each flies at the streamer) | rain (from above; the ones that land hit) |
                                 # stream (a jet from one side) | drop (they land on the streamer and slide off) |
                                 # giant (one big one) | bullseye (starts a round)
@@ -177,7 +177,7 @@ def clean_trigger(raw: Any, base: dict | None = None) -> dict:
         if isinstance(items, str):
             items = re.split(r"[,\s]+", items)
         if not isinstance(items, list):
-            raise Problem("throw items is a list of the Throw tab's object names")
+            raise Problem("throw items is a list of the Throw tab's object names (and @groups)")
         t["throw_items"] = list(dict.fromkeys(str(i).strip().lower()[:48] for i in items if str(i).strip()))
         if len(t["throw_items"]) > MAX_THROW_ITEMS:
             raise Problem(f"at most {MAX_THROW_ITEMS} objects on one row")
@@ -410,14 +410,24 @@ async def play(clip: str) -> str:
 
 
 async def throw_objects() -> list[dict] | None:
-    """The Throw plugin's objects ({id, name, url, on}), or None when the plugin is not running."""
+    """The Throw plugin's groups and objects ({id, name, url, on}), or None when the plugin is not running. A group
+    (Throw 1.5+) comes first, named the way a row names it: {id: "@food", name, group: True, items, url (its first
+    object's picture)}."""
     try:
         code, body = await soundboard("/throw/api/objects")
     except Exception:
         return None
     if code != 200 or not isinstance(body.get("objects"), list):
         return None
-    return [o for o in body["objects"] if isinstance(o, dict)]
+    objs = [o for o in body["objects"] if isinstance(o, dict)]
+    pics = {o.get("id"): o.get("url", "") for o in objs}
+    groups = []
+    for g in body.get("groups") if isinstance(body.get("groups"), list) else []:
+        if isinstance(g, dict) and g.get("id"):
+            items = [i for i in g.get("items") or [] if isinstance(i, str)]
+            groups.append({"id": "@" + str(g["id"]), "name": str(g.get("name") or g["id"]), "group": True,
+                           "items": items, "url": pics.get(items[0], "") if items else ""})
+    return groups + objs
 
 
 async def throw_now(count: int, items: list[str], how: str = "throw", user: str = "") -> str:

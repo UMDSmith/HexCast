@@ -264,6 +264,60 @@ def test_each_event_has_its_own_objects(c):
     assert c.get("/throw/api/drop").json()["objects"] == ["feather"]
 
 
+def test_groups_are_named_sets_of_objects_that_rows_and_calls_throw_from(c, mod):
+    every = set(ids(c))
+    assert c.get("/throw/api/groups").json()["groups"] == [
+        {"id": "mix", "name": "the mix", "items": ids(c), "builtin": True, "call": "mix"}]     # the ticked ones
+    r = c.post("/throw/api/groups", json={"name": "Soft things!", "items": ["feather", "heart", "Rubber Duck"]}).json()
+    assert r["group"] == {"id": "soft-things", "name": "Soft things!", "items": ["feather", "heart", "rubber-duck"],
+                          "builtin": False, "call": "soft-things"}
+    assert c.post("/throw/api/groups", json={"name": "soft things"}).json()["group"]["id"] == "soft-things-2"
+    assert c.post("/throw/api/groups", json={"name": "Mix"}).json()["group"]["id"] == "mix-2"       # (the mix is built in)
+    assert c.post("/throw/api/groups", json={"name": "x", "items": ["shoe"]}).status_code == 404
+    c.post("/throw/api/groups", json={"name": "Food", "items": ["tomato", "pie"]})
+    # a call names groups with an @ (or group=), objects with them; each object once
+    assert c.get("/throw/api/throw?items=@food,brick,pie").json()["objects"] == ["brick", "pie", "tomato"]
+    assert c.post("/throw/api/throw", json={"items": ["@food"], "count": 2}).json()["objects"] == ["pie", "tomato"]
+    assert c.get("/throw/api/drop?group=soft-things").json()["objects"] == ["feather", "heart", "rubber-duck"]
+    assert set(c.get("/throw/api/throw?items=@mix").json()["objects"]) == every
+    r = c.get("/throw/api/throw?items=@soft-things-2")                      # an empty group: nothing to throw, said so
+    assert r.status_code == 404 and "@soft-things-2" in r.json()["error"]
+    r = c.get("/throw/api/throw?items=@nope")
+    assert r.status_code == 404 and "@food" in r.json()["groups"]
+    # an event's own objects can be a group: it follows the group
+    c.post("/throw/api/config", json={"rain_items": ["@food"], "drop_items": ["@food", "brick"]})
+    assert c.get("/throw/api/rain").json()["objects"] == ["pie", "tomato"]
+    c.post("/throw/api/groups/food", json={"add": "snowball"})
+    c.post("/throw/api/groups/food", json={"remove": "pie"})
+    assert c.get("/throw/api/rain").json()["objects"] == ["snowball", "tomato"]
+    assert c.get("/throw/api/drop").json()["objects"] == ["brick", "snowball", "tomato"]
+    # renamed: called by its new name, and by its id still (rows and redeems keep the id)
+    g = c.post("/throw/api/groups/food", json={"name": "Snacks"}).json()["group"]
+    assert (g["id"], g["call"], g["name"]) == ("food", "snacks", "Snacks")
+    assert c.get("/throw/api/throw?items=@snacks").json()["objects"] == c.get("/throw/api/throw?items=@food").json()["objects"]
+    assert c.post("/throw/api/groups/snacks", json={"items": ["pie"]}).json()["group"]["items"] == ["pie"]
+    assert c.post("/throw/api/groups/food", json={"items": ["shoe"]}).status_code == 404
+    # the mix is the ticks: not changed or deleted here
+    assert c.post("/throw/api/groups/mix", json={"items": []}).status_code == 400
+    assert c.delete("/throw/api/groups/mix").status_code == 400
+    assert c.post("/throw/api/groups/nope", json={"name": "x"}).status_code == 404
+    # an object deleted: out of every group
+    c.post("/throw/api/objects?name=anvil.png", content=PNG)
+    c.post("/throw/api/groups/soft-things", json={"add": "anvil"})
+    c.delete("/throw/api/objects/anvil")
+    assert c.get("/throw/api/config").json()["groups"][0]["items"] == ["feather", "heart", "rubber-duck"]
+    # a group deleted: off every event too, which goes back to what else it names (or the mix)
+    assert c.delete("/throw/api/groups/food").json()["ok"]
+    cfg = c.get("/throw/api/config").json()
+    assert cfg["rain_items"] == [] and cfg["drop_items"] == ["brick"]
+    assert set(c.get("/throw/api/rain").json()["objects"]) == every
+    assert [g["id"] for g in c.get("/throw/api/objects").json()["groups"]] == ["mix", "soft-things", "soft-things-2", "mix-2"]
+    # saved settings are cleaned: no id twice, never `mix`, objects once each
+    assert mod.clean_config({"groups": [{"name": "A", "items": ["pie", "pie"]}, {"id": "a", "name": "again"},
+                                        {"id": "mix", "name": "M"}, "junk", {"name": ""}]})["groups"] == [
+        {"id": "a", "name": "A", "items": ["pie"]}]
+
+
 def test_a_bullseye_round_counts_only_what_lands(c, mod, monkeypatch):
     clock = {"now": 1_800_000_000.0}
     monkeypatch.setattr(mod.time, "time", lambda: clock["now"])
