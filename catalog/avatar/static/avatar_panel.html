@@ -268,6 +268,7 @@
       <div class="bar">
         <div id="chips" class="row"></div>
         <button class="sm" id="add-av">+ Avatar</button>
+        <button class="sm" id="pv-pause" disabled aria-pressed="false" title="Freeze this preview only. The overlay keeps running.">Pause preview</button>
         <span class="grow"></span>
         <span class="stats" id="stats"></span>
       </div>
@@ -594,7 +595,7 @@
     <div class="row"><h2 class="grow">Library</h2>
       <button class="sm" id="lib-tab-m">Models</button><button class="sm" id="lib-tab-i">Items</button></div>
     <div id="lib-m">
-      <p class="hint">Live2D models (Cubism 3, 4 and 5 - a folder with a <span class="mono">.model3.json</span>). A VTube Studio model folder works as it is: its parameter setup, hotkey expressions and idle animation come along. Kept in <span class="mono">media/avatars/models/</span>.</p>
+      <p class="hint">Use a ZIP or folder for a reviewed procedural package (<span class="mono">procedural.json</span> and <span class="mono">renderer.html</span>) or a Live2D model (Cubism 3, 4 and 5 - a folder with a <span class="mono">.model3.json</span>). A VTube Studio model folder works as it is: its parameter setup, hotkey expressions and idle animation come along. Kept in <span class="mono">media/avatars/models/</span>.</p>
       <div class="row"><button id="m-zip">Import a zip / .save...</button><button id="m-dir">Import a folder...</button><button id="m-png">New PNGtuber from pictures...</button><span class="dim" id="m-up-msg"></span></div>
       <p class="hint" style="margin-top:8px">PNGtubers too: a few pictures (quiet, talking, blinking ... - named <span class="mono">idle.png</span>, <span class="mono">talk.png</span>, <span class="mono">blink.png</span>, <span class="mono">happy_talk.png</span> ... or anything, and set on its PNGtuber tab), or a layered <b>PNGTuber Plus</b> avatar (its <span class="mono">.save</span> file).</p>
       <div class="prog" id="m-prog"><i></i></div>
@@ -810,6 +811,15 @@
     stage.on('model_info', function (m) { if (rws && rws.readyState === 1) rws.send(JSON.stringify({ type: 'model_info', model: m.model, info: m.info })); infoChanged(m.model); });
     stage.on('stats', function (s) { S.pvStats = s; renderStats(); });
     stage.init().then(function () {
+      var pause = $('pv-pause');
+      pause.disabled = false;
+      pause.onclick = function () {
+        stage.previewPaused = !stage.previewPaused;
+        if (stage.previewPaused) stage.app.stop();
+        else stage.app.start();
+        pause.textContent = stage.previewPaused ? 'Resume preview' : 'Pause preview';
+        pause.setAttribute('aria-pressed', String(stage.previewPaused));
+      };
       $('pv-msg').style.display = 'none';
       rready = true; rqueue.splice(0).forEach(onRender);
       if (S.sel) stage.select(S.sel);

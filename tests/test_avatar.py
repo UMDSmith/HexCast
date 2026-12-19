@@ -106,6 +106,41 @@ def test_procedural_control_limits(av, tmp_path, monkeypatch):
     av.post(base + "/params", json={"values": dict.fromkeys(keys[:512], 0.5)}).raise_for_status()
 
 
+def test_reviewed_procedural_import(av, tmp_path, monkeypatch):
+    import hashlib
+    from hexcast_core import paths
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    manifest = json.dumps({"version": 1, "name": "Approved", "inputs": ["Lift"]}).encode()
+    html = b"trusted fixture"
+    pair = (hashlib.sha256(manifest).hexdigest(), hashlib.sha256(html).hexdigest())
+    monkeypatch.setattr(av.lib, "REVIEWED_PROCEDURAL", {pair: "sample"})
+    files = {"demo/procedural.json": manifest, "demo/renderer.html": html, "demo/unused.js": b"ignored"}
+    def package(entries):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, data in entries.items():
+                z.writestr(name, data)
+        return buf.getvalue()
+    url = "/avatar/api/models/upload"
+    for key in ("demo/renderer.html", "demo/procedural.json"):
+        blob = package({**files, key: files[key] + b" "})
+        assert av.post(url, files={"file": ("bad.zip", blob)}).status_code == 400
+    assert not (tmp_path / "avatar_renderers").exists()
+    assert not (av.lib.MODELS_DIR / "sample").exists()
+    model = _upload(av, package(files))
+    assert model["id"] == "sample" and model["ok"]
+    assert av.get("/avatar/api/models/sample/renderer").content == html
+    assert [f.name for f in (av.lib.MODELS_DIR / "sample").iterdir()] == ["procedural.json"]
+    folder = [("files", (Path(name).name, content)) for name, content in files.items()]
+    folder.extend(("paths", (None, name)) for name in files)
+    assert av.post(url, files=folder).json()["model"]["id"] == "sample"
+    target = tmp_path / "avatar_renderers/sample.html"
+    target.write_bytes(b"older operator install")
+    assert _upload(av, package(files))["id"] == "sample-full"
+    assert target.read_bytes() == b"older operator install"
+    assert av.get("/avatar/api/models/sample-full/renderer").content == html
+
+
 def test_local_procedural_renderer(av, tmp_path, monkeypatch):
     from hexcast_core import paths
     from hexcast_plugins.avatar import runtime
@@ -144,6 +179,8 @@ def test_local_procedural_renderer(av, tmp_path, monkeypatch):
     served = av.get(url + "/renderer")
     assert served.text == "installed"
     assert "sandbox allow-scripts" in served.headers["content-security-policy"]
+    assert "worker-src blob:" in served.headers["content-security-policy"]
+    assert "allow-same-origin" not in served.headers["content-security-policy"]
     assert av.get("/avatar/api/models/unknown/renderer").status_code == 404
     assert av.post(url + "/settings", json={"name": "bad"}).status_code == 400
     (folder / "procedural.json").write_text('{"version":2}')

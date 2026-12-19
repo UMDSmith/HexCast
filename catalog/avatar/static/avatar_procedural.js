@@ -11,7 +11,10 @@
     frame.setAttribute('aria-hidden', 'true');
     frame.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
     frame.tabIndex = -1;
-    var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    var canvas = document.createElement('canvas');
+    var receiver = canvas.getContext('bitmaprenderer');
+    var ctx = receiver ? null : canvas.getContext('2d');
+    var preview = av.stage.role === 'preview', lastSent = -Infinity, queued = false;
     var sprite, timer, disposed = false, busy = false, sequence = 0, playing = null, values = {};
     var resolve, reject, clock = 0;
     var loaded = new Promise(function (yes, no) { resolve = yes; reject = no; });
@@ -54,8 +57,19 @@
     }
     function update(dt) {
       if (disposed) return;
+      // Leave the prior frame on screen while a replacement rig initializes.
+      // The host clears cancelProcedural on failure so the old rig can resume.
+      if (av.cancelProcedural && av.cancelProcedural !== dispose) return;
       clock += dt;
       if (playing) playing.seconds += dt;
+      // Keep the action clock independent of the display rate. Background panels
+      // do not need full-rate frames. The OBS and Spout outputs keep their own rate.
+      if (preview && (document.hidden || av.stage.previewPaused)) return;
+      var now = performance.now();
+      if (preview && now - lastSent < (document.hasFocus() ? 32 : 120)) return;
+      if (busy) { queued = true; return; }
+      lastSent = now;
+      queued = false;
       var F = av.frame, lip = F.lip || {};
       var raw = { FaceAngleX: F.FaceAngleX, FaceAngleY: F.FaceAngleY, FaceAngleZ: F.FaceAngleZ,
         BodyAngleX: F.BodyAngleX, BodyAngleY: F.BodyAngleY, BodyAngleZ: F.BodyAngleZ,
@@ -67,7 +81,6 @@
         if (raw[k] === undefined) raw[k] = spec.ranges && spec.ranges[k] ? spec.ranges[k][2] : 0;
       });
       for (var k in raw) values[k] = av.inputOv(k, raw[k]);
-      if (busy) return;
       // A held zero can cancel a keyed movement. Carry its weight and mode so
       // a rig can blend from a moving pose instead of the input's static default.
       var overrides = {};
@@ -85,7 +98,7 @@
         time: clock, overrides: overrides,
         emotion: av.emo.name, intensity: av.emo.intensity });
     }
-    var rig = { dispose: dispose, play: play, stop: stop, update: update, values: values };
+    var rig = { frames: 0, drawMs: 0, dispose: dispose, play: play, stop: stop, update: update, values: values };
     port.onmessage = function (ev) {
       var d = ev.data || {};
       if (disposed) { if (d.bitmap) d.bitmap.close(); return; }
@@ -102,12 +115,20 @@
         resolve(rig);
       } else if (sprite && busy && d.type === 'frame' && d.bitmap instanceof ImageBitmap) {
         clearTimeout(timer);
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(d.bitmap, 0, 0);
-        d.bitmap.close();
+        if (receiver) receiver.transferFromImageBitmap(d.bitmap);
+        else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(d.bitmap, 0, 0);
+          d.bitmap.close();
+        }
+        rig.frames++;
+        rig.drawMs = performance.now() - lastSent;
         sprite.texture.source.update();
         busy = false;
         if (playing && playing.serial === d.finished && !playing.loop) stop('finished');
+        // Coalesce pending ticks. Submit at most one fresh pose when the worker
+        // becomes free instead of waiting an extra browser frame.
+        if (queued && av.procedural === rig && av.node.visible) update(0);
       }
     };
     frame.onload = function () {
@@ -115,7 +136,7 @@
       frame.onload = null;
     };
     timeout(90000);
-    frame.src = '/avatar/api/models/' + encodeURIComponent(mid) + '/renderer';
+    frame.src = '/avatar/api/models/' + encodeURIComponent(mid) + '/renderer' + (preview ? '#preview' : '');
     document.body.appendChild(frame);
     av.cancelProcedural = dispose;
     return loaded;

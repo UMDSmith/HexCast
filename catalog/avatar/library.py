@@ -13,6 +13,7 @@ model folder works as it is: its .vtube.json is read for the parameter mappings,
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -505,8 +506,8 @@ def _png_meta(mid: str, folder: Path) -> dict:
     }
 
 
-# Procedural renderers are trusted operator installs. Never execute HTML, scripts,
-# or URLs from an imported model. Only the library id selects the installed file.
+# Only local operator installs and byte-verified releases in config can run.
+# Model folders, manifest URLs and arbitrary uploaded HTML are never script sources.
 PROCEDURAL = "procedural.json"
 
 
@@ -945,6 +946,85 @@ def _png_root(tmp: Path, name_hint: str) -> Path:
     return root
 
 
+# Import only reviewed, byte-identical builds. Neither a package label nor an
+# uploaded checksum grants permission to execute code. Pins are pairs of
+# SHA-256 digests (manifest, renderer) mapped to the preferred library id.
+REVIEWED_PROCEDURAL = {
+    ("a33e77c9f8af1fd27babc31b498421816afb790c7889027e245bcdeae2ab790c",
+     "5a5386b3a7426a70836475256e5e14d8dc8b17ad6ada1e0cc292f58c484049c5"): "hex02-parallel",
+    ("27919187ba3e47c5b6cd8f808081555ef2ab3b639a47d7b2babd7116d7b34a70",
+     "39a66bb7e64b220ceb1211251a39193eb59a1063a814cde9ff0093e0205a8197"): "hex02-performance",
+    ("1c651da2732d0bc5f2e1727ae6900532626cdfb063e35de7ff670251e63b75e8",
+     "397ca8845e6f36ad35e341ff7acffd26af2487d0dbf3c0ad5d8e1e70ba4e012e"): "hex02",
+}
+
+
+def _install_procedural(spec: Path) -> str:
+    """Keep only the reviewed manifest and the matching private renderer."""
+    engine = spec.with_name("renderer.html")
+    if not engine.is_file():
+        raise LibraryError("pick the Library package containing procedural.json and renderer.html together")
+    if spec.stat().st_size > 1024 * 1024 or engine.stat().st_size > MAX_FILE_BYTES:
+        raise LibraryError("procedural package too large")
+    manifest = spec.read_bytes()
+    manifest_hash = hashlib.sha256(manifest).hexdigest()
+    if not any(k[0] == manifest_hash for k in REVIEWED_PROCEDURAL):
+        raise LibraryError("unrecognized procedural manifest - use a reviewed Library build")
+    html = engine.read_bytes()
+    digest = hashlib.sha256(html).hexdigest()
+    preferred = REVIEWED_PROCEDURAL.get((manifest_hash, digest))
+    if not preferred:
+        raise LibraryError("renderer does not match the reviewed build - import cancelled")
+
+    trusted = paths.CONFIG_DIR / "avatar_renderers"
+    trusted.mkdir(parents=True, exist_ok=True)
+    for mid in (preferred, preferred + "-full"):
+        folder = MODELS_DIR / mid
+        target = trusted / (mid + ".html")
+        existing = folder / PROCEDURAL
+        if folder.exists() and (not existing.is_file() or existing.stat().st_size != len(manifest)
+                                or existing.read_bytes() != manifest):
+            continue
+        if target.exists():
+            if not target.is_file() or target.stat().st_size != len(html):
+                continue
+            with target.open("rb") as f:
+                check = hashlib.sha256()
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    check.update(chunk)
+                if check.hexdigest() != digest:
+                    continue
+        made_renderer = made_folder = False
+        try:
+            if not target.exists():
+                with target.open("xb") as f:
+                    made_renderer = True
+                    f.write(html)
+            if not folder.exists():
+                folder.mkdir()
+                made_folder = True
+                (folder / PROCEDURAL).write_bytes(manifest)
+            return mid
+        except OSError as e:
+            if made_folder:
+                _rmtree(folder)
+            if made_renderer:
+                target.unlink(missing_ok=True)
+            raise LibraryError("could not install the procedural model - check folder permissions") from e
+    raise LibraryError("both model IDs are already in use - existing files were left intact")
+
+
+def _install_model(tmp: Path, hint: str) -> str:
+    if not find_model3(tmp):
+        manifests = list(tmp.rglob(PROCEDURAL))
+        if len(manifests) > 1:
+            raise LibraryError("import one procedural model at a time")
+        if manifests:
+            return _install_procedural(manifests[0])
+    root, name = _any_model_root(tmp, hint)
+    return _install_tree(root, "models", name)
+
+
 def _any_model_root(tmp: Path, name_hint: str) -> tuple[Path, str]:
     """(the folder to keep, its name) for a Live2D model or else a PNGtuber."""
     if find_model3(tmp):
@@ -990,8 +1070,7 @@ def import_zip(zip_path: Path, filename: str, kind: str = "models") -> str:
                     shutil.copyfileobj(src, dst, 1024 * 1024)
         stem = Path(filename or "upload").stem
         if kind == "models":
-            root, name = _any_model_root(tmp, stem)
-            return _install_tree(root, "models", name)
+            return _install_model(tmp, stem)
         return _install_item_tree(tmp, stem)
     finally:
         if tmp.exists():
@@ -1014,8 +1093,7 @@ def import_files(files: list[tuple[str, bytes]], kind: str = "models") -> str:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
         if kind == "models":
-            root, name = _any_model_root(tmp, Path(top).stem if top else "pngtuber")
-            return _install_tree(root, "models", name)
+            return _install_model(tmp, Path(top).stem if top else "pngtuber")
         return _install_item_tree(tmp, top or "item")
     finally:
         if tmp.exists():
@@ -1036,8 +1114,7 @@ def import_path(src: str, kind: str = "models") -> str:
             if p.is_file() and p.suffix.lower() == ".save":            # a PNGTuber Plus avatar
                 (tmp / "m").mkdir()
                 shutil.copy2(p, tmp / "m" / p.name)
-                root, name = _any_model_root(tmp / "m", p.stem)
-                return _install_tree(root, "models", name)
+                return _install_model(tmp / "m", p.stem)
             if not p.is_dir():
                 raise LibraryError("pick the model's folder (a .model3.json, a PNGTuber Plus .save, or pictures)")
             src = find_model3(p).parent if find_model3(p) else p
@@ -1045,8 +1122,7 @@ def import_path(src: str, kind: str = "models") -> str:
             _check_sizes(f.stat().st_size for f in files)
             dest = tmp / "m"
             shutil.copytree(src, dest, symlinks=False, ignore=shutil.ignore_patterns("*.cmo3", "*.psd", "*.can3"))
-            root, name = _any_model_root(dest, src.name)
-            return _install_tree(root, "models", name)
+            return _install_model(dest, src.name)
         finally:
             if tmp.exists():
                 _rmtree(tmp)

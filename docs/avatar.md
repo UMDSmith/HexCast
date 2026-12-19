@@ -122,11 +122,19 @@ Avatars 1.15 adds a local renderer for characters drawn by code. The plugin stil
 
 ### Install a character
 
+Avatars 1.17.4 adds the reviewed parallel renderer package. It calculates the portrait and the body for the same pose in separate workers and composites them in the original layer order. It keeps the existing input IDs and output resolution. The earlier renderer remains available for comparison. When measuring performance, count completed character frames in a single output first. Each visible preview also draws its own copy.
+
+Avatars 1.17.3 supports procedural renderers that use an OffscreenCanvas in a dedicated worker. The isolated renderer can create local blob workers. The iframe has no same-origin access or network permissions. A renderer can use the #preview fragment for a lighter preview. The panel limits unfocused procedural previews and skips draws in hidden tabs. **Pause preview** freezes the local display only. Output overlays continue independently. Stage FPS measures scene refreshes. The procedural character can return new frames at a different rate.
+
+For reviewed procedural packages in Avatars 1.17.2 or newer, open **Library → Models**. Use **Import a zip** or **Import a folder**. Both files, `procedural.json` and `renderer.html`, must be together. Choose the intended overlay and use **+ Avatar**, or select the model for an existing slot. The importer compares both files against the exact SHA-256 pair in `REVIEWED_PROCEDURAL`, ignores extra files and preserves existing installations. Review and register each new release in the local catalog before distributing it. The artwork stays out of source control.
+
+For a trusted operator install, use the following steps.
+
 1. Install or update **Avatars** in the **+** tab. An existing Live2D runtime includes PixiJS. For a procedural-only setup use the pinned PixiJS 8.22.0 file in `config/avatar_runtime/pixi.min.js`. The URL and SHA-256 are in `catalog/avatar/runtime.py`. Cubism Core is optional for this character type.
 2. Inspect the renderer before installing it. Place the self-contained HTML at `config/avatar_renderers/<id>.html` and the data file at `media/avatars/models/<id>/procedural.json`. Use the same lowercase library ID in both paths. Use your configured folders if you relocated config or media.
 3. Reload the Avatars tab. Choose the new character with **+ Avatar**. Check the parameter sliders, expressions and motions. Verify the overlay with `/avatar/overlay?audio=0` before using audio on stream.
 
-The normal upload flow does not install executable renderers. The server selects the local HTML by ID. The renderer runs in a sandboxed frame with scripts enabled, a separate origin and external resources blocked. Keep the renderer on a trusted machine. Anyone with access to the renderer endpoint can download the embedded artwork. Removing a model from the library leaves its separately installed HTML in config.
+The normal upload flow rejects unknown renderer builds. The server selects the local HTML by ID. The renderer runs in a sandboxed frame with scripts enabled, a separate origin and external resources blocked. Keep the renderer on a trusted machine. Anyone with access to the renderer endpoint can download the embedded artwork. Removing a model from the library leaves its separately installed HTML in config.
 
 ### Character format
 

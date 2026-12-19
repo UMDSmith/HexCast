@@ -2267,7 +2267,7 @@ async def procedural_renderer(mid: str):
     return FileResponse(f, media_type="text/html", headers={
         **_NOCACHE,
         "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
-                                   "style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; "
+                                   "worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; "
                                    "form-action 'none'; frame-ancestors 'self'",
         "X-Content-Type-Options": "nosniff",
     })

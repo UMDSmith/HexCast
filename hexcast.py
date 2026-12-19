@@ -60,7 +60,8 @@ from hexcast_core.staticfiles import RevalidatingStaticFiles
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from watchdog.events import FileSystemEventHandler
+from watchdog.events import (FileClosedEvent, FileCreatedEvent, FileDeletedEvent, FileModifiedEvent, FileMovedEvent,
+                             FileSystemEventHandler)
 from watchdog.observers import Observer
 
 # ---- config ----------------------------------------------------------------
@@ -663,6 +664,13 @@ async def broadcast_index():
     control_clients.difference_update(dead)
 
 
+# What rebuilds the clip list: a file added, written (changed, or closed after writing), renamed or removed.
+# Not a file merely opened, or closed after reading: on Linux inotify reports every open of a watched file (OBS
+# loading a clip, ffprobe reading one), and a rebuild opens the clips itself - so reacting to those made every
+# rebuild start the next ones, and the watcher's queue grew for as long as Hexcast ran.
+MEDIA_CHANGES = [FileCreatedEvent, FileModifiedEvent, FileClosedEvent, FileMovedEvent, FileDeletedEvent]
+
+
 class WatchHandler(FileSystemEventHandler):
     def on_any_event(self, event):
         if event.is_directory:
@@ -688,6 +696,14 @@ def _under(path: str, folder: Path) -> bool:
         return False
 
 
+def watch_media():
+    """Start watching media/ for the clip list (only the MEDIA_CHANGES events). Stop it with .stop() + .join()."""
+    obs = Observer()
+    obs.schedule(WatchHandler(), str(MEDIA_DIR), recursive=True, event_filter=MEDIA_CHANGES)
+    obs.start()
+    return obs
+
+
 # ---- lifespan / app --------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -698,9 +714,7 @@ async def lifespan(app: FastAPI):
         d.mkdir(parents=True, exist_ok=True)
     reindex()
 
-    obs = Observer()
-    obs.schedule(WatchHandler(), str(MEDIA_DIR), recursive=True)
-    obs.start()
+    obs = watch_media()
     try:
         await plugin_service.repair_pending()  # plugins whose Python packages went missing
     except Exception:

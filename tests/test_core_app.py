@@ -126,6 +126,49 @@ def test_a_clip_can_loop_and_be_stopped_on_its_own(hexcast, client):
         assert plain.receive_json() == {"type": "stop"} and obs.receive_json() == {"type": "stop"}
 
 
+def test_the_media_watcher_follows_changes_and_ignores_files_being_read(hexcast, monkeypatch):
+    """Only changes to media/ rebuild the clip list. On Linux inotify also reports every open of a watched file (OBS
+    loading a clip, ffprobe during a rebuild); reacting to those made each rebuild set off the next ones, and the
+    watcher's queue grew for the rest of the show."""
+    from watchdog.events import FileClosedNoWriteEvent, FileOpenedEvent
+
+    rebuilds = []
+    monkeypatch.setattr(hexcast, "reindex", lambda: rebuilds.append(time.monotonic()))
+
+    def settles(within=5.0):
+        """How many rebuilds one change made: waits for the first, then for the change's events to stop coming."""
+        end = time.monotonic() + within
+        while not rebuilds and time.monotonic() < end:
+            time.sleep(0.02)
+        while rebuilds and time.monotonic() - rebuilds[-1] < 0.5:
+            time.sleep(0.02)
+        n = len(rebuilds)
+        rebuilds.clear()
+        return n
+
+    obs = hexcast.watch_media()
+    try:
+        clip = hexcast.AUDIO_DIR / "watched.wav"
+        tiny_wav(clip)
+        assert settles() > 0                                       # added
+        (emitter,) = obs.emitters
+        for _ in range(20):                                        # read, as OBS and ffprobe do:
+            emitter.queue_event(FileOpenedEvent(str(clip)))        # what inotify reports for it ...
+            emitter.queue_event(FileClosedNoWriteEvent(str(clip)))
+            with open(clip, "rb") as f:                            # ... and the real thing (Linux reports it)
+                f.read()
+        time.sleep(1.0)
+        assert rebuilds == [] and obs.event_queue.qsize() == 0
+        renamed = clip.with_name("watched2.wav")
+        clip.rename(renamed)
+        assert settles() > 0                                       # renamed
+        renamed.unlink()
+        assert settles() > 0                                       # removed
+    finally:
+        obs.stop()
+        obs.join()
+
+
 def test_install_and_remove_from_the_running_app(hexcast, client):
     r = client.post("/api/plugins/countdown/install")
     assert r.status_code == 200
