@@ -1,7 +1,7 @@
 {
   "id": "captions",
   "name": "Captions",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Captions for an AI's speech, the prompt that is playing right now (it stays up until the bot says it is done), and how many messages are waiting in the queue. A bot sends the text over the API; with the Avatars plugin, what an avatar says is captioned by itself.",
   "icon": "💬",
   "color": "#a78bfa",

@@ -60,6 +60,7 @@ PORT = 4747
 MAX_TEXT = 4000                                      # characters of one caption / one prompt
 MAX_QUEUE = 99999
 ALIGN = ("center", "left", "right")
+REVEAL = ("page", "word")                            # how a page of a caption comes up: all at once, or word by word
 
 # One flat settings file. cap_* = the captions, now_* = the prompt that is playing, q_* = the queue counter.
 # x, y: percent of the 1920x1080 stage. The captions hang from their bottom middle (they grow upwards), the prompt
@@ -71,6 +72,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "cap_speed": 17.0,          # characters a second, when the call does not say how long the speech is
     "cap_linger": 1.2,          # seconds the last lines stay after the speech
     "cap_speaker": True,        # show the `speaker` of a caption in front of it
+    "cap_reveal": "page",       # page: a page's lines come up together; word: its words come up one by one, as said
+    "cap_sample_speaker": "AI", # the name the tab's try-it caption and the preview's sample are said by ("": none)
     "now_on": True, "now_x": 50.0, "now_y": 4.0, "now_width": 1100, "now_size": 34, "now_lines": 3,
     "now_color": "#ffffff", "now_bg": "#12121a", "now_bg_opacity": 0.88, "now_font": "",
     "now_label": "NOW ANSWERING", "now_accent": "#a78bfa", "now_user": True,
@@ -108,7 +111,7 @@ for _p in ("cap", "now", "q"):
     _RANGES.update({f"{_p}_weight": (100, 900), f"{_p}_spacing": (-0.1, 1), f"{_p}_outline_width": (0.5, 12),
                     f"{_p}_radius": (0, 99)})
 _RANGES.update({k: (100, 900) for k in ("cap_spk_weight", "now_label_weight", "now_user_weight")})
-_CHOICES = {"cap_align": ALIGN, "now_align": ALIGN}
+_CHOICES = {"cap_align": ALIGN, "now_align": ALIGN, "cap_reveal": REVEAL}
 _LENGTHS = {"css": 20000}
 _COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _FONT = re.compile(r"^[\w \-.']{0,80}$")
@@ -348,8 +351,9 @@ async def tell_panels() -> None:
 
 async def say(p: dict) -> dict:
     """A caption: `text`, and if the bot knows it the `duration` of the speech in seconds (the lines then keep step
-    with it; without, they go by at the tab's reading speed). `speaker` is shown in front. `add`: after the one that
-    is up, instead of in its place."""
+    with it; without, they go by at the tab's reading speed). `speaker` is shown in front. `color` (#rrggbb) colors
+    this caption's words, not the speaker's name: one color per voice of a bot that has several. `add`: after the one
+    that is up, instead of in its place."""
     global CAPTION
     text = _line(p.get("text") if p.get("text") is not None else p.get("caption"), MAX_TEXT)
     if not text:
@@ -358,9 +362,11 @@ async def say(p: dict) -> dict:
     guess = dur or max(1.2, len(text) / CONFIG["cap_speed"])
     add = _flag(p.get("add"))
     start = max(time.time(), CAPTION["ends"] - CONFIG["cap_linger"]) if add and CAPTION else time.time()
+    color = str(p.get("color") or "").strip()
     CAPTION = {"id": str(p.get("id") or uuid.uuid4().hex[:8])[:40], "text": text, "speaker": _line(p.get("speaker"), 60),
+               "color": color if _COLOUR.match(color) else "",
                "duration": round(dur, 3), "add": add, "ends": start + guess + CONFIG["cap_linger"]}
-    await HUB.send(HUB.overlay, {"type": "caption", **{k: CAPTION[k] for k in ("id", "text", "speaker", "duration", "add")}})
+    await HUB.send(HUB.overlay, {"type": "caption", **{k: CAPTION[k] for k in ("id", "text", "speaker", "color", "duration", "add")}})
     await tell_panels()
     return {"ok": True, "id": CAPTION["id"], "seconds": round(guess, 2), "overlays": HUB.overlay_count(),
             **({} if CONFIG["cap_on"] else {"note": "captions are switched off in the Captions tab"})}
@@ -518,7 +524,8 @@ _NOCACHE = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "n
 
 API_DOC = {
     "GET|POST /captions/api/say": "a caption: text, duration (seconds of the speech, if known: the lines keep step "
-                                  "with it), speaker (shown in front), add=1 (after the one that is up, not in its "
+                                  "with it), speaker (shown in front), color=#rrggbb (this caption's words only, not "
+                                  "the speaker's name: a color per voice), add=1 (after the one that is up, not in its "
                                   "place). Alias: /captions/api/caption",
     "GET|POST /captions/api/clear": "take the caption off (cut=1: at once, without letting the last lines linger)",
     "GET|POST /captions/api/now": "the prompt that is playing goes up and stays: text (or prompt), user, label, "

@@ -2,6 +2,7 @@
 bytes waiting on them, the process totals and the history. Read-only."""
 
 import asyncio
+import gc
 import sys
 import time
 import types
@@ -456,6 +457,7 @@ def test_the_census_counts_what_plain_data_dicts_hold(world):
     census must still count the strings in it, through the dict."""
     mod = _start(world, "grower", GROWER)
     owners = memory._Owners(world.plugins)
+    gc.collect()                     # (garbage left by earlier tests, freed between the counts, would shrink the difference)
     before = _rows(memory._census(owners))
     mod.KEPT.extend({"user": f"viewer{i}", "text": "x" * 1000 + str(i)} for i in range(2000))
     after = _rows(memory._census(owners))

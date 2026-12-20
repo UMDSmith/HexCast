@@ -1,0 +1,118 @@
+/* Test helper (tests/test_captions.py): runs the real script of catalog/captions/static/captions_overlay.html under
+ * node, on a pretend page (the elements it uses, a socket the test speaks through, a clock moved by hand), and
+ * reports what the captions box holds and which of its words are up, when.
+ *   node captions_overlay_harness.js <captions_overlay.html>   (stdin: the settings, as the server sends them)
+ * A pretend box is one line (50 px) per 20 letters of its text, so a long caption makes pages. */
+'use strict';
+const fs = require('fs'), vm = require('vm');
+const html = fs.readFileSync(process.argv[2], 'utf8');
+const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].pop()[1];
+const CFG = JSON.parse(fs.readFileSync(0, 'utf8'));
+
+class ClassList {
+  constructor() { this.s = new Set(); }
+  add(c) { this.s.add(c); } remove(c) { this.s.delete(c); } contains(c) { return this.s.has(c); }
+  toggle(c, on) { if (on === undefined) on = !this.s.has(c); if (on) this.s.add(c); else this.s.delete(c); return on; }
+}
+class El {
+  constructor() { this.style = {}; this.classList = new ClassList(); this.textContent = ''; this.subs = {}; this.words = []; this.html = ''; }
+  set innerHTML(h) {
+    this.html = h;
+    this.words = [...h.matchAll(/<span class="w( on)?">([^<]*)<\/span>/g)].map(m => {
+      const w = new El(); w.classList.add('w'); if (m[1]) w.classList.add('on'); w.textContent = m[2]; return w;
+    });
+  }
+  get innerHTML() { return this.html; }
+  get offsetHeight() { return 50 * Math.max(1, Math.ceil(this.html.replace(/<[^>]*>/g, '').length / 20)); }
+  querySelector(sel) { return this.subs[sel] || (this.subs[sel] = new El()); }
+  querySelectorAll(sel) { return sel === '.w' ? this.words : []; }
+  appendChild() {}
+}
+
+function page(search) {
+  let clock = 1.7e12, timers = [], seq = 0, sock = null;
+  const els = {};
+  const sb = {
+    console, URLSearchParams, Promise,
+    innerWidth: 1920, innerHeight: 1080, location: { search: search || '', protocol: 'http:', host: 't' },
+    addEventListener() {}, getComputedStyle: () => ({ paddingTop: '0px' }), fetch: () => new Promise(() => {}),
+    setTimeout(fn, ms) { timers.push({ id: ++seq, at: clock + Math.max(0, +ms || 0), fn }); return seq; },
+    clearTimeout(id) { timers = timers.filter(t => t.id !== id); },
+    setInterval() { return 0; },
+    WebSocket: function () { sock = this; },
+    document: { getElementById: id => els[id] || (els[id] = new El()), body: new El(), head: new El(), createElement: () => new El() },
+    __now: () => clock,
+  };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext('Date.now = function(){ return __now(); };', sb);
+  vm.runInContext(code, sb);
+  return {
+    send(m) { sock.onmessage({ data: JSON.stringify(m) }); },
+    wait(s) {                                    // move the clock on, running the timers that fall due on the way
+      const end = clock + s * 1000;
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        const t = timers[0];
+        if (!t || t.at > end) break;
+        timers.shift(); clock = t.at; t.fn();
+      }
+      clock = end;
+    },
+    html: () => els.cap.html,
+    on: () => els.cap.words.map(w => (w.classList.contains('on') ? 1 : 0)),
+    text: () => els.cap.words.map(w => w.textContent).join(' '),
+  };
+}
+
+function track(p, steps) {                       // [seconds to wait, ...] -> the words that are up after each
+  return steps.map(s => { p.wait(s); return p.on(); });
+}
+
+const out = {};
+const word = { ...CFG, cap_reveal: 'word' };
+
+// one by one: "aa bbbb c" over 3 s; a word's moment = letters before it / the page's letters x the page's seconds
+let p = page();
+p.send({ type: 'config', config: word });
+p.send({ type: 'caption', id: 'c1', text: 'aa bbbb c', speaker: 'Hex', color: '#ff0000', duration: 3, add: false });
+out.word = { html: p.html(), at: track(p, [0, 0.99, 0.02, 0.5]) };            // t = 0, 0.99, 1.01, 1.51
+p.send({ type: 'config', config: word });                                       // the settings change mid-page
+out.word.redrawn = { html: p.html(), on: p.on() };
+out.word.later = track(p, [1.1, 0.1]);                                          // t = 2.61, 2.71 (c is due at 2.667)
+
+// the speech ends early: what is left of the words comes up at once
+p = page();
+p.send({ type: 'config', config: word });
+p.send({ type: 'caption', id: 'c2', text: 'one two three four', speaker: '', color: '', duration: 4, add: false });
+out.ended = { before: track(p, [0.5]) };
+p.send({ type: 'caption_end', id: 'c2', cut: false });
+out.ended.after = p.on();
+
+// two pages (one line each): each page's words are timed from when that page went up
+p = page();
+p.send({ type: 'config', config: { ...word, cap_lines: 1 } });
+p.send({ type: 'caption', id: 'c3', text: 'aaaa bbbb cccc dddd eeee ffff', speaker: '', color: '', duration: 3, add: false });
+out.pages = { first: p.text(), at: track(p, [0, 0.5, 0.05, 1.5]) };            // t = 0, 0.5, 0.55, 2.05 (page 2 up at 2)
+out.pages.second = p.text();
+out.pages.later = track(p, [0.5, 0.06]);                                       // t = 2.55, 2.61 (ffff due at 2 + 0.556)
+
+// all lines together (the old way, and what a setting it does not know means)
+for (const [key, reveal] of [['page', 'page'], ['unknown', undefined]]) {
+  p = page();
+  p.send({ type: 'config', config: { ...CFG, cap_reveal: reveal } });
+  p.send({ type: 'caption', id: 'c4', text: 'aa bbbb c', speaker: 'Hex', color: '#00ff00', duration: 3, add: false });
+  out[key] = p.html();
+}
+p = page();                                                                     // a color that is not one is not used
+p.send({ type: 'config', config: CFG });
+p.send({ type: 'caption', id: 'c5', text: 'hi', speaker: '', color: 'red;background:url(x)', duration: 1, add: false });
+out.badColor = p.html();
+
+// the tab's preview: the sample caption is said by the tab's name
+for (const [key, name] of [['sample', 'Hex'], ['sampleNone', '']]) {
+  p = page('?preview=1');
+  p.send({ type: 'config', config: { ...CFG, cap_sample_speaker: name } });
+  out[key] = p.html();
+}
+console.log(JSON.stringify(out));

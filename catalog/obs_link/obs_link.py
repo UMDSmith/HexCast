@@ -233,6 +233,20 @@ OBSC = OBS()
 
 
 # ---- Browser sources: "Add to OBS" ------------------------------------------------
+# OBS lists a group as one item of its scene: what is inside a group is only found by asking the group itself
+# (its name is the sceneName of the requests). A source in a group of a scene is in that scene.
+
+async def has_item(scene: str, name: str) -> bool:
+    """Is the source `name` in `scene`, on its own or inside one of the scene's groups?"""
+    if (await OBSC.req("GetSceneItemId", {"sceneName": scene, "sourceName": name}))[0]:
+        return True
+    _, d = await OBSC.req("GetSceneItemList", {"sceneName": scene})
+    for it in d.get("sceneItems") or []:
+        if it.get("isGroup") and (await OBSC.req("GetSceneItemId", {"sceneName": str(it.get("sourceName") or ""),
+                                                                    "sourceName": name}))[0]:
+            return True
+    return False
+
 
 async def source_where(name: str) -> dict:
     """Which scenes hold the source called `name`."""
@@ -243,7 +257,7 @@ async def source_where(name: str) -> dict:
     exists, _ = await OBSC.req("GetInputSettings", {"inputName": name})
     out = []
     for sc in names:
-        has = exists and (await OBSC.req("GetSceneItemId", {"sceneName": sc, "sourceName": name}))[0]
+        has = exists and await has_item(sc, name)
         out.append({"name": sc, "live": sc == live, "has": bool(has)})
     OBSC.last_error = ""                            # "not in this scene" is an answer, not a fault
     return {"ok": True, "connected": True, "exists": bool(exists), "scenes": out, "error": ""}
@@ -272,7 +286,7 @@ async def source_add(name: str, url: str, scenes: Any = None, width: int = 1920,
     canvas = (int(video.get("baseWidth") or 0), int(video.get("baseHeight") or 0))
     added, had = [], []
     for sc in targets:
-        if exists and (await OBSC.req("GetSceneItemId", {"sceneName": sc, "sourceName": name}))[0]:
+        if exists and await has_item(sc, name):        # (inside a group of the scene counts: no second one is made)
             had.append(sc)
             continue
         if exists:
@@ -307,22 +321,41 @@ def overlay_key(url: str) -> tuple:
 
 
 async def scene_sources() -> dict:
-    """The Browser sources of every scene: {scenes: [{name, live, sources: [{name, url, id, enabled}]}]}."""
+    """The Browser sources of every scene, those inside its groups too: {scenes: [{name, live, sources: [{name, url,
+    id, group, where, own, group_on, enabled}]}]}. group: the group it is in ("" for none); where: the group, or the
+    scene (what its id belongs to); own: its own eye; group_on: the group's eye in this scene (True with no group);
+    enabled: it shows, its own eye and its group's both on."""
     names = await OBSC.scenes()
     if not names:
         return {"ok": False, "connected": OBSC.connected, "error": OBSC.last_error or "OBS has no scenes", "scenes": []}
-    live, urls, out = await OBSC.current_scene(), {}, []
+    live, urls, groups, out = await OBSC.current_scene(), {}, {}, []
+
+    async def browser(it: dict, sc: str, group: str, group_on: bool) -> dict | None:
+        if it.get("inputKind") != "browser_source":
+            return None
+        nm = str(it.get("sourceName") or "")
+        if nm not in urls:
+            _, cur = await OBSC.req("GetInputSettings", {"inputName": nm})
+            urls[nm] = str((cur.get("inputSettings") or {}).get("url") or "")
+        own = bool(it.get("sceneItemEnabled", True))
+        return {"name": nm, "url": urls[nm], "id": it.get("sceneItemId"), "group": group, "where": group or sc,
+                "own": own, "group_on": group_on, "enabled": own and group_on}
+
     for sc in names:
         _, d = await OBSC.req("GetSceneItemList", {"sceneName": sc})
         found = []
         for it in d.get("sceneItems") or []:
-            if it.get("inputKind") != "browser_source":
-                continue
-            nm = str(it.get("sourceName") or "")
-            if nm not in urls:
-                _, cur = await OBSC.req("GetInputSettings", {"inputName": nm})
-                urls[nm] = str((cur.get("inputSettings") or {}).get("url") or "")
-            found.append({"name": nm, "url": urls[nm], "id": it.get("sceneItemId"), "enabled": bool(it.get("sceneItemEnabled", True))})
+            if it.get("isGroup"):
+                g = str(it.get("sourceName") or "")
+                if g not in groups:                     # (a group's contents are the same in every scene it is in)
+                    _, gd = await OBSC.req("GetGroupSceneItemList", {"sceneName": g})
+                    groups[g] = gd.get("sceneItems") or []
+                g_on = bool(it.get("sceneItemEnabled", True))
+                found += [s for s in [await browser(x, sc, g, g_on) for x in groups[g]] if s]
+            else:
+                s = await browser(it, sc, "", True)
+                if s:
+                    found.append(s)
         out.append({"name": sc, "live": sc == live, "sources": found})
     OBSC.last_error = ""
     return {"ok": True, "connected": True, "scenes": out, "error": ""}
@@ -330,7 +363,9 @@ async def scene_sources() -> dict:
 
 async def source_active(name: str, url: str, scene: str, on: bool) -> dict:
     """Show or stop showing the overlay at `url` in one scene. On: the source that is there is switched on (the
-    eye in OBS), or the Browser source is made and added. Off: it is switched off in that scene, never removed."""
+    eye in OBS), or the Browser source is made and added. Off: it is switched off in that scene, never removed.
+    A source inside a group is switched in its group; one whose group is switched off is not shown by switching it
+    on, and the group's eye is the streamer's to change: that is said, and nothing is made."""
     got = await scene_sources()
     if not got["ok"]:
         return {"ok": False, "error": got["error"]}
@@ -351,9 +386,16 @@ async def source_active(name: str, url: str, scene: str, on: bool) -> dict:
                 name = f"{name} {key[0]}"[:120]
         r = await source_add(name, url, [scene])
         return {**r, "active": bool(r.get("ok"))}
+    if on and not any(s["group_on"] for s in mine):
+        s = mine[0]
+        return {"ok": False, "group": s["group"],
+                "error": f'"{s["name"]}" is in the group "{s["group"]}", which is switched off in {scene}: '
+                         "switch the group on in OBS"}
     for s in mine:
-        if s["enabled"] != bool(on):
-            ok, _ = await OBSC.req("SetSceneItemEnabled", {"sceneName": scene, "sceneItemId": s["id"], "sceneItemEnabled": bool(on)})
+        if on and not s["group_on"]:                    # (another one of it, in a group that is on, does the showing)
+            continue
+        if s["own"] != bool(on):
+            ok, _ = await OBSC.req("SetSceneItemEnabled", {"sceneName": s["where"], "sceneItemId": s["id"], "sceneItemEnabled": bool(on)})
             if not ok:
                 return {"ok": False, "error": OBSC.last_error or "OBS would not change it"}
     return {"ok": True, "active": bool(on), "scene": scene}

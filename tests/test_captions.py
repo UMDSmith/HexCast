@@ -3,9 +3,16 @@ settings, and the Avatars plugin's speech as captions."""
 
 import asyncio
 import importlib
+import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+
+HERE = Path(__file__).resolve().parent
+OVERLAY = HERE.parent / "catalog" / "captions" / "static" / "captions_overlay.html"
 
 
 @pytest.fixture
@@ -161,7 +168,7 @@ def test_what_an_avatar_says_is_captioned(mod):
             await mod._avatar_event({"event": "speech_start", "id": "s2", "text": "", "duration": 1})      # no words: no caption
             await mod._avatar_event({"event": "motion_end", "id": "m"})
             cap = [m for m in sent if m["type"] == "caption"]
-            assert cap == [{"type": "caption", "id": "av-s1", "text": "Hi there", "speaker": "", "duration": 1.5, "add": False}]
+            assert cap == [{"type": "caption", "id": "av-s1", "text": "Hi there", "speaker": "", "color": "", "duration": 1.5, "add": False}]
             await mod._avatar_event({"event": "speech_error", "id": "s1"})
             assert {"type": "caption_end", "id": "av-s1", "cut": True} in sent and mod.CAPTION is None
         finally:
@@ -246,3 +253,75 @@ def test_font_files(c, mod, tmp_path, monkeypatch):
     assert c.post("/captions/api/config", json={"cap_font": "My Nice Font"}).json()["config"]["cap_font"] == "My Nice Font"
     assert c.post("/captions/api/fonts/delete", json={"file": "../../captions.json"}).status_code == 400
     assert c.post("/captions/api/fonts/delete", json={"file": "My_Nice-Font.woff2"}).json()["fonts"] == []
+
+
+def test_a_caption_can_have_a_color_of_its_own(c):
+    """A bot with several voices: one color per character. Only a #rrggbb gets through; every caption says its color
+    ("" for none) so the overlay never keeps an older one."""
+    with c.websocket_connect("/captions/ws/overlay") as ws:
+        hello(ws)
+        r = c.get("/captions/api/say", params={"text": "Arr", "speaker": "Pirate", "color": " #FFAA00 "}).json()
+        assert r["ok"]
+        m = ws.receive_json()
+        assert (m["speaker"], m["color"], m["text"]) == ("Pirate", "#FFAA00", "Arr")
+        for bad in ("red", "#ffaa0", "#ffaa00;background:url(x)", "ffaa00", "#gggggg", 7):
+            c.post("/captions/api/say", json={"text": "x", "color": bad})
+            assert ws.receive_json()["color"] == "", bad
+        c.get("/captions/api/say?text=plain")
+        m = ws.receive_json()
+        assert "color" in m and m["color"] == ""
+    assert "color" in c.get("/captions/api").json()["api"]["GET|POST /captions/api/say"]
+
+
+def test_how_the_words_come_up_is_a_checked_choice(c, mod):
+    assert mod.DEFAULT_CONFIG["cap_reveal"] == "page" and mod.CONFIG["cap_reveal"] == "page"     # as before: all lines together
+    assert c.post("/captions/api/config", json={"cap_reveal": "word"}).json()["config"]["cap_reveal"] == "word"
+    assert mod.load_config()["cap_reveal"] == "word"
+    with c.websocket_connect("/captions/ws/overlay") as ws:              # the overlay is told with the rest
+        assert hello(ws)[0]["config"]["cap_reveal"] == "word"
+    for bad in ("karaoke", "WORD", "", None, 1, ["word"]):
+        assert c.post("/captions/api/config", json={"cap_reveal": "word"}).json()["config"]["cap_reveal"] == "word"
+        assert c.post("/captions/api/config", json={"cap_reveal": bad}).json()["config"]["cap_reveal"] == "page", bad
+    mod.CONFIG_PATH.write_text('{"cap_reveal": "letters"}', encoding="utf-8")
+    assert mod.load_config()["cap_reveal"] == "page"
+    assert "cap_reveal" not in mod.SCENE_KEYS                           # the same in every scene
+
+
+def test_the_name_the_tab_tries_captions_with(c, mod):
+    """The tab's try-it caption and the preview's sample are said by a name the streamer picks (AI, the bot's own...)."""
+    assert mod.DEFAULT_CONFIG["cap_sample_speaker"] == "AI"
+    assert c.post("/captions/api/config", json={"cap_sample_speaker": "  Hex "}).json()["config"]["cap_sample_speaker"] == "Hex"
+    assert mod.load_config()["cap_sample_speaker"] == "Hex"
+    assert c.post("/captions/api/config", json={"cap_sample_speaker": ""}).json()["config"]["cap_sample_speaker"] == ""
+    panel = c.get("/captions").text
+    assert 'id="t-spk"' in panel and "speaker: $('t-spk').value" in panel and "speaker: 'AI'" not in panel
+
+
+def test_the_overlay_shows_the_words_one_by_one_in_step(mod):
+    """The real overlay script under node, with a clock moved by hand (tests/captions_overlay_harness.js)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, str(HERE / "captions_overlay_harness.js"), str(OVERLAY)], input=json.dumps(mod.clean_config({})),
+                       capture_output=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    w = got["word"]
+    # every word holds its place from the start; the caption's color is on its words, not on the speaker's name
+    assert w["html"] == ('<span class="spk">Hex:</span><span class="t" style="color:#ff0000"><span class="w on">aa</span> '
+                         '<span class="w">bbbb</span> <span class="w">c</span></span>')
+    # "aa bbbb c" (9 letters) over 3 s: aa at 0, bbbb at 3/9 x 3 = 1 s, c at 8/9 x 3 = 2.67 s
+    assert w["at"] == [[1, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 0]]
+    assert w["redrawn"]["on"] == [1, 1, 0] and w["redrawn"]["html"].count('class="w on"') == 2   # (no fade again)
+    assert w["later"] == [[1, 1, 0], [1, 1, 1]]
+    assert got["ended"] == {"before": [[1, 0, 0, 0]], "after": [1, 1, 1, 1]}
+    # two pages of 2 s and 1 s: the second page's words are timed from when it went up
+    pg = got["pages"]
+    assert pg["first"] == "aaaa bbbb cccc dddd" and pg["at"] == [[1, 0, 0, 0], [1, 0, 0, 0], [1, 1, 0, 0], [1, 0]]
+    assert pg["second"] == "eeee ffff" and pg["later"] == [[1, 0], [1, 1]]
+    # all lines together: plain words, as before
+    together = '<span class="spk">Hex:</span><span class="t" style="color:#00ff00">aa bbbb c</span>'
+    assert got["page"] == together and got["unknown"] == together
+    assert got["badColor"] == "hi"
+    assert got["sample"] == '<span class="spk">Hex:</span>This is what a caption looks like while I am talking.'
+    assert got["sampleNone"] == "This is what a caption looks like while I am talking."

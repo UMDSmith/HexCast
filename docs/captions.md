@@ -14,7 +14,7 @@ Contents: [Set it up](#set-it-up) · [Captions](#captions-1) · [The prompt that
 
 1. Open the **Captions** tab and copy the address under **OBS browser source** (`http://localhost:4747/captions/overlay`).
 2. In OBS add a **Browser** source with that address, 1920×1080, stretched over the whole canvas, above your avatar. Uncheck **Shutdown source when not visible**.
-3. Press the buttons at the top of the tab (**Show it**, **Put it up**, **+**) to see each part in OBS.
+3. Press the buttons at the top of the tab (**Show it**, **Put it up**, **+**) to see each part in OBS. The small box beside the caption is **who is talking**: put your AI's name there (or leave it empty). **Show it** sends that name, and the sample caption in the tab's picture shows it too.
 4. Under **Where they sit and how they look**, pick a part and drag in the picture to move it.
 
 Only the settings are kept. After a restart of Hexcast the screen is empty and the queue is 0 until the bot sends them again.
@@ -29,6 +29,8 @@ Only the settings are kept. After a restart of Hexcast the screen is empty and t
 - Send `duration` (the length of the audio in seconds) and the lines keep step with the speech. Without it they go by at the tab's **Reading speed**.
 - A new caption takes the place of the one that is up. Send `add=1` to show it after the current one instead (a bot that sends an answer sentence by sentence, ahead of the audio).
 - `speaker=Hex` puts a name in front (`Hex: Hello chat`).
+- `color=#ffd166` colors the words of that caption only. The speaker's name keeps its own color. Use it for a bot with several voices: one color per character. A color that is not `#` and six hex digits is ignored.
+- **The words come up** (under **Timing** on the Captions tab): **all lines together** (out of the box) puts a page up whole. **one by one, as they are said** shows each word when it is spoken, the way a karaoke line fills in. Every word of the page holds its place from the start, so the lines do not jump. A word's moment comes from how far into the page it is, by letters, spread over the page's time. **Send `duration`** with `/say` (or let the avatar do it), or the words go by at the **Reading speed** and drift from the voice.
 - The last lines stay a moment after the speech (**The last lines stay for**). `/captions/api/clear` takes the caption off early; `cut=1` does it at once.
 
 ## The prompt that is playing
@@ -84,7 +86,7 @@ Each part has its own tab under **Where they sit and how they look**, with its s
   - The size of a heading is a percentage of the text it sits with, so it grows and shrinks with it.
 - **Edge and shadow**: an edge around the letters (any thickness and color) and a soft shadow under them, for text with little or no box behind it.
 - **Box**: color, how solid it is (0 = no box), round corners, and how wide the part may get.
-- **Timing**: lines at a time and reading speed (captions), when the prompt comes off by itself.
+- **Timing**: lines at a time, reading speed and how the words come up (captions: all lines together, or one by one as they are said), when the prompt comes off by itself.
 
 ### Fonts
 
@@ -95,7 +97,7 @@ Click a **Font** to open the list: every font is shown in its own letters, in gr
 - **Upload a font file** (ttf, otf, woff, woff2, 10 MB at most) for a font that is not on Google Fonts or that must work without the internet. It is kept in Hexcast (`media/overlays/fonts`, the folder the Twitch overlays use, so a font uploaded in either tab can be picked in both). **delete** beside an uploaded font removes the file.
 - **On this PC**: the fonts Windows comes with. Any other installed font works too if a setting is given its exact name over the API.
 
-**Custom CSS** at the bottom covers the rest, and has the last word over the settings above. The parts are `#cap` (`.spk`: who is talking), `#now` (`.what`: the heading, `.usr`: who asked, `.txt`: the prompt) and `#queue`.
+**Custom CSS** at the bottom covers the rest, and has the last word over the settings above. The parts are `#cap` (`.spk`: who is talking, `.t`: the words of a caption sent with its own `color`, `.w`: each word when they come up one by one), `#now` (`.what`: the heading, `.usr`: who asked, `.txt`: the prompt) and `#queue`.
 
 Settings made with an older version look the same after the update.
 
@@ -129,7 +131,7 @@ GET      /captions/api/fonts     the font files uploaded; POST a file to add one
 
 | Call | Values |
 | --- | --- |
-| `say` | `text` (up to 4000 characters), `duration` (seconds), `speaker`, `add` |
+| `say` | `text` (up to 4000 characters), `duration` (seconds), `speaker`, `color` (`#rrggbb`: these words only, not the speaker's name), `add` |
 | `now` | `text` (or `prompt`), `user`, `label`, `for` (seconds, 0 = until done), `queue` |
 | `done` | `queue`, `add`, `sub` (move the counter in the same call) |
 | `queue` | `count`, `add`, `sub`; with none of them it answers the number |
@@ -138,12 +140,13 @@ GET      /captions/api/fonts     the font files uploaded; POST a file to add one
 curl "http://localhost:4747/captions/api/now?text=Tell%20me%20a%20joke&user=SomeViewer&queue=4"
 curl -X POST http://localhost:4747/captions/api/say -H "Content-Type: application/json" \
   -d '{"text": "Why did the chicken cross the road?", "duration": 3.1, "speaker": "Hex"}'
+curl "http://localhost:4747/captions/api/say?text=To%20get%20to%20the%20other%20side&duration=2&speaker=Chicken&color=%23ffd166"
 curl "http://localhost:4747/captions/api/done?sub=1"
 ```
 
 The settings are kept in `config/captions.json`: `cap_*` (captions), `now_*` (the prompt), `q_*` (the queue), `follow_avatars`, `css`. `GET /captions/api/config` lists them with what they came as.
 
-The type of a part `P` (`cap`, `now`, `q`): `P_font`, `P_size` (px), `P_weight` (100 to 900), `P_italic`, `P_upper`, `P_spacing` (em), `P_color`, `P_outline` / `P_outline_width` / `P_outline_color`, `P_shadow`, `P_bg` / `P_bg_opacity` / `P_radius`; `cap_line`, `now_line` (line height), `cap_align`, `now_align` (`left`, `center`, `right`). The headings: `cap_spk_*` (who is talking; `cap_spk_above` puts it on its own line), `now_label_*` (the heading; `now_edge` is the colored edge), `now_user_*` (who asked), each with `_font`, `_size` (percent of the part's text), `_weight`, `_upper`; `cap_spk_color` and `now_user_color` are a color or empty (the color of the text they sit with). A `_font` is the name of an uploaded font, of a Google font, or of a font installed on the PC; empty is the usual one.
+The type of a part `P` (`cap`, `now`, `q`): `P_font`, `P_size` (px), `P_weight` (100 to 900), `P_italic`, `P_upper`, `P_spacing` (em), `P_color`, `P_outline` / `P_outline_width` / `P_outline_color`, `P_shadow`, `P_bg` / `P_bg_opacity` / `P_radius`; `cap_line`, `now_line` (line height), `cap_align`, `now_align` (`left`, `center`, `right`). The headings: `cap_spk_*` (who is talking; `cap_spk_above` puts it on its own line), `now_label_*` (the heading; `now_edge` is the colored edge), `now_user_*` (who asked), each with `_font`, `_size` (percent of the part's text), `_weight`, `_upper`; `cap_spk_color` and `now_user_color` are a color or empty (the color of the text they sit with). `cap_reveal` is `page` (all lines together) or `word` (one by one, as they are said); anything else counts as `page`. `cap_sample_speaker` is the name in the tab's try-it box and on the preview's sample. A `_font` is the name of an uploaded font, of a Google font, or of a font installed on the PC; empty is the usual one.
 
 ```bash
 curl -X POST http://localhost:4747/captions/api/config -H "Content-Type: application/json" \
@@ -155,7 +158,7 @@ curl -X POST http://localhost:4747/captions/api/config -H "Content-Type: applica
 - **Nothing shows in OBS.** The top of the tab says how many overlays are connected. With 0, check the source's address and that the source is visible.
 - **A call answers with a note that a part is switched off.** Tick **Show ...** on that part's tab.
 - **Every line is captioned twice.** The bot calls `/say` and also sends `text` with the avatar's `speak`. Untick **Caption what an avatar says**, or stop calling `/say`.
-- **The caption runs ahead of or behind the voice.** Send `duration` with `/say`, or let the avatar do it (see [Avatars](#avatars)).
+- **The caption runs ahead of or behind the voice.** Send `duration` with `/say`, or let the avatar do it (see [Avatars](#avatars)). With the words coming up one by one this matters most: without `duration` they go by at the reading speed.
 - **The prompt disappears in the middle of a long answer.** Raise **Take it off by itself after**, or set it to 0.
 - **The counter is never shown.** It is hidden at 0 unless **With none** has text.
 - **The font is right in the tab but not in OBS.** A Google font needs the internet on the PC that runs OBS; upload the font file instead. After uploading, refresh the browser source once if it still shows the old letters.

@@ -28,7 +28,15 @@ class FakeOBS:
     def __init__(self):
         self.scene, self.auth, self.conns, self.server, self.port = "Talk", True, 0, None, 0
         self.inputs, self.items, self.transforms, self.canvas = {"Mic": {"kind": "wasapi_input_capture", "settings": {}}}, {}, [], (1920, 1080)
-        self.off = set()                                         # (scene, item id) switched off
+        self.off = set()                                         # (scene or group, item id) switched off
+        self.groups = {}                                         # group name: [source names]; a scene lists a group as one item
+
+    def listing(self, where):
+        """The items of a scene or of a group, as OBS lists them (a group: isGroup, no inputKind; an input: isGroup null)."""
+        names = self.items.get(where, []) if where in SCENES else self.groups.get(where, [])
+        return [{"sourceName": n, "sceneItemId": i + 1, "inputKind": None if n in self.groups else self.inputs[n]["kind"],
+                 "isGroup": True if n in self.groups else None, "sceneItemEnabled": (where, i + 1) not in self.off}
+                for i, n in enumerate(names)]
 
     async def start(self, port=0):
         self.server = await websockets.serve(self.serve, "127.0.0.1", port)
@@ -79,16 +87,20 @@ class FakeOBS:
                         self.inputs[name] = {"kind": d["inputKind"], "settings": dict(d["inputSettings"])}
                     self.items.setdefault(d["sceneName"], []).append(name)
                     out = {"sceneItemId": len(self.items[d["sceneName"]])}
-            elif t == "GetSceneItemId":
-                res = d["sourceName"] in self.items.get(d["sceneName"], [])
-                out = {"sceneItemId": self.items[d["sceneName"]].index(d["sourceName"]) + 1} if res else {}
-            elif t == "GetSceneItemList":
+            elif t == "GetSceneItemId":                          # in a scene: its own items only, not what its groups hold
+                names = [x["sourceName"] for x in self.listing(d["sceneName"])]
+                res = d["sourceName"] in names
+                out = {"sceneItemId": names.index(d["sourceName"]) + 1} if res else {}
+            elif t == "GetSceneItemList":                        # scenes only: a group is asked with GetGroupSceneItemList
                 res = d["sceneName"] in SCENES
-                out = {"sceneItems": [{"sourceName": n, "sceneItemId": i + 1, "inputKind": self.inputs[n]["kind"],
-                                       "sceneItemEnabled": (d["sceneName"], i + 1) not in self.off}
-                                      for i, n in enumerate(self.items.get(d["sceneName"], []))]}
+                out = {"sceneItems": self.listing(d["sceneName"])} if res else {}
+            elif t == "GetGroupSceneItemList":
+                res = d["sceneName"] in self.groups
+                out = {"sceneItems": self.listing(d["sceneName"])} if res else {}
             elif t == "SetSceneItemEnabled":
-                (self.off.discard if d["sceneItemEnabled"] else self.off.add)((d["sceneName"], d["sceneItemId"]))
+                res = 1 <= d["sceneItemId"] <= len(self.listing(d["sceneName"]))
+                if res:
+                    (self.off.discard if d["sceneItemEnabled"] else self.off.add)((d["sceneName"], d["sceneItemId"]))
             elif t == "SetSceneItemTransform":
                 self.transforms.append((d["sceneName"], d["sceneItemTransform"]))
             else:
@@ -450,6 +462,66 @@ def test_an_overlay_is_switched_on_and_off_per_scene(world):
         assert r["name"] == "Hexcast chips 4799" and "Whatever" not in obs.inputs
         assert L.overlay_key("http://localhost:4747/overlay") != L.overlay_key("http://localhost:4747/games/overlay")
         assert L.overlay_key("http://localhost:4747/overlay") != L.overlay_key("http://localhost:4748/overlay")
+        await obs.stop()
+        await L.detach()
+
+    asyncio.run(main())
+
+
+def test_an_overlay_inside_an_obs_group(world):
+    """OBS lists a group as one item of its scene, so a Browser source inside a group looked missing from the scene:
+    Add to OBS and the scene tick boxes made a second source. It counts as in the scene, is switched inside its
+    group, and a group that is switched off is named instead of a source being made."""
+    (L,) = start(world, "obs_link")
+    URL = "http://localhost:4747/chips/overlay"
+
+    async def main():
+        obs = FakeOBS()
+        obs.auth = False
+        obs.inputs["Chips Overlay"] = {"kind": "browser_source", "settings": {"url": URL}}
+        obs.inputs["Camera"] = {"kind": "dshow_input", "settings": {}}
+        obs.groups["Master"] = ["Camera", "Chips Overlay"]
+        obs.items["Talk"] = ["Mic", "Master"]           # the group is item 2 of Talk, the overlay item 2 of the group
+        await obs.start()
+        c = client(world)
+        await c.post("/obs-link/api/config", json={"host": "127.0.0.1", "port": obs.port})
+
+        async def talk():
+            d = (await c.get("/obs-link/api/scene-sources")).json()
+            assert d["ok"]
+            return next(s for s in d["scenes"] if s["name"] == "Talk")["sources"]
+
+        assert await talk() == [{"name": "Chips Overlay", "url": URL, "id": 2, "group": "Master", "where": "Master",
+                                 "own": True, "group_on": True, "enabled": True}]
+        r = (await c.get("/obs-link/api/source", params={"name": "Chips Overlay"})).json()
+        assert [s["name"] for s in r["scenes"] if s["has"]] == ["Talk"]                   # it counts as in Talk
+        r = (await c.post("/obs-link/api/source", json={"name": "Chips Overlay", "url": URL, "scenes": ["Talk"]})).json()
+        assert r["ok"] and r["added"] == [] and r["had"] == ["Talk"]                       # Add to OBS: no second one
+        assert obs.items == {"Talk": ["Mic", "Master"]}
+
+        # the scene tick box: off and on again, inside the group (not item 2 of Talk, which is the group itself)
+        r = (await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Talk", "on": False})).json()
+        assert r["ok"] and r["active"] is False and obs.off == {("Master", 2)}
+        assert (await talk())[0]["enabled"] is False and (await talk())[0]["own"] is False
+        r = (await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Talk", "on": True, "name": "Hexcast chips"})).json()
+        assert r["ok"] and r["active"] and "added" not in r and obs.off == set()
+        assert obs.items == {"Talk": ["Mic", "Master"]} and "Hexcast chips" not in obs.inputs
+        assert obs.groups == {"Master": ["Camera", "Chips Overlay"]}
+
+        # the group switched off in OBS: its eye is the streamer's; switching the overlay on says so and makes nothing
+        obs.off.add(("Talk", 2))
+        assert await talk() == [{"name": "Chips Overlay", "url": URL, "id": 2, "group": "Master", "where": "Master",
+                                 "own": True, "group_on": False, "enabled": False}]
+        r = await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Talk", "on": True, "name": "Hexcast chips"})
+        assert r.status_code == 503 and "Master" in r.json()["error"] and "switch the group on in OBS" in r.json()["error"]
+        assert obs.items == {"Talk": ["Mic", "Master"]} and "Hexcast chips" not in obs.inputs and obs.off == {("Talk", 2)}
+        r = (await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Talk", "on": False})).json()
+        assert r["ok"] and obs.off == {("Talk", 2), ("Master", 2)}                         # off still switches its own eye
+
+        # a scene without the group: the overlay's source is shared there, not made again under another name
+        r = (await c.post("/obs-link/api/source/active", json={"url": URL, "scene": "Gaming", "on": True, "name": "Hexcast chips"})).json()
+        assert r["ok"] and r["name"] == "Chips Overlay" and r["added"] == ["Gaming"]
+        assert obs.items["Gaming"] == ["Chips Overlay"] and "Hexcast chips" not in obs.inputs
         await obs.stop()
         await L.detach()
 

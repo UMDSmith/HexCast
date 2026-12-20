@@ -34,6 +34,7 @@ While OBS Link runs, every plugin tab has an **Add to OBS** button next to its O
 - It is one source, named after its address (`/chips/overlay` is **Hexcast chips**), shared by every scene you add it to.
 - If a source with that name is already there, it is reused. If its address is different (another port, another computer), the address is updated.
 - Nothing is ever removed from OBS, and no other source is touched.
+- A source inside an OBS **group** counts as in the scene the group is in, so it is reused and not made a second time.
 - The Soundboard's own source, and the other overlays that fill the screen (Games, Clips, Throw, Discord), are switched on per scene in the list under **Scene layout** on the OBS Link tab, like every other overlay.
 
 Audio is left as OBS sets it. For a source that plays sound (Soundboard, Clips, Music), tick **Control audio via OBS** in its properties in OBS if you want it in the mixer.
@@ -49,6 +50,7 @@ An overlay opened with `?scene=Name` always shows that scene's layout and does n
 The **Scene layout** card on the OBS Link tab shows every Hexcast overlay piece on one picture of a scene: the Twitch chat and alerts and their backgrounds, the countdown, each ticker, each placed chip, the captions parts, the picture box and the Net Dive badge, each in its plugin's colour.
 
 - **Tick the scenes an overlay is in.** Each overlay in the list under the picture has a tick box per OBS scene. A tick makes its Browser source in that scene (or switches it back on); a tick taken away switches the source off in that scene (the eye in OBS) and removes nothing. A source you added by hand counts too, whatever it is called: it is matched by its address.
+- **Sources inside a group** count too. Their tick is on while both their own eye and the group's eye are on, and the tick switches their own eye, inside the group. While the group itself is switched off in that scene a tick cannot show the source: you are told to switch the group on in OBS, and no second source is made.
 - **The picture shows what is in the scene.** Only the pieces of overlays that are switched on in the picked scene are drawn (on **All scenes**: in any scene). **Also show pieces that are not in this scene** draws the rest, dimmed.
 - **Pick a scene** in the row of tabs. What you set is for that scene only. **All scenes** is the place every scene without its own uses.
 - **Drag a box** to move it, **drag a corner** to resize it. It is saved as you let go, by the plugin that owns it, so the plugin's own tab shows the same place.
@@ -81,7 +83,8 @@ POST /obs-link/api/test                         → connect again and ask OBS fo
 GET  /obs-link/api/screenshot.jpg?scene=Talk    → the same picture as a plain image
 GET  /obs-link/api/source?name=Hexcast chips    → which scenes hold that source
 POST /obs-link/api/source  {"name": "Hexcast chips", "url": "http://localhost:4747/chips/overlay", "scenes": ["Talk"]}
-GET  /obs-link/api/scene-sources                → the Browser sources of every scene, and whether each is switched on
+GET  /obs-link/api/scene-sources                → the Browser sources of every scene (those inside its groups too: group, where,
+                                                  own, group_on) and whether each is switched on (enabled: its own eye and its group's)
 POST /obs-link/api/source/active  {"url": "http://localhost:4747/chips/overlay", "scene": "Talk", "on": true}   (off: switched off there, not removed)
                                                 → make the Browser source and put it in those scenes ("all": every scene; none: the live one)
 ```

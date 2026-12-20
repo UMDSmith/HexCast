@@ -13,6 +13,9 @@
        overflow-wrap:break-word;width:max-content}
   .capbox .spk{font-weight:800;margin-right:.35em;opacity:.85}
   .capbox .spk.above{display:block;margin-right:0}
+  /* "one by one, as they are said": every word of the page holds its place from the start and comes up when said */
+  .capbox .w{opacity:0;transition:opacity .12s ease}
+  .capbox .w.on{opacity:1}
   #measure{visibility:hidden !important;opacity:0 !important;transition:none}
 
   /* the prompt that is playing: hangs from its top middle */
@@ -45,8 +48,9 @@
 <script>
 /* Captions overlay (1920x1080). The server sends:
      {type:'config', config}                          the settings
-     {type:'caption', id, text, speaker, duration, add}   words to show; a long text goes by a few lines at a time, in
-                                                      step with `duration` seconds (0: at the reading speed)
+     {type:'caption', id, text, speaker, color, duration, add}   words to show; a long text goes by a few lines at a
+                                                      time, in step with `duration` seconds (0: at the reading speed);
+                                                      color (#rrggbb or ''): of this caption's words, not the speaker
      {type:'caption_end', id, cut}                    the speech is over: the last lines linger, then go (cut: at once)
      {type:'now', now: {text, user, label, until}|null, time}   the prompt that is playing (null: it comes off)
      {type:'queue', count}                            messages waiting
@@ -57,7 +61,7 @@ var W = 1920, H = 1080, q = new URLSearchParams(location.search), PREVIEW = q.ge
 var stage = document.getElementById('stage'), capEl = document.getElementById('cap'), meaEl = document.getElementById('measure');
 var nowEl = document.getElementById('now'), queEl = document.getElementById('queue');
 var CFG = null, NOW = null, QUEUE = 0, SKEW = 0, PICK = q.get('pick') || '';
-var pages = [], cur = null, capTimer = 0;                 // caption pages waiting: {html, secs, id, last}; the one that is up
+var pages = [], cur = null, capTimer = 0, wordTimer = 0;  // caption pages waiting: {spk, words, color, secs, id, last}; the one that is up
 if(PREVIEW) document.body.classList.add('preview');
 
 function fit(){ var s = Math.min(innerWidth / W, innerHeight / H); stage.style.transform = 'scale(' + s + ')'; }
@@ -190,7 +194,8 @@ function paginate(m){
   var max = Math.max(one, meaEl.offsetHeight) + lineH * (c.cap_lines - 1) + 2;
   var line = [], total = Math.max(1, m.text.length), secs = m.duration > 0 ? m.duration : Math.max(1.2, total / c.cap_speed);
   function tall(ws){ meaEl.innerHTML = spk + esc(ws.join(' ')); return meaEl.offsetHeight > max; }
-  function push(ws){ out.push({ html: spk + esc(ws.join(' ')), chars: ws.join(' ').length + 1, id: m.id }); }
+  var color = /^#[0-9a-fA-F]{6}$/.test(m.color || '') ? m.color : '';
+  function push(ws){ out.push({ spk: spk, words: ws, color: color, chars: ws.join(' ').length + 1, id: m.id }); }
   for(var i = 0; i < words.length; i++){
     line.push(words[i]);
     if(line.length > 1 && tall(line)){ line.pop(); push(line); line = [words[i]]; }
@@ -200,17 +205,41 @@ function paginate(m){
   out.forEach(function(p, k){ p.secs = Math.max(m.duration > 0 ? 0.25 : 0.9, secs * p.chars / sum); p.last = k === out.length - 1; });
   return out;
 }
+/* "one by one": a word's moment is its share of the page's letters before it, of the page's seconds, counted from
+   when the page went up (so the words keep step with `duration` like the pages do) */
+function moments(p){
+  var total = Math.max(1, p.words.join(' ').length), before = 0;
+  return p.words.map(function(w){ var at = before / total * p.secs; before += w.length + 1; return at; });
+}
+function pageHtml(p){
+  var words, reveal = CFG.cap_reveal === 'word';
+  if(reveal){
+    var due = (Date.now() - (p.at || Date.now())) / 1000, at = moments(p);
+    words = p.words.map(function(w, i){ return '<span class="w' + (at[i] <= due ? ' on' : '') + '">' + esc(w) + '</span>'; }).join(' ');
+  } else words = esc(p.words.join(' '));
+  return p.spk + (p.color ? '<span class="t" style="color:' + p.color + '">' + words + '</span>' : words);
+}
+function revealWords(){
+  clearTimeout(wordTimer);
+  if(!cur || !CFG || CFG.cap_reveal !== 'word') return;
+  var due = (Date.now() - cur.at) / 1000, at = moments(cur), next = Infinity;
+  Array.prototype.forEach.call(capEl.querySelectorAll('.w'), function(el, i){
+    if(at[i] <= due) el.classList.add('on'); else next = Math.min(next, at[i]);
+  });
+  if(next < Infinity) wordTimer = setTimeout(revealWords, Math.max(10, (next - due) * 1000));
+}
 function drawCap(){
   var c = CFG; if(!c) return;
   var live = cur && c.cap_on, sample = !live && PREVIEW;
   capEl.classList.toggle('show', !!live);
   capEl.classList.toggle('sample', sample); capEl.classList.toggle('off', PREVIEW && !c.cap_on); capEl.classList.toggle('pick', PICK === 'cap');
-  if(live) capEl.innerHTML = cur.html;
-  else if(sample) capEl.innerHTML = speaker('AI') + 'This is what a caption looks like while I am talking.';
+  if(live){ capEl.innerHTML = pageHtml(cur); revealWords(); }
+  else if(sample) capEl.innerHTML = speaker(c.cap_sample_speaker) + 'This is what a caption looks like while I am talking.';
 }
 function nextPage(){
-  clearTimeout(capTimer);
+  clearTimeout(capTimer); clearTimeout(wordTimer);
   cur = pages.shift() || null;
+  if(cur) cur.at = Date.now();
   drawCap();
   if(!cur) return;
   var wait = cur.secs + (cur.last && !(pages.length && pages[0].id !== cur.id) ? CFG.cap_linger : 0);
@@ -224,11 +253,14 @@ function caption(m){
 }
 function captionEnd(m){
   if(m.id && !(cur && cur.id === m.id) && !pages.some(function(p){ return p.id === m.id; })) return;
-  if(m.cut || !cur){ pages = m.id ? pages.filter(function(p){ return p.id !== m.id; }) : []; if(!m.id || (cur && cur.id === m.id)){ cur = null; clearTimeout(capTimer); if(pages.length) nextPage(); else drawCap(); } return; }
+  if(m.cut || !cur){ pages = m.id ? pages.filter(function(p){ return p.id !== m.id; }) : []; if(!m.id || (cur && cur.id === m.id)){ cur = null; clearTimeout(capTimer); clearTimeout(wordTimer); if(pages.length) nextPage(); else drawCap(); } return; }
   // the speech ended: whatever of it has not been shown yet is skipped to its last lines, which linger
   var id = cur.id, rest = pages.filter(function(p){ return p.id === id; }), after = pages.filter(function(p){ return p.id !== id; });
   if(rest.length){ pages = [rest[rest.length - 1]].concat(after); pages[0].secs = 0; nextPage(); }
-  else { clearTimeout(capTimer); capTimer = setTimeout(nextPage, (after.length ? 0 : CFG.cap_linger) * 1000); }
+  else {      // the last page is up: what is left of its words comes up now, and it lingers
+    cur.secs = 0; revealWords();
+    clearTimeout(capTimer); capTimer = setTimeout(nextPage, (after.length ? 0 : CFG.cap_linger) * 1000);
+  }
 }
 
 /* ---- the socket */

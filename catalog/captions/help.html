@@ -10,13 +10,15 @@
     (<b>who is talking</b> on a caption, the prompt's <b>heading</b> and <b>who asked</b>) each have their own font,
     size, weight and color.</p>
   <p class="hint">A long caption is shown a few lines at a time. If the bot says how long the audio is
-    (<code>duration</code>), the lines keep step with it; if not, they go by at the tab's reading speed.
+    (<code>duration</code>), the lines keep step with it; if not, they go by at the tab's reading speed. Under
+    <b>Timing</b>, <b>The words come up</b> can show each word as it is said (one by one) instead of a page at a
+    time; send <code>duration</code> so the words keep step with the voice.
     With the <b>Avatars</b> plugin, a bot that sends <code>text</code> with an avatar's <code>speak</code> gets
     captions by itself, in step with the audio. The prompt stays up until the bot calls <code>/done</code>, or for
     the tab's <b>Take it off by itself after</b> seconds so it cannot get stuck. Details: <code>docs/captions.md</code>.</p>
   <h3>API</h3>
   <table class="api">
-    <tr><td>GET|POST /captions/api/say</td><td>a caption: <code>text</code>, <code>duration</code> (seconds of the audio, if known), <code>speaker</code> (shown in front), <code>add=1</code> (after the one that is up, not in its place)</td></tr>
+    <tr><td>GET|POST /captions/api/say</td><td>a caption: <code>text</code>, <code>duration</code> (seconds of the audio, if known), <code>speaker</code> (shown in front), <code>color=#rrggbb</code> (these words only, not the speaker's name: a color per voice), <code>add=1</code> (after the one that is up, not in its place)</td></tr>
     <tr><td>GET|POST /captions/api/clear</td><td>take the caption off (<code>cut=1</code>: at once)</td></tr>
     <tr><td>GET|POST /captions/api/now</td><td>the prompt that is playing goes up: <code>text</code>, <code>user</code>, <code>label</code>, <code>for</code> (seconds; 0 = until done), <code>queue</code> (set the counter in the same call)</td></tr>
     <tr><td>GET|POST /captions/api/done</td><td>the prompt comes off; <code>queue</code>, <code>add</code> or <code>sub</code> move the counter in the same call</td></tr>

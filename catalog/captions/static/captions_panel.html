@@ -66,6 +66,8 @@
   .try > div{border:1px solid var(--line);border-radius:10px;padding:12px;background:#0d0d13}
   .try h3{margin:0 0 8px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
   .try .row{margin-top:8px}
+  .try .pair{display:flex;gap:8px}
+  .try .pair #t-spk{flex:0 0 130px}
   #q-num{font:800 26px var(--mono);min-width:54px;text-align:center}
   #av-line{font-size:13px;color:var(--dim);margin:6px 0 0 26px}
   #av-line.good{color:var(--good)}
@@ -125,7 +127,7 @@
     <div class="try">
       <div>
         <h3>A caption</h3>
-        <input id="t-cap" value="Hello chat! This is a caption. A long answer is shown a few lines at a time, in step with the speech, so nobody has to read a wall of text while I am talking.">
+        <div class="pair"><input id="t-spk" maxlength="60" placeholder="Who is talking" title="Who is talking: the name in front of this caption and of the sample in the picture below. Empty: no name. A bot sends its own with speaker=..."><input id="t-cap" value="Hello chat! This is a caption. A long answer is shown a few lines at a time, in step with the speech, so nobody has to read a wall of text while I am talking."></div>
         <div class="row"><button class="act" id="b-cap">Show it</button><button class="sec" id="b-clear">Take it off</button></div>
       </div>
       <div>
@@ -171,7 +173,7 @@
 
   <div class="card">
     <h2>Custom CSS</h2>
-    <p class="hint">For anything the settings do not cover. The parts are <code>#cap</code> (<code>.spk</code>: who is talking), <code>#now</code> (<code>.what</code>: the heading, <code>.usr</code>, <code>.txt</code>) and <code>#queue</code>.</p>
+    <p class="hint">For anything the settings do not cover. The parts are <code>#cap</code> (<code>.spk</code>: who is talking, <code>.t</code>: the words of a caption sent with its own color, <code>.w</code>: each word when they come up one by one), <code>#now</code> (<code>.what</code>: the heading, <code>.usr</code>, <code>.txt</code>) and <code>#queue</code>.</p>
     <textarea id="css" spellcheck="false" placeholder="#cap { letter-spacing: .02em }"></textarea>
     <div class="row"><button class="sec danger" id="b-defaults">Back to the settings it came with</button></div>
   </div>
@@ -223,7 +225,8 @@ function api(method, path, body){
 function said(r){ if(!r.ok) toast(r.error || 'That did not work'); else if(r.note) toast(r.note); else if(r.overlays === 0) toast('Sent - but no OBS source is connected yet'); }
 
 /* ---- try it */
-$('b-cap').onclick = function(){ api('POST', 'say', {text: $('t-cap').value, speaker: 'AI'}).then(said); };
+$('b-cap').onclick = function(){ api('POST', 'say', {text: $('t-cap').value, speaker: $('t-spk').value.trim()}).then(said); };
+$('t-spk').oninput = function(){ save('cap_sample_speaker', this.value.trim()); };       // (kept: the preview's sample says it too)
 $('b-clear').onclick = function(){ api('POST', 'clear', {cut: 1}); };
 $('b-now').onclick = function(){ api('POST', 'now', {text: $('t-now').value, user: 'SomeViewer'}).then(said); };
 $('b-done').onclick = function(){ api('POST', 'done', {}); };
@@ -271,6 +274,8 @@ var SCHEMA = {
         edges('cap'),
         box('cap', [['cap_width', 'Widest', 'range', 300, 1900, 10, 'px']]),
         {t: 'Timing', rows: [['cap_lines', 'Lines at a time', 'range', 1, 5, 1, ''],
+          ['cap_reveal', 'The words come up', 'select', 0, 0, 0, [['page', 'all lines together'], ['word', 'one by one, as they are said']],
+           'One by one: each word comes up when it is said, worked out from the length of the speech. It keeps step with the voice when the bot sends duration (or with an avatar).'],
           ['cap_speed', 'Reading speed', 'range', 6, 40, 1, ' letters/s', 'Used when the bot does not say how long the speech is. With the length (or from an avatar) the lines keep step with the audio.'],
           ['cap_linger', 'The last lines stay for', 'range', 0, 8, 0.1, ' s']]}],
   now: [{rows: [['now_on', 'Show the prompt that is playing', 'check']]},
@@ -576,6 +581,7 @@ function showConfig(){
     });
   });
   $('follow_avatars').checked = !!CFG.follow_avatars;
+  if(document.activeElement !== $('t-spk')) $('t-spk').value = CFG.cap_sample_speaker || '';
   if(document.activeElement !== $('css')) $('css').value = CFG.css || '';
 }
 function showStatus(){
@@ -627,7 +633,7 @@ $('api').textContent =
   ORIGIN + '/captions/api/done                                     it is over\n' +
   ORIGIN + '/captions/api/queue?count=4                            4 waiting   (or add=1 / sub=1)\n' +
   ORIGIN + '/captions/api/reset                                    everything off\n\n' +
-  'POST ' + ORIGIN + '/captions/api/say   {"text": "...", "duration": 6.2, "speaker": "Hex"}';
+  'POST ' + ORIGIN + '/captions/api/say   {"text": "...", "duration": 6.2, "speaker": "Hex", "color": "#ffd166"}   (color: of these words only)';
 
 build(); fpWire(); loadFonts();
 $('scene-reset').onclick = function(){
