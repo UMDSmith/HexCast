@@ -122,25 +122,24 @@ Avatars 1.15 adds a local renderer for characters drawn by code. The plugin stil
 
 ### Install a character
 
-Avatars 1.17.4 adds the reviewed parallel renderer package. It calculates the portrait and the body for the same pose in separate workers and composites them in the original layer order. It keeps the existing input IDs and output resolution. The earlier renderer remains available for comparison. When measuring performance, count completed character frames in a single output first. Each visible preview also draws its own copy.
+From Avatars 1.17.6, any author can distribute a version 1 procedural avatar as a ZIP or folder. New characters and art revisions require no changes to the plugin.
 
-Avatars 1.17.3 supports procedural renderers that use an OffscreenCanvas in a dedicated worker. The isolated renderer can create local blob workers. The iframe has no same-origin access or network permissions. A renderer can use the #preview fragment for a lighter preview. The panel limits unfocused procedural previews and skips draws in hidden tabs. **Pause preview** freezes the local display only. Output overlays continue independently. Stage FPS measures scene refreshes. The procedural character can return new frames at a different rate.
+1. Update **Avatars** in the **+** tab. Procedural avatars use PixiJS. An existing Live2D runtime includes it. For a procedural-only setup, place PixiJS in `config/avatar_runtime/pixi.min.js` using the download location in `catalog/avatar/runtime.py`. Cubism Core is optional.
+2. Open **Library → Models** and choose **Import a zip** or **Import a folder**. Include one `procedural.json` and a self-contained `renderer.html` in the same directory. Embed assets in the renderer. The importer ignores extra files.
+3. Use **+ Avatar** or select the character on an existing slot. Check its controls and the output at `/avatar/overlay?audio=0`.
 
-For reviewed procedural packages in Avatars 1.17.2 or newer, open **Library → Models**. Use **Import a zip** or **Import a folder**. Both files, `procedural.json` and `renderer.html`, must be together. Choose the intended overlay and use **+ Avatar**, or select the model for an existing slot. The importer compares both files against the exact SHA-256 pair in `REVIEWED_PROCEDURAL`, ignores extra files and preserves existing installations. Review and register each new release in the local catalog before distributing it. The artwork stays out of source control.
+The optional `id` sets the preferred Library ID. Otherwise the importer derives it from the display name or import filename. IDs use up to 40 lowercase letters, digits, hyphens and underscores. Importing the same pair again reuses its installed ID, including on older installations. A different package with the same ID gets a numeric suffix. Use the ID returned by the Library when binding a bot to a specific model.
 
-For a trusted operator install, use the following steps.
+The Library stores the manifest under `media/avatars/models/<id>/` and the renderer at `config/avatar_renderers/<id>.html`. Removing a model leaves its renderer in config. The HTML runs in an isolated frame and can use inline scripts and local blob workers. External assets and same-origin access are disabled. Anyone with access to the renderer endpoint can download embedded artwork.
 
-1. Install or update **Avatars** in the **+** tab. An existing Live2D runtime includes PixiJS. For a procedural-only setup use the pinned PixiJS 8.22.0 file in `config/avatar_runtime/pixi.min.js`. The URL and SHA-256 are in `catalog/avatar/runtime.py`. Cubism Core is optional for this character type.
-2. Inspect the renderer before installing it. Place the self-contained HTML at `config/avatar_renderers/<id>.html` and the data file at `media/avatars/models/<id>/procedural.json`. Use the same lowercase library ID in both paths. Use your configured folders if you relocated config or media.
-3. Reload the Avatars tab. Choose the new character with **+ Avatar**. Check the parameter sliders, expressions and motions. Verify the overlay with `/avatar/overlay?audio=0` before using audio on stream.
-
-The normal upload flow rejects unknown renderer builds. The server selects the local HTML by ID. The renderer runs in a sandboxed frame with scripts enabled, a separate origin and external resources blocked. Keep the renderer on a trusted machine. Anyone with access to the renderer endpoint can download the embedded artwork. Removing a model from the library leaves its separately installed HTML in config.
+The `#preview` fragment lets a renderer draw a lighter preview. **Pause preview** freezes only the local display. Output overlays run independently. The stage refresh rate can differ from the rate at which the avatar returns new frames.
 
 ### Character format
 
 ```json
 {
   "version": 1,
+  "id": "example",
   "name": "Example",
   "inputs": ["Lift"],
   "ranges": {"Lift": [-1, 1, 0]},

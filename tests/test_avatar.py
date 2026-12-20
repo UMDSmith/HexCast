@@ -106,39 +106,77 @@ def test_procedural_control_limits(av, tmp_path, monkeypatch):
     av.post(base + "/params", json={"values": dict.fromkeys(keys[:512], 0.5)}).raise_for_status()
 
 
-def test_reviewed_procedural_import(av, tmp_path, monkeypatch):
-    import hashlib
+def _procedural_zip(manifest, html=b"<canvas></canvas>", **extra):
+    files = {"demo/procedural.json": json.dumps(manifest), **extra}
+    if html is not None:
+        files["demo/renderer.html"] = html
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_procedural_import(av, tmp_path, monkeypatch):
     from hexcast_core import paths
     monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
-    manifest = json.dumps({"version": 1, "name": "Approved", "inputs": ["Lift"]}).encode()
-    html = b"trusted fixture"
-    pair = (hashlib.sha256(manifest).hexdigest(), hashlib.sha256(html).hexdigest())
-    monkeypatch.setattr(av.lib, "REVIEWED_PROCEDURAL", {pair: "sample"})
-    files = {"demo/procedural.json": manifest, "demo/renderer.html": html, "demo/unused.js": b"ignored"}
-    def package(entries):
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as z:
-            for name, data in entries.items():
-                z.writestr(name, data)
-        return buf.getvalue()
-    url = "/avatar/api/models/upload"
-    for key in ("demo/renderer.html", "demo/procedural.json"):
-        blob = package({**files, key: files[key] + b" "})
-        assert av.post(url, files={"file": ("bad.zip", blob)}).status_code == 400
-    assert not (tmp_path / "avatar_renderers").exists()
-    assert not (av.lib.MODELS_DIR / "sample").exists()
-    model = _upload(av, package(files))
-    assert model["id"] == "sample" and model["ok"]
-    assert av.get("/avatar/api/models/sample/renderer").content == html
-    assert [f.name for f in (av.lib.MODELS_DIR / "sample").iterdir()] == ["procedural.json"]
+    manifest = {"version": 1, "name": "Clock Bird", "inputs": ["Lift"]}
+    html = b"<canvas id='bird'></canvas>"
+    model = _upload(av, _procedural_zip(manifest, html, **{"demo/unused.js": b"ignored"}))
+    assert model["id"] == "clock-bird" and model["ok"]
+    assert model["inputs"] == ["Lift"]
+    assert av.get("/avatar/api/models/clock-bird/renderer").content == html
+    assert [f.name for f in (av.lib.MODELS_DIR / "clock-bird").iterdir()] == ["procedural.json"]
+    files = {"demo/procedural.json": json.dumps(manifest).encode(), "demo/renderer.html": html}
     folder = [("files", (Path(name).name, content)) for name, content in files.items()]
     folder.extend(("paths", (None, name)) for name in files)
-    assert av.post(url, files=folder).json()["model"]["id"] == "sample"
-    target = tmp_path / "avatar_renderers/sample.html"
+    url = "/avatar/api/models/upload"
+    assert av.post(url, files=folder).json()["model"]["id"] == "clock-bird"
+
+    # A changed drawing or control list can ship without a new plugin.
+    revised = _procedural_zip(manifest, b"<canvas id='blue'></canvas>")
+    assert _upload(av, revised)["id"] == "clock-bird-2"
+    assert _upload(av, revised)["id"] == "clock-bird-2"
+    assert _upload(av, _procedural_zip(dict(manifest, motions=["Hop"]), html))["id"] == "clock-bird-3"
+    assert av.get("/avatar/api/models/clock-bird/renderer").content == html
+    other = _upload(av, _procedural_zip({"version": 1, "name": "Pet", "id": "My Puppet"}))
+    assert other["id"] == "my-puppet"
+
+
+def test_procedural_import_preserves_existing_ids(av, tmp_path, monkeypatch):
+    from hexcast_core import paths
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    renderers = tmp_path / "avatar_renderers"
+    renderers.mkdir()
+    existing = av.lib.MODELS_DIR / "original-id"
+    existing.mkdir()
+    manifest = {"version": 1, "name": "New Name"}
+    (existing / "procedural.json").write_text(json.dumps(manifest))
+    (renderers / "original-id.html").write_bytes(b"<canvas></canvas>")
+    assert _upload(av, _procedural_zip(manifest))["id"] == "original-id"
+    mid = "a" * 40
+    target = renderers / (mid + ".html")
     target.write_bytes(b"older operator install")
-    assert _upload(av, package(files))["id"] == "sample-full"
+    source = tmp_path / "puppet"
+    source.mkdir()
+    (source / "procedural.json").write_text(json.dumps(dict(manifest, id=mid)))
+    (source / "renderer.html").write_bytes(b"<canvas></canvas>")
+    model = av.post("/avatar/api/models/import", json={"path": str(source)}).json()["model"]
+    assert model["id"] == "a" * 38 + "-2" and model["ok"]
     assert target.read_bytes() == b"older operator install"
-    assert av.get("/avatar/api/models/sample-full/renderer").content == html
+
+
+def test_procedural_import_format_errors(av, tmp_path, monkeypatch):
+    from hexcast_core import paths
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    for data in (_procedural_zip([]), _procedural_zip({"version": 2}),
+                 _procedural_zip({"version": 1, "inputs": 3}),
+                 _procedural_zip({"version": 1}, None), _procedural_zip({"version": 1}, b""),
+                 _procedural_zip({"version": 1}, **{"other/procedural.json": "{}"})):
+        response = av.post("/avatar/api/models/upload", files={"file": ("bad.zip", data)})
+        assert response.status_code == 400
+    assert not (tmp_path / "avatar_renderers").exists()
+    assert not list(av.lib.MODELS_DIR.iterdir())
 
 
 def test_local_procedural_renderer(av, tmp_path, monkeypatch):

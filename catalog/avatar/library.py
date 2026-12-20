@@ -13,7 +13,7 @@ model folder works as it is: its .vtube.json is read for the parameter mappings,
 
 from __future__ import annotations
 
-import hashlib
+import filecmp
 import json
 import os
 import re
@@ -506,8 +506,8 @@ def _png_meta(mid: str, folder: Path) -> dict:
     }
 
 
-# Only local operator installs and byte-verified releases in config can run.
-# Model folders, manifest URLs and arbitrary uploaded HTML are never script sources.
+# Serve the installed renderer through the sandboxed endpoint. A manifest
+# describes controls and cannot direct the browser to another file or URL.
 PROCEDURAL = "procedural.json"
 
 
@@ -528,7 +528,7 @@ def _procedural_meta(mid: str, folder: Path) -> dict:
         manifest = {}
         error = "expected a version 1 procedural.json"
     elif not renderer:
-        error = f"install the trusted renderer in config/avatar_renderers/{mid}.html"
+        error = f"missing renderer for {mid} - import the complete ZIP or folder"
 
     def names(key: str) -> list[str]:
         values = manifest.get(key)
@@ -938,7 +938,7 @@ def _png_root(tmp: Path, name_hint: str) -> Path:
         return rigs[0].parent
     pics = [p for p in tmp.rglob("*") if p.is_file() and p.suffix.lower() in pngtuber.IMAGE_EXTS]
     if not pics:
-        raise LibraryError("no Live2D model (.model3.json), PNGTuber Plus avatar (.save) or pictures in it")
+        raise LibraryError("no Live2D model (.model3.json), procedural avatar (procedural.json), PNGTuber Plus avatar (.save) or pictures in it")
     root = min((p.parent for p in pics), key=lambda d: len(d.parts))
     names = [_rel(p, root) for p in pics if p.parent == root or root in p.parents]
     rig = pngtuber.simple_rig(names, name_hint)
@@ -946,72 +946,65 @@ def _png_root(tmp: Path, name_hint: str) -> Path:
     return root
 
 
-# Import only reviewed, byte-identical builds. Neither a package label nor an
-# uploaded checksum grants permission to execute code. Pins are pairs of
-# SHA-256 digests (manifest, renderer) mapped to the preferred library id.
-REVIEWED_PROCEDURAL = {
-    ("a33e77c9f8af1fd27babc31b498421816afb790c7889027e245bcdeae2ab790c",
-     "5a5386b3a7426a70836475256e5e14d8dc8b17ad6ada1e0cc292f58c484049c5"): "hex02-parallel",
-    ("27919187ba3e47c5b6cd8f808081555ef2ab3b639a47d7b2babd7116d7b34a70",
-     "39a66bb7e64b220ceb1211251a39193eb59a1063a814cde9ff0093e0205a8197"): "hex02-performance",
-    ("1c651da2732d0bc5f2e1727ae6900532626cdfb063e35de7ff670251e63b75e8",
-     "397ca8845e6f36ad35e341ff7acffd26af2487d0dbf3c0ad5d8e1e70ba4e012e"): "hex02",
-}
-
-
-def _install_procedural(spec: Path) -> str:
-    """Keep only the reviewed manifest and the matching private renderer."""
+def _install_procedural(spec: Path, hint: str) -> str:
+    """Import any v1 avatar. The package supplies its renderer and optional Library ID."""
     engine = spec.with_name("renderer.html")
-    if not engine.is_file():
-        raise LibraryError("pick the Library package containing procedural.json and renderer.html together")
+    if not engine.is_file() or not engine.stat().st_size:
+        raise LibraryError("include a nonempty renderer.html beside procedural.json")
     if spec.stat().st_size > 1024 * 1024 or engine.stat().st_size > MAX_FILE_BYTES:
         raise LibraryError("procedural package too large")
-    manifest = spec.read_bytes()
-    manifest_hash = hashlib.sha256(manifest).hexdigest()
-    if not any(k[0] == manifest_hash for k in REVIEWED_PROCEDURAL):
-        raise LibraryError("unrecognized procedural manifest - use a reviewed Library build")
-    html = engine.read_bytes()
-    digest = hashlib.sha256(html).hexdigest()
-    preferred = REVIEWED_PROCEDURAL.get((manifest_hash, digest))
-    if not preferred:
-        raise LibraryError("renderer does not match the reviewed build - import cancelled")
+    manifest = _read_json(spec)
+    if not isinstance(manifest, dict) or type(manifest.get("version")) is not int or manifest["version"] != 1:
+        raise LibraryError("expected a version 1 procedural.json")
+    for key, kind in (("id", str), ("name", str), ("inputs", list), ("ranges", dict),
+                      ("motions", list), ("expressions", list)):
+        if key in manifest and not isinstance(manifest[key], kind):
+            raise LibraryError(f"invalid {key} in procedural.json")
 
-    trusted = paths.CONFIG_DIR / "avatar_renderers"
-    trusted.mkdir(parents=True, exist_ok=True)
-    for mid in (preferred, preferred + "-full"):
+    # Older installs can have a different ID from the one derived from the name.
+    # Reimporting an identical pair should preserve slot and bot bindings.
+    for folder in MODELS_DIR.iterdir():
+        installed = folder / PROCEDURAL
+        if (slug(folder.name) == folder.name and installed.is_file()
+                and filecmp.cmp(spec, installed, shallow=False)):
+            renderer = renderer_path(folder.name)
+            if renderer and filecmp.cmp(engine, renderer, shallow=False):
+                return folder.name
+
+    base = slug(manifest.get("id") or manifest.get("name") or hint)
+    if re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", base):
+        base = "model-" + base
+    renderers = paths.CONFIG_DIR / "avatar_renderers"
+    renderers.mkdir(parents=True, exist_ok=True)
+    # Keep revisions side by side. Account for standalone renderers and
+    # reserve room for the numeric suffix in a 40-character Library ID.
+    mid, number = base, 2
+    while True:
         folder = MODELS_DIR / mid
-        target = trusted / (mid + ".html")
-        existing = folder / PROCEDURAL
-        if folder.exists() and (not existing.is_file() or existing.stat().st_size != len(manifest)
-                                or existing.read_bytes() != manifest):
-            continue
-        if target.exists():
-            if not target.is_file() or target.stat().st_size != len(html):
-                continue
-            with target.open("rb") as f:
-                check = hashlib.sha256()
-                for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                    check.update(chunk)
-                if check.hexdigest() != digest:
-                    continue
-        made_renderer = made_folder = False
-        try:
-            if not target.exists():
-                with target.open("xb") as f:
-                    made_renderer = True
-                    f.write(html)
-            if not folder.exists():
-                folder.mkdir()
-                made_folder = True
-                (folder / PROCEDURAL).write_bytes(manifest)
-            return mid
-        except OSError as e:
-            if made_folder:
-                _rmtree(folder)
-            if made_renderer:
-                target.unlink(missing_ok=True)
-            raise LibraryError("could not install the procedural model - check folder permissions") from e
-    raise LibraryError("both model IDs are already in use - existing files were left intact")
+        target = renderers / (mid + ".html")
+        if not folder.exists():
+            if not target.exists() or (target.is_file() and filecmp.cmp(engine, target, shallow=False)):
+                break
+        suffix = f"-{number}"
+        mid = base[:40 - len(suffix)].rstrip("-_") + suffix
+        number += 1
+
+    made_renderer = made_folder = False
+    try:
+        if not target.exists():
+            with engine.open("rb") as src, target.open("xb") as dst:
+                made_renderer = True
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+        folder.mkdir()
+        made_folder = True
+        shutil.copyfile(spec, folder / PROCEDURAL)
+        return mid
+    except OSError as e:
+        if made_folder:
+            _rmtree(folder)
+        if made_renderer:
+            target.unlink(missing_ok=True)
+        raise LibraryError("could not install the procedural model - check folder permissions") from e
 
 
 def _install_model(tmp: Path, hint: str) -> str:
@@ -1020,7 +1013,7 @@ def _install_model(tmp: Path, hint: str) -> str:
         if len(manifests) > 1:
             raise LibraryError("import one procedural model at a time")
         if manifests:
-            return _install_procedural(manifests[0])
+            return _install_procedural(manifests[0], hint)
     root, name = _any_model_root(tmp, hint)
     return _install_tree(root, "models", name)
 

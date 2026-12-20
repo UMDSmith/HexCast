@@ -236,7 +236,7 @@
   <!-- the Live2D runtime: needed once, after accepting Live2D's license -->
   <div class="card" id="gate" style="display:none">
     <h2>Set up Live2D</h2>
-    <p class="hint">For procedural avatars, install PixiJS and the local renderer as described in docs/avatar.md. Only Live2D models need Cubism Core.</p>
+    <p class="hint">Procedural avatars use PixiJS. Import the avatar ZIP or folder in Library. Only Live2D models need Cubism Core.</p>
     <p class="hint">Avatars draws Live2D models with Live2D's own <b>Cubism Core</b> and an open-source renderer built on Live2D's Cubism Framework. They are Live2D Inc.'s software, so they don't ship with Hexcast: read and accept Live2D's terms, and Hexcast downloads them once (about 1.3 MB) into <span class="mono" id="gate-dir">config/avatar_runtime</span>.</p>
     <div class="lic">
       <b>What you agree to</b> - Live2D's licenses, not Hexcast's:
@@ -595,7 +595,7 @@
     <div class="row"><h2 class="grow">Library</h2>
       <button class="sm" id="lib-tab-m">Models</button><button class="sm" id="lib-tab-i">Items</button></div>
     <div id="lib-m">
-      <p class="hint">Use a ZIP or folder for a reviewed procedural package (<span class="mono">procedural.json</span> and <span class="mono">renderer.html</span>) or a Live2D model (Cubism 3, 4 and 5 - a folder with a <span class="mono">.model3.json</span>). A VTube Studio model folder works as it is: its parameter setup, hotkey expressions and idle animation come along. Kept in <span class="mono">media/avatars/models/</span>.</p>
+      <p class="hint">Use a ZIP or folder for a procedural avatar (<span class="mono">procedural.json</span> and <span class="mono">renderer.html</span>) or a Live2D model (Cubism 3, 4 and 5 - a folder with a <span class="mono">.model3.json</span>). A VTube Studio model folder works as it is: its parameter setup, hotkey expressions and idle animation come along. Kept in <span class="mono">media/avatars/models/</span>.</p>
       <div class="row"><button id="m-zip">Import a zip / .save...</button><button id="m-dir">Import a folder...</button><button id="m-png">New PNGtuber from pictures...</button><span class="dim" id="m-up-msg"></span></div>
       <p class="hint" style="margin-top:8px">PNGtubers too: a few pictures (quiet, talking, blinking ... - named <span class="mono">idle.png</span>, <span class="mono">talk.png</span>, <span class="mono">blink.png</span>, <span class="mono">happy_talk.png</span> ... or anything, and set on its PNGtuber tab), or a layered <b>PNGTuber Plus</b> avatar (its <span class="mono">.save</span> file).</p>
       <div class="prog" id="m-prog"><i></i></div>
