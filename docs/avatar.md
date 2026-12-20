@@ -160,6 +160,26 @@ Avatars 1.15.1 adds two fields to each draw packet. The cumulative animation clo
 
 Transfer the resulting ImageBitmap with `port.postMessage({type:'frame', bitmap, finished}, [bitmap])`. Set `finished` to the serial of a completed one-shot motion. Send null otherwise. Send `{type:'error'}` on rendering failure. The parent gives the initial load 90 seconds and each draw 30 seconds. A new model selection closes the previous channel.
 
+#### Moving pin points
+
+Starting with Avatars 1.17.7 a procedural character can publish its own moving pin points. They appear in Items, the attachment menus and the avatar's `info.anchors` list. Declare optional `"anchors": ["beak", "wing_tip"]` in `procedural.json`. Use up to 60 unique names of 1–40 characters starting with a letter, followed by letters, digits, underscores or hyphens. Keep the same spelling in each frame.
+
+Send the points with the bitmap for that pose. For example, the renderer can send the following message.
+
+```js
+port.postMessage({
+  type: 'frame', bitmap, finished,
+  anchors: {
+    beak: {x: 0.42, y: 0.3, angle: 0.1, radius: 0.04},
+    wing_tip: {x: 0.8, y: 0.5}
+  }
+}, [bitmap])
+```
+
+Measure x and y as fractions of the bitmap width and height from the upper left. Use clockwise radians for angle (default 0). The pick radius is a fraction of bitmap height (default 0.05). Place an item by name for exact alignment. A click inside a radius stores the offset relative to the point's axes and radius, preserving placement across preview sizes. Where circles overlap the smallest relative distance wins. A missing point falls back to free placement for that frame. A user can save a custom offset with its own name. Built-in points belong to the model. Older packages without points keep free placement.
+
+For a prop that wraps behind individual fingers, draw the prop and the fingers in the renderer's own layer order. A Library item draws in front of or behind the entire avatar.
+
 Test a new rig in the preview and overlay, including a held input during load, speech returning to silence, a looping motion interrupted by a second motion, and a model switch. Keep artwork and character code separate from catalog source.
 
 ## PNGtubers

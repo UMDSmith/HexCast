@@ -5,7 +5,7 @@
   'use strict';
   var HA = window.HexAvatar = window.HexAvatar || {};
 
-  HA.loadProcedural = function (av, mid, spec) {
+  HA.loadProcedural = function (av, mid, spec, anchors) {
     var frame = document.createElement('iframe'), link = new MessageChannel(), port = link.port1;
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('aria-hidden', 'true');
@@ -98,7 +98,50 @@
         time: clock, overrides: overrides,
         emotion: av.emo.name, intensity: av.emo.intensity });
     }
-    var rig = { frames: 0, drawMs: 0, dispose: dispose, play: play, stop: stop, update: update, values: values };
+    // A picked pin stores its offset in the moving frame's own axes, in radii.
+    // The same pin can therefore be picked in a half-size preview and resolved
+    // on the full-size overlay. Keep these coordinates paired with the bitmap.
+    var names = Object.keys(anchors || {}).filter(function (k) { return anchors[k].builtin; });
+    var points = Object.create(null);
+    function readPoints(frame) {
+      for (var i = 0; i < names.length; i++) {
+        var k = names[i], a = frame && frame[k], key = 'rig:' + k;
+        var angle = a && a.angle != null ? a.angle : 0;
+        var radius = a && a.radius != null ? a.radius : 0.05;
+        if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(angle) ||
+            !Number.isFinite(radius) || radius <= 0 || radius > 2) {
+          points[key] = null;
+          continue;
+        }
+        var p = points[key] || (points[key] = {});
+        p.x = (a.x - 0.5) * rig.width;
+        p.y = (a.y - 0.5) * rig.height;
+        p.r = radius * rig.height;
+        p.angle = Math.atan2(Math.sin(angle), Math.cos(angle));
+      }
+    }
+    function pickPin(g) {
+      var pt = sprite.toLocal(g), best = Infinity, pin = null;
+      if (Math.abs(pt.x) > rig.width / 2 || Math.abs(pt.y) > rig.height / 2) return null;
+      for (var key in points) {
+        var p = points[key];
+        if (!p) continue;
+        var x = (pt.x - p.x) / p.r, y = (pt.y - p.y) / p.r, d = x*x + y*y;
+        if (d > 1 || d >= best) continue;
+        best = d;
+        var c = Math.cos(p.angle), s = Math.sin(p.angle);
+        pin = { mesh: key, tri: [0,0,0], bary: [c*x + s*y, c*y - s*x, 0], angle0: p.angle, follow_angle: true };
+      }
+      return pin;
+    }
+    function pinFrame(pin) {
+      var p = points[pin.mesh];
+      if (!p) return null;
+      var c = Math.cos(p.angle), s = Math.sin(p.angle), x = pin.bary[0], y = pin.bary[1];
+      var local = av.node.toLocal(new PIXI.Point(p.x + p.r*(c*x - s*y), p.y + p.r*(s*x + c*y)), sprite);
+      return { x: local.x, y: local.y, rot: p.angle - (pin.angle0 || 0) };
+    }
+    var rig = { pickPin: pickPin, pinFrame: pinFrame, frames: 0, drawMs: 0, dispose: dispose, play: play, stop: stop, update: update, values: values };
     port.onmessage = function (ev) {
       var d = ev.data || {};
       if (disposed) { if (d.bitmap) d.bitmap.close(); return; }
@@ -121,6 +164,7 @@
           ctx.drawImage(d.bitmap, 0, 0);
           d.bitmap.close();
         }
+        if (names.length) readPoints(d.anchors);
         rig.frames++;
         rig.drawMs = performance.now() - lastSent;
         sprite.texture.source.update();

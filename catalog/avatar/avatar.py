@@ -2449,9 +2449,11 @@ async def api_anchor_save(mid: str, request: Request):
         raise CommandError("send its `pin`: {mesh, tri, bary, angle0} - a spot on the art (the Avatars tab makes one with 'Pick on the model')")
     table = library.anchors(mid)
     for old in [k for k in table if k.lower() == name.lower()]:       # a name is one pin point, whatever its case
+        if table[old].get("builtin"):
+            raise CommandError("that pin point is built into the model, use a different name")
         del table[old]
     table[name] = pin
-    if len(table) > 60:
+    if sum(not p.get("builtin") for p in table.values()) > 60:
         raise CommandError("a model keeps up to 60 pin points")
     library.save_anchors(mid, table)
     await broadcast_library()
@@ -2465,6 +2467,8 @@ async def api_anchor_delete(mid: str, name: str):
     real = _anchor_real(table, name)
     if real is None:
         raise CommandError(f"no pin point {name!r} on this model", 404)
+    if table[real].get("builtin"):
+        raise CommandError("that pin point is built into the model")
     del table[real]
     library.save_anchors(mid, table)
     await broadcast_library()

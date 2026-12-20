@@ -1445,12 +1445,18 @@
   });
 
   /* pin points: named spots on the model's art, saved on the model */
+  function missedPin(av, message) {
+    if (!av.procedural) return toast(message, true);
+    var pins = (S.models[av.modelId] || {}).anchors || {};
+    toast(Object.keys(pins).some(function (k) { return pins[k].builtin; }) ?
+      'Pick closer to a pin point. Click its name to locate it.' : 'This renderer supplies no moving pin points. Free placement is available.', true);
+  }
   function renderAnchors() {
     var a = cur(); if (!a) return;
     var names = Object.keys(anchorsOf(a)).sort(ci);
     $('an-list').innerHTML = names.map(function (n) {
       return '<span class="btns" style="gap:2px;flex-wrap:nowrap"><button class="sm" data-an="show" data-n="' + esc(n) + '" title="Mark it on the model in the preview">&#128204; ' + esc(n) + '</button>' +
-        '<button class="sm ghost danger" data-an="del" data-n="' + esc(n) + '" title="Delete this pin point">&times;</button></span>';
+        (anchorsOf(a)[n].builtin ? '' : '<button class="sm ghost danger" data-an="del" data-n="' + esc(n) + '" title="Delete this pin point">&times;</button>') + '</span>';
     }).join('') || '<span class="empty">' + (a.model ? 'No pin points on this model yet.' : 'This avatar has no model.') + '</span>';
   }
   $('an-list').onclick = function (e) {
@@ -1471,7 +1477,7 @@
     btn.classList.add('on');
     stage.pickPin(a.name, function (pin) {
       btn.classList.remove('on');
-      if (!pin) { toast('Nothing there - click on the model itself', true); return; }
+      if (!pin) { missedPin(av, 'Nothing there - click on the model itself'); return; }
       api('POST', '/avatar/api/models/' + encodeURIComponent(a.model) + '/anchors', { name: name, pin: pin }).then(function (r) {
         if (!r) return;
         toast('Pin point ' + r.name + ' saved');
@@ -1484,7 +1490,7 @@
     var av = stage && stage.avatars[a.name], live = av && av.items.filter(function (x) { return x.cfg.id === it.id; })[0];
     if (!av || !av.model || !live) { toast('The preview has to show the avatar to pin', true); return; }
     var pin = av.pinAt(live);
-    if (!pin) { toast('There is no part of the model under the item - move it onto the model first', true); return; }
+    if (!pin) { missedPin(av, 'There is no part of the model under the item - move it onto the model first'); return; }
     cmd('item_update', { id: it.id, pin: pin }).then(function (r) { if (r) toast('Pinned to ' + pin.mesh); });
   }
 

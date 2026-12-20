@@ -709,16 +709,37 @@ def import_vts_colors(mid: str, found: dict, default: bool | None = None) -> dic
     return {"added": added, "replaced": replaced, "unchanged": unchanged, "default": dflt if dflt in table else ""}
 
 
+def _rig_anchors(folder: Path) -> dict:
+    """Permanent, named attachment frames supplied by a procedural model."""
+    if not (folder / PROCEDURAL).is_file():
+        return {}
+    spec = _read_json(folder / PROCEDURAL)
+    names = spec.get("anchors") if isinstance(spec, dict) else None
+    if not isinstance(names, list):
+        return {}
+    out, seen = {}, set()
+    for name in names[:60]:
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", name)
+                or name.lower() in seen or name in ("constructor", "prototype")):
+            continue
+        seen.add(name.lower())
+        out[name] = {"mesh": "rig:" + name, "tri": [0, 0, 0], "bary": [0, 0, 0],
+                     "angle0": 0, "follow_angle": True, "builtin": True}
+    return out
+
+
 def anchors(mid: str) -> dict:
     """The model's named pin points (name -> pin, see avatar._norm_pin): a spot on the art that things can be glued to -
     an item, a soundboard clip, another model. Kept in the model's own folder, so they go wherever the model goes."""
-    d = _read_json(model_dir(mid) / ANCHORS_FILE)
+    folder = model_dir(mid)
+    d = _read_json(folder / ANCHORS_FILE)
     a = d.get("anchors") if isinstance(d, dict) else None
-    return a if isinstance(a, dict) else {}
+    return {**(a if isinstance(a, dict) else {}), **_rig_anchors(folder)}
 
 
 def save_anchors(mid: str, table: dict) -> None:
     path = model_dir(mid) / ANCHORS_FILE
+    table = {k: v for k, v in table.items() if not (isinstance(v, dict) and v.get("builtin"))}
     if table:
         _write_json(path, {"version": 1, "anchors": table})
     else:

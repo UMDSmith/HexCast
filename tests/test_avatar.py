@@ -143,6 +143,32 @@ def test_procedural_import(av, tmp_path, monkeypatch):
     assert other["id"] == "my-puppet"
 
 
+def test_procedural_moving_pins_and_user_offsets(av, tmp_path, monkeypatch):
+    from hexcast_core import paths
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    m = _upload(av, _procedural_zip({"version": 1, "name": "Sparrow",
+                                    "anchors": ["beak", "Beak", "wing_tip", None, ""]}))
+    assert list(m["anchors"]) == ["beak", "wing_tip"]
+    assert m["anchors"]["beak"]["mesh"] == "rig:beak"
+    mid = m["id"]
+    av.post("/avatar/api/avatars", json={"name": "bird", "model": mid})
+    path = f"/avatar/api/models/{mid}/anchors"
+    assert av.get("/avatar/api/avatars/bird/info").json()["anchors"] == ["beak", "wing_tip"]
+    item = av.post("/avatar/api/items/upload", files={"file": ("Twig.png", _png(), "image/png")}).json()["item"]
+    r = av.post("/avatar/api/avatars/bird/item_add", json={"item": item["id"], "anchor": "BEAK"})
+    assert r.status_code == 200
+    pin = dict(m["anchors"]["beak"], bary=[0.25, -0.5, 0], angle0=0.35)
+    assert av.post(path, json={"name": "Beak", "pin": pin}).status_code == 400
+    assert av.post(path + "/wing_tip/delete").status_code == 400
+    assert av.post(path, json={"name": "Twig", "pin": pin}).status_code == 200
+    saved = av.get(path).json()["anchors"]
+    assert saved["Twig"] == {k: v for k, v in pin.items() if k != "builtin"}
+    assert saved["beak"] == m["anchors"]["beak"]
+    assert av.post(path + "/twig/delete").status_code == 200
+    assert not (av.lib.model_dir(mid) / "hexcast.anchors.json").exists()
+    assert av.get(path).json()["anchors"] == m["anchors"]
+
+
 def test_procedural_import_preserves_existing_ids(av, tmp_path, monkeypatch):
     from hexcast_core import paths
     monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)

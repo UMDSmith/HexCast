@@ -906,7 +906,7 @@
   Avatar.prototype._loadProcedural = async function (seq, mid, meta, spec) {
     var rig;
     try {
-      rig = await HA.loadProcedural(this, mid, spec);
+      rig = await HA.loadProcedural(this, mid, spec, meta.anchors);
     } catch (e) {
       if (seq !== this.loadSeq) return;
       this._showProblem(e.message);
@@ -1748,7 +1748,7 @@
   /* a pin for the spot under a page point (renderer pixels): the art mesh triangle there (a PNGtuber: the layer), or null.
      A model's invisible hit areas are looked through - the art under them is what moves. */
   Avatar.prototype.pinAtGlobal = function (g) {
-    if (this.procedural) return null;
+    if (this.procedural) return this.procedural.pickPin(g);
     if (!this.model) return null;
     if (this.png) {                                        // a PNGtuber: pinned to the layer under the point
       var rp = this.png.draw.toLocal(g), hitL = this.png.layerAt(rp.x, rp.y);
@@ -1776,7 +1776,8 @@
   /* where a pin sits right now, in this avatar's node space: {x, y, rot} (rot: how far the part under it has turned since the pin
      was made, in radians), or null when the part is not there (another model, not loaded) */
   Avatar.prototype.pinFrame = function (pin) {
-    if (!pin || this.procedural) return null;
+    if (!pin) return null;
+    if (this.procedural) return this.procedural.pinFrame(pin);
     if (this.png) {                                        // pinned to a PNGtuber layer: x, y in its own space
       if (!/^layer:/.test(pin.mesh)) return null;
       var gp = this.png.layerPoint(pin.mesh.slice(6), pin.bary[0], pin.bary[1]), ly = this.png.byId[pin.mesh.slice(6)];
