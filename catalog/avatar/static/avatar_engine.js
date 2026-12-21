@@ -89,6 +89,93 @@
     return jsonCache[url];
   }
 
+  /* ------------------------------------------------------------------ pictures in memory
+
+     Every picture (a model's textures, a PNGtuber's layers, an item, a background, a thrown thing) is loaded through
+     PIXI.Assets, which keeps it - unpacked, and on the graphics card - until it is unloaded. What uses one holds it; a
+     picture nothing has held for ASSET_GRACE ms is unloaded (one shown again soon after is still there). Two avatars
+     showing the same model share its pictures. */
+  var ASSET_GRACE = 10000;
+  var assetUse = {};                            // Assets key -> {n: holders, timer, gone: promise while it is unloaded}
+  function holdAsset(key) {
+    if (!key) return null;
+    var u = assetUse[key] || (assetUse[key] = { n: 0, timer: 0, gone: null });
+    u.n++;
+    if (u.timer) { clearTimeout(u.timer); u.timer = 0; }
+    return u.gone;
+  }
+  function loadAsset(key) {
+    var gone = holdAsset(key);
+    return (gone || Promise.resolve()).then(function () { return PIXI.Assets.load(key); })
+      .catch(function (e) { dropAsset(key); throw e; });
+  }
+  function dropAsset(key) {
+    var u = key && assetUse[key];
+    if (!u || u.n <= 0) return;
+    if (--u.n > 0) return;
+    u.timer = setTimeout(function () {
+      u.timer = 0;
+      if (u.n > 0 || assetUse[key] !== u) return;
+      u.gone = Promise.resolve(PIXI.Assets.unload ? PIXI.Assets.unload(key) : null).catch(function () {})
+        .then(function () { u.gone = null; if (!u.n && assetUse[key] === u) delete assetUse[key]; });
+    }, HA.assets.grace);
+    if (u.timer && u.timer.unref) u.timer.unref();               // (under node, in the tests: no waiting for it)
+  }
+  function dropAssets(keys) { (keys || []).forEach(dropAsset); }
+
+  /* a Live2D model's pictures: the engine loads them itself (PIXI.Assets, keyed by the settings' resolved URL) */
+  var MODEL_KEYS = {};                          // a model's url -> the pictures it loaded last time (held again before it reloads)
+  function textureKeys(m) {
+    var st = m && m.internalModel && m.internalModel.settings;
+    try { return st && st.textures ? st.textures.map(function (t) { return st.resolveURL(t); }) : []; } catch (e) { return []; }
+  }
+  /* hold the pictures a model had last time before loading it again, so they are not unloaded under the new load */
+  async function holdKnown(url) {
+    var keys = (MODEL_KEYS[url] || []).slice(), gone = keys.map(holdAsset).filter(Boolean);
+    if (gone.length) await Promise.all(gone);
+    return keys;
+  }
+  /* the model has loaded: hold what it really uses, let go of what was held for it */
+  function holdLoaded(url, m, pre) {
+    var keys = textureKeys(m);
+    MODEL_KEYS[url] = keys;
+    keys.forEach(holdAsset);
+    dropAssets(pre);
+    return keys;
+  }
+
+  /* about how much memory a picture takes, unpacked (width x height x 4 bytes, a third more with mipmaps); `seen` counts a
+     shared one once */
+  function texBytes(t, seen) {
+    var s = t && (t.source || t);
+    if (!s || s.destroyed) return 0;
+    var id = s.uid != null ? s.uid : s;
+    if (seen.has(id)) return 0;
+    seen.add(id);
+    var b = (s.pixelWidth || s.width || 0) * (s.pixelHeight || s.height || 0) * 4;
+    return s.autoGenerateMipmaps ? b * 4 / 3 : b;
+  }
+  function dispBytes(d, seen) {
+    if (!d || d.destroyed) return 0;
+    var b = 0;
+    if (d.textures && d.textures.forEach) d.textures.forEach(function (t) { b += texBytes(t, seen); });   // a Live2D model, a frame sequence
+    else if (d._frames && d._frames.length) {                                                          // an animated GIF: every frame unpacked
+      var w = (d.texture && d.texture.width) || 0, h = (d.texture && d.texture.height) || 0;
+      if (!seen.has(d._frames)) { seen.add(d._frames); b += w * h * 4 * d._frames.length; }
+    } else if (d.texture) b += texBytes(d.texture, seen);
+    return b;
+  }
+
+  /* a picture of the item library as something to draw (see loadDisplay), let go of */
+  function dropDisplay(d) {
+    if (!d) return;
+    var keys = d.hexKeys;
+    d.hexKeys = null;
+    try { d.destroy(); } catch (e) {}
+    dropAssets(keys);
+  }
+  HA.assets = { use: assetUse, hold: holdAsset, drop: dropAsset, load: loadAsset, grace: ASSET_GRACE };    // (for the console and the tests)
+
   /* ------------------------------------------------------------------ the stage */
 
   function Stage(opts) {
@@ -132,6 +219,10 @@
                      resolution: Math.min(2, window.devicePixelRatio || 1), powerPreference: 'high-performance' });
     this.mount.appendChild(app.canvas);
     app.canvas.style.display = 'block';
+    // the browser took the graphics card's memory back (too much loaded, a driver reset): nothing draws any more until the page loads
+    // again - the page decides what to do (the OBS overlay reloads itself)
+    var self0 = this;
+    app.canvas.addEventListener('webglcontextlost', function () { if (self0.lost) return; self0.lost = true; self0.emit('lost'); });
     this.root = new PIXI.Container();
     app.stage.addChild(this.root);
     this.backLayer = new PIXI.Container();         // backgrounds: behind every avatar of the overlay
@@ -221,6 +312,7 @@
         av = self.avatars[a.name] = new Avatar(self, a);
         var live = self.live[a.name];
         if (live) av.restore(live);
+        av.parked = !self._wanted(av, a);                  // hidden (and not kept ready): its model loads when it is shown
       }
       av.setConfig(a);
     });
@@ -231,7 +323,26 @@
     this.root.sortableChildren = true;
     this._mounts();
     if (this.selected && !this.avatars[this.selected]) this.select(null);
+    this._residency(nowSec());
     this._sendHave();
+  };
+
+  /* Which avatars keep their model loaded. One that is shown (or fading), kept ready (`keep_loaded`), selected in the tab's
+     preview, or that something needs - an avatar hanging from it that is needed, a clip locked to it, things thrown at it - is
+     loaded; any other is let go of PARK_AFTER seconds after it stopped being needed (`parked`: no model, no items, no
+     background picture in memory) and loaded again when it is needed, before it fades in. */
+  var PARK_AFTER = 60;
+  Stage.prototype._wanted = function (av, cfg) {
+    cfg = cfg || av.cfg;
+    return av.alpha.to > 0 || av.alpha.cur > 0.002 || !!cfg.keep_loaded || (this.role !== 'obs' && this.selected === cfg.name) ||
+           av.shots.length > 0 || av.marks.length > 0;
+  };
+  Stage.prototype._residency = function (now) {
+    var need = {}, n, a, hops, cl = this.clips || [], i;
+    var mark = function (p) { for (hops = 0; p && !need[p.name] && hops < 10; p = p.mountParent, hops++) need[p.name] = 1; };
+    for (n in this.avatars) { a = this.avatars[n]; if (this._wanted(a)) mark(a); }
+    for (i = 0; i < cl.length; i++) mark(this.avatars[cl[i].avatar]);
+    for (n in this.avatars) this.avatars[n]._keep(!!need[n], now);
   };
 
   /* who hangs from whom (`attach` in the config): link each avatar to its parent when that is drawn here and the chain is no
@@ -282,10 +393,16 @@
     ft.n++;
     var now = performance.now();
     if (now - ft.t0 > 2000) {
-      var per = {};
-      for (var n in this.avatars) { var a = this.avatars[n]; per[n] = { ms: +(a.msAcc / Math.max(1, a.msN)).toFixed(2), visible: a.node.visible, loaded: !!a.model }; a.msAcc = a.msN = 0; }
+      var per = {}, all = new Set(), total = 0;
+      for (var n in this.avatars) {
+        var a = this.avatars[n];
+        per[n] = { ms: +(a.msAcc / Math.max(1, a.msN)).toFixed(2), visible: a.node.visible, loaded: !!a.model, parked: !!a.parked,
+                   mb: +(a.memBytes(new Set()) / 1048576).toFixed(1) };
+        total += a.memBytes(all);                                          // (pictures two avatars share, once)
+        a.msAcc = a.msN = 0;
+      }
       this.emit('stats', { fps: Math.round(ft.n * 1000 / (now - ft.t0)), frame_ms: +(ft.ms / Math.max(1, ft.n)).toFixed(2), avatars: per,
-                           w: Math.round(this.app.screen.width), h: Math.round(this.app.screen.height) });
+                           mb: +(total / 1048576).toFixed(1), w: Math.round(this.app.screen.width), h: Math.round(this.app.screen.height) });
       ft.n = 0; ft.ms = 0; ft.t0 = now;
     }
   };
@@ -293,6 +410,7 @@
   Stage.prototype.tick = function (ticker) {
     var dt = Math.min(0.1, ticker.deltaMS / 1000), now = nowSec();
     this.frameNo++;
+    this._residency(now);
     var order = this.updateOrder || this.order;
     for (var i = 0; i < order.length; i++) {
       var av = this.avatars[order[i]];
@@ -770,6 +888,13 @@
     this.model = null;
     this.modelId = '';
     this.loadSeq = 0;
+    this.loading = 0;            // the load in progress (its loadSeq), 0 when none
+    this.parked = false;         // let go of while it is not needed (see Stage._residency): loads again when it is
+    this.idleSince = 0;          // since when it has not been needed
+    this._keys = null;           // the pictures its Live2D model holds (see holdAsset)
+    this._pngKeep = null;        // a parked PNGtuber's state and expression picture, for when it comes back
+    this._pngQueue = [];         // what a PNGtuber was told while its pictures were not there (played when they are)
+    this._pendMotion = null;     // a motion asked for while the model was not there: {c, at}
     this.tr = { cur: { x: cfg.x, y: cfg.y, scale: cfg.scale, rotation: cfg.rotation }, from: null, to: null, t0: 0, dur: 0, ease: 'smooth', flip: !!cfg.flip, override: null };
     this.alpha = { cur: cfg.visible ? 1 : 0, to: cfg.visible ? 1 : 0, rate: 0.4, override: null };
     this.node.alpha = this.alpha.cur;
@@ -877,12 +1002,67 @@
   Avatar.prototype.unload = function () {
     if (this.cancelProcedural) { this.cancelProcedural(); this.cancelProcedural = null; }
     this.loadSeq++;
-    this.png = null;
+    this.loading = 0;
     this._disposeModel();
+    this.png = null;
     this.model = null;
     this.modelId = '';
     this._colTbl = null; this._tinted = {}; this._tintedN = 0;
     this._showProblem(this.cfg.model ? 'model missing' : 'no model chosen');
+  };
+
+  /* not needed for PARK_AFTER seconds: let go of the model and everything with a picture (they come back when it is needed) */
+  Avatar.prototype._park = function () {
+    if (this.png) {
+      var r = this.png;
+      this._pngKeep = { model: this.modelId, state: r.state, su: r.stateUntil, expr: r.expr, eu: r.exprUntil, emo: r.emoPic };
+    }
+    if (this.cancelProcedural) { this.cancelProcedural(); this.cancelProcedural = null; }
+    this.loadSeq++;
+    this.loading = 0;
+    this._motionEnded('stopped');
+    this._disposeModel();
+    this.png = null;
+    this.modelId = '';
+    this._colTbl = null; this._tinted = {}; this._tintedN = 0;
+    this._clearItems();
+    this.itemSig = '';
+    this._dropLook();
+    this._dropBg();
+    this._showProblem(null);
+    this.parked = true;
+  };
+
+  /* needed again: load what it shows */
+  Avatar.prototype._wake = function () {
+    this.parked = false;
+    if (this.cfg.model) this.load(this.cfg.model);
+    else this.unload();
+    this.itemSig = '';
+    this._syncItems();
+  };
+
+  /* (every frame, from Stage._residency) */
+  Avatar.prototype._keep = function (need, now) {
+    if (need) {
+      this.idleSince = 0;
+      if (this.parked) this._wake();
+      return;
+    }
+    if (this.parked) return;
+    if (!this.idleSince) this.idleSince = now;
+    else if (now - this.idleSince >= PARK_AFTER) this._park();
+  };
+
+  /* about how much memory its pictures take (see texBytes) */
+  Avatar.prototype.memBytes = function (seen) {
+    var b = 0, i;
+    if (this.png) this.png.layers.forEach(function (l) { if (l.sprite) b += texBytes(l.sprite.texture, seen); });
+    else if (this.procedural) b += dispBytes(this.procedural.sprite, seen);
+    else if (this.model) b += dispBytes(this.model, seen);
+    for (i = 0; i < this.items.length; i++) b += this.items[i].l2d ? dispBytes(this.items[i].l2d, seen) : dispBytes(this.items[i].sprite, seen);
+    if (this.bg && this.bg.img) b += dispBytes(this.bg.img, seen);
+    return b;
   };
 
   Avatar.prototype._showProblem = function (text) {
@@ -899,7 +1079,10 @@
       this.procedural.stop('stopped');
       this.procedural.dispose();
       this.procedural = null;
-    } else if (this.model) { try { this.model.destroy(); } catch (e) {} }
+    } else if (this.png) this.png.destroy();                         // (lets go of its pictures)
+    else if (this.model) { try { this.model.destroy(); } catch (e) {} }
+    dropAssets(this._keys);                                          // a Live2D model's pictures: unloaded unless another avatar shows it
+    this._keys = null;
     this.model = null;
   };
 
@@ -944,7 +1127,27 @@
     this.stage.emit('event', { event: 'loaded', avatar: this.name, model: mid });
   };
 
-  Avatar.prototype.load = async function (mid) {
+  /* load model `mid` (not while parked: it loads when it is needed); `loading` is set until it is done */
+  Avatar.prototype.load = function (mid) {
+    if (this.parked) return Promise.resolve();
+    var self = this, p = this._loadNow(mid), seq = this.loadSeq;
+    this.loading = seq;
+    return p.then(function () {
+      if (self.loading !== seq) return;
+      self.loading = 0;
+      if (self.model && self.loadSeq === seq) self._afterLoad();
+    }, function (e) { if (self.loading === seq) self.loading = 0; console.error(e); });
+  };
+
+  /* the model is there: what was asked of it while it was not */
+  Avatar.prototype._afterLoad = function () {
+    var q = this._pngQueue.splice(0), p = this._pendMotion;
+    this._pendMotion = null;
+    if (this.png) q.forEach(function (c) { this.command(c); }, this);
+    if (p && !this.png && (p.c.loop || nowSec() - p.at < 5)) this._motion(p.c);
+  };
+
+  Avatar.prototype._loadNow = async function (mid) {
     if (this.cancelProcedural) { this.cancelProcedural(); this.cancelProcedural = null; }
     var seq = ++this.loadSeq, self = this;
     var meta = this.stage.models[mid];
@@ -973,17 +1176,21 @@
       } else if (groups.Idle) idleGroup = 'Idle';
       else if (groups.idle) idleGroup = 'idle';
     }
-    var m;
+    var m, pre = await holdKnown('model:' + mid), keys;
+    if (seq !== this.loadSeq) { dropAssets(pre); return; }
     try {
       m = await L.Live2DModel.from(spec, { autoUpdate: false, autoFocus: false, autoHitTest: false, idleMotionGroup: idleGroup,
                                            motionPreload: 'NONE', eyeBlink: false });
     } catch (e) {
+      dropAssets(pre);
       if (seq === this.loadSeq) this._showProblem('could not load: ' + (e && e.message || e));
       this.stage.emit('event', { event: 'error', avatar: this.name, message: 'model load failed: ' + (e && e.message || e) });
       return;
     }
-    if (seq !== this.loadSeq) { try { m.destroy(); } catch (e) {} return; }
+    keys = holdLoaded('model:' + mid, m, pre);
+    if (seq !== this.loadSeq) { try { m.destroy(); } catch (e) {} dropAssets(keys); return; }
     this._disposeModel();
+    this._keys = keys;
     this._showProblem(null);
     this.kind = 'live2d';
     this.png = null;
@@ -1032,6 +1239,7 @@
   Avatar.prototype._loadPng = async function (seq, mid, meta, spec) {
     var rig = new PngRig(this, spec);
     try { await rig.load(spec.base); } catch (e) {
+      rig.destroy();
       if (seq === this.loadSeq) this._showProblem('could not load: ' + (e && e.message || e));
       this.stage.emit('event', { event: 'error', avatar: this.name, message: 'PNGtuber load failed: ' + (e && e.message || e) });
       return;
@@ -1054,10 +1262,17 @@
     this.baseScale = H / rig.box.h;
     rig.root.scale.set(this.baseScale);
     this.holder.addChildAt(rig.root, 0);
+    // back from being parked: the state and the expression picture it had
+    var keep = this._pngKeep && this._pngKeep.model === mid ? this._pngKeep : null, now = nowSec();
+    this._pngKeep = null;
+    if (keep) {
+      if (keep.state && (!keep.su || keep.su > now)) rig.setState(keep.state, keep.su);
+      if (keep.expr && (!keep.eu || keep.eu > now)) { rig.setPicture(keep.expr, keep.eu); rig.emoPic = keep.emo === keep.expr ? keep.emo : ''; }
+    }
     // a PNGtuber's expressions are its states and its expression pictures: the last one of each switched on is shown
     var on = Object.keys(this.exprs).filter(function (k) { return this.exprs[k].to > 0; }, this);
     var ons = on.filter(function (k) { return !rig.hasPicture(k); }).pop(), onp = on.filter(function (k) { return rig.hasPicture(k); }).pop();
-    rig.setState(ons || null, ons ? this.exprs[ons].until : 0);
+    if (ons || !keep) rig.setState(ons || null, ons ? this.exprs[ons].until : 0);
     if (onp) {
       rig.setPicture(onp, this.exprs[onp].until);
       if ((this.emo.exprs || []).indexOf(onp) >= 0) rig.emoPic = onp;
@@ -1215,10 +1430,13 @@
     this._tickTransform(now);
     if (this.shots.length) this._shotsTick(dt, now);
     if (this.marks.length) this._marksTick(now);
-    this.alpha.cur = approach(this.alpha.cur, this.alpha.to, dt, this.alpha.rate / 3);
-    if (Math.abs(this.alpha.cur - this.alpha.to) < 0.002) this.alpha.cur = this.alpha.to;
+    // shown while its model loads (it was parked): it fades in once the model is there
+    var to = this.alpha.to > this.alpha.cur && !this.model && (this.loading || this.parked) ? this.alpha.cur : this.alpha.to;
+    this.alpha.cur = approach(this.alpha.cur, to, dt, this.alpha.rate / 3);
+    if (Math.abs(this.alpha.cur - to) < 0.002) this.alpha.cur = to;
     this.node.alpha = this.alpha.cur;
     this.node.visible = this.alpha.cur > 0.002;
+    if (this.parked) return;                               // (nothing of it is loaded: nothing to update, nothing drawn)
     if (!this.node.visible || !this.model) { this._lightTick(dt, now); return; }
     var fps = (this.cfg.idle && this.cfg.idle.fps) || 60;
     this.acc += dt;
@@ -1874,11 +2092,24 @@
       this.tr.override = live.transform;
       setTimeout(function () { self._tweenTo(live.transform, 0); if (live.transform.flip != null) self.tr.flip = live.transform.flip; }, 0);
     }
-    if (live.visible != null) { this.alpha.override = live.visible; this._fadeTo(live.visible ? 1 : 0, 0.01); }
+    if (live.visible != null) {
+      this.alpha.override = live.visible;
+      this._fadeTo(live.visible ? 1 : 0, 0.01);
+      if (!live.visible) this.alpha.cur = 0;               // (hidden for now: already gone, so an overlay that opens does not load it)
+    }
   };
+
+  /* is the avatar's model a PNGtuber (whether or not its pictures are loaded) */
+  Avatar.prototype._isPng = function () { var ms = this.stage.models, m = ms && ms[this.cfg.model]; return !!(m && m.type === 'png'); };
 
   Avatar.prototype.command = function (c) {
     var now = nowSec(), k;
+    // a PNGtuber's states and pictures live on its rig: while that is not there (parked, loading) what it is told waits for it
+    if (!this.png && (c.cmd === 'expression' || c.cmd === 'clear_expressions' || c.cmd === 'emotion') && this._isPng()) {
+      this._pngQueue.push(c);
+      if (this._pngQueue.length > 40) this._pngQueue.shift();
+      return;
+    }
     switch (c.cmd) {
       case 'params': {
         var vals = c.values || {};
@@ -1966,7 +2197,7 @@
         break;
       case 'clear_expressions': if (this.png) { this.png.setState(null); this.png.setPicture(null); } for (k in this.exprs) { this.exprs[k].to = 0; this.exprs[k].fadeOut = c.fade || this.exprs[k].fadeOut; } this.emo.exprs = []; break;
       case 'motion': this._motion(c); break;
-      case 'stop_motion': if (this.procedural) this.procedural.stop('stopped'); else if (this.model && !this.png) { this.model.internalModel.motionManager.stopAllMotions(); this._motionEnded('stopped'); } break;
+      case 'stop_motion': this._pendMotion = null; if (this.procedural) this.procedural.stop('stopped'); else if (this.model && !this.png) { this.model.internalModel.motionManager.stopAllMotions(); this._motionEnded('stopped'); } break;
       case 'emotion': {
         var self = this;
         if (this.png) {                                   // its state (or the default), and an expression picture if it names one
@@ -2059,7 +2290,10 @@
 
   Avatar.prototype._motion = function (c) {
     if (this.procedural) return this.procedural.play(c);
-    if (!this.model) return;
+    if (!this.model) {                                     // the model is not there yet (loading, parked): it plays when it is
+      if (this.loading || this.parked) this._pendMotion = { c: c, at: nowSec() };
+      return;
+    }
     if (this.png) { this.stage.emit('event', { event: 'error', avatar: this.name, message: 'a PNGtuber has no motions (use its states)' }); return; }
     var meta = this.meta || {}, group = c.group, index = c.index, self = this;
     if (c.name) {
@@ -2162,6 +2396,7 @@
   };
 
   Avatar.prototype._syncItems = function () {
+    if (this.parked) { if (this.items.length) this._clearItems(); this.itemSig = ''; return; }    // (they load when it is needed)
     var list = this.cfg.items || [], lib = this.stage.items;
     var sig = JSON.stringify(list.map(function (x) { return [x.id, x.item, !!lib[x.item]]; })) + '|' + (this.model ? this.modelId : '');
     var self = this;
@@ -2186,22 +2421,34 @@
   }
 
   /* a picture of the item library as something to draw: a sprite, an animated GIF, a frame sequence, a Live2D model */
+  /* `disp.hexKeys`: the pictures it holds - let go of them with dropDisplay */
   async function loadDisplay(meta, fps) {
-    var disp = null;
+    var disp = null, keys = [];
     if (meta.kind === 'image') {
-      disp = new PIXI.Sprite(await PIXI.Assets.load(meta.url));
+      var t1 = await loadAsset(meta.url);
+      keys.push(meta.url);
+      disp = new PIXI.Sprite(t1);
     } else if (meta.kind === 'gif') {
-      var res = await PIXI.Assets.load(meta.url);                  // @pixi/gif answers .gif with an AnimatedGIF
+      var res = await loadAsset(meta.url);                         // @pixi/gif answers .gif with an AnimatedGIF
+      keys.push(meta.url);
       disp = res instanceof PIXI.Texture ? new PIXI.Sprite(res) : (res.clone ? res.clone() : res);
       if (disp.play) disp.play();
     } else if (meta.kind === 'sequence') {
-      var tex = await Promise.all(meta.frames.map(function (u) { return PIXI.Assets.load(u); }));
-      disp = new PIXI.AnimatedSprite(tex);
+      var got = await Promise.allSettled(meta.frames.map(function (u) { return loadAsset(u); }));
+      var bad = got.filter(function (g) { return g.status !== 'fulfilled'; })[0];
+      meta.frames.forEach(function (u, i) { if (got[i].status === 'fulfilled') keys.push(u); });
+      if (bad) { dropAssets(keys); throw bad.reason; }
+      disp = new PIXI.AnimatedSprite(got.map(function (g) { return g.value; }));
       disp.animationSpeed = (fps || meta.fps || 12) / 60;
       disp.play();
     } else if (meta.kind === 'live2d') {
-      disp = await L.Live2DModel.from(meta.url, { autoUpdate: false, autoFocus: false, autoHitTest: false });
+      var pre = await holdKnown('item:' + meta.url);
+      try { disp = await L.Live2DModel.from(meta.url, { autoUpdate: false, autoFocus: false, autoHitTest: false }); }
+      catch (e) { dropAssets(pre); throw e; }
+      keys = holdLoaded('item:' + meta.url, disp, pre);
     }
+    if (disp) disp.hexKeys = keys;
+    else dropAssets(keys);
     return disp;
   }
 
@@ -2214,7 +2461,7 @@
       this.av.stage.emit('event', { event: 'error', avatar: this.av.name, message: 'item ' + meta.id + ': ' + (e && e.message || e) });
       return;
     }
-    if (!disp || this.dead) { if (disp && this.dead) disp.destroy(); return; }
+    if (!disp || this.dead) { if (disp && this.dead) dropDisplay(disp); return; }
     if (disp.anchor) disp.anchor.set(0.5);
     this.sprite = disp;
     this.node.addChild(disp);
@@ -2255,6 +2502,7 @@
 
   Item.prototype.destroy = function () {
     this.dead = true;
+    if (this.sprite) { dropDisplay(this.sprite); this.sprite = null; this.l2d = null; }   // (its pictures: unloaded unless something else shows them)
     try { this.node.destroy({ children: true }); } catch (e) {}
   };
 
@@ -2328,13 +2576,17 @@
   Shot.prototype._load = async function () {
     var meta = (this.c.things && this.c.things[this.item]) || this.av.stage.items[this.item], disp = null;
     try { disp = await loadDisplay(meta, meta.fps); } catch (e) { this.dead = true; return; }
-    if (!disp || this.dead) { if (disp) { try { disp.destroy(); } catch (e2) {} } this.dead = true; return; }
+    if (!disp || this.dead) { if (disp) dropDisplay(disp); this.dead = true; return; }
     if (disp.anchor) disp.anchor.set(0.5);
     var natH = (disp.texture ? disp.texture.height : disp.height) || 1;
     disp.scale.set(this.h / natH);
+    this.disp = disp;
     this.node.addChild(disp);
     if (meta.splat && !meta.mark) this.col = colourOf(disp.texture, meta.url);
-    if (meta.splat && meta.mark) { try { this.markTex = await PIXI.Assets.load(meta.mark); } catch (e3) { this.markTex = null; } }
+    if (meta.splat && meta.mark) {
+      try { this.markTex = await loadAsset(meta.mark); this.markKey = meta.mark; } catch (e3) { this.markTex = null; }
+      if (this.dead) { dropAsset(this.markKey); this.markKey = null; this.markTex = null; return; }
+    }
     this.meta = meta;
     this.ready = true;
   };
@@ -2370,7 +2622,7 @@
                                  sound: (this.meta && this.meta.sound) || (splats && this.c.splat_sound) || this.c.sound || '' });
         if (splats) {                                              // it bursts and leaves its mark, instead of bouncing off
           av._splat(tx - tp.x, ty - tp.y, this.h * 0.95, this.col == null ? 0xd8342a : this.col, (this.c.seed || 1) + this.i * 131,
-                    this.markTex, this.c.stay || 3, this.c.at, now);
+                    this.markTex, this.c.stay || 3, this.c.at, now, this.markKey);
           this.destroy();
           return;
         }
@@ -2446,6 +2698,8 @@
 
   Shot.prototype.destroy = function () {
     this.dead = true;
+    if (this.disp) { dropDisplay(this.disp); this.disp = null; }
+    if (this.markKey) { dropAsset(this.markKey); this.markKey = null; this.markTex = null; }   // (a mark it left holds its own)
     try { this.node.destroy({ children: true }); } catch (e) {}
   };
 
@@ -2521,7 +2775,7 @@
     return (MARK_COLOURS[url] = col);
   }
 
-  Avatar.prototype._splat = function (ox, oy, size, col, seed, tex, stay, at, now) {
+  Avatar.prototype._splat = function (ox, oy, size, col, seed, tex, stay, at, now, texKey) {
     var r = function (k) { return hash(seed, 40 + k); }, node = new PIXI.Container(), drips = [], dg = null, k;
     node.zIndex = this.node.zIndex + 0.046;
     if (tex) {                                                    // the thing's own mark picture
@@ -2557,11 +2811,13 @@
     }
     this.stage.root.addChild(node);
     if (this.marks.length >= MAX_MARKS) this._dropMark(0);
-    this.marks.push({ node: node, ox: ox, oy: oy, t0: now, life: stay, at: at, col: col, drips: drips, dg: dg, run: -1 });
+    if (tex && texKey) holdAsset(texKey);                         // (the mark picture stays loaded while the mark is there)
+    this.marks.push({ node: node, ox: ox, oy: oy, t0: now, life: stay, at: at, col: col, drips: drips, dg: dg, run: -1, key: tex ? texKey : null });
   };
 
   Avatar.prototype._dropMark = function (i) {
     try { this.marks[i].node.destroy({ children: true }); } catch (e) {}
+    dropAsset(this.marks[i].key);
     this.marks.splice(i, 1);
   };
 
@@ -2722,11 +2978,16 @@
 
   PngRig.prototype.load = async function (base) {
     var tex = {}, self = this, list = {};
+    this.keys = [];                              // the pictures it holds (let go of in destroy)
     this.layers.forEach(function (l) { if (l.image) list[l.image] = 1; });
     await Promise.all(Object.keys(list).map(function (img) {
       var url = base + img.split('/').map(encodeURIComponent).join('/');
-      return PIXI.Assets.load(url).then(function (t) { tex[img] = t; }).catch(function () { tex[img] = null; });
+      return loadAsset(url).then(function (t) {
+        if (self.dead) { dropAsset(url); return; }
+        self.keys.push(url); tex[img] = t;
+      }).catch(function () { tex[img] = null; });
     }));
+    if (this.dead) return;
     // draw order: depth relative to the parent (as PNGTuber Plus / Godot), ties in tree order
     var order = 0, kids = {};
     this.layers.forEach(function (l) { (kids[l.parent || ''] = kids[l.parent || ''] || []).push(l); });
@@ -2949,7 +3210,13 @@
     return this.draw.toGlobal(new PIXI.Point(mApply(l.spriteM, lx, ly).x, mApply(l.spriteM, lx, ly).y));
   };
 
-  PngRig.prototype.destroy = function () { try { this.root.destroy({ children: true }); } catch (e) {} };
+  PngRig.prototype.destroy = function () {
+    if (this.dead) return;
+    this.dead = true;
+    try { this.root.destroy({ children: true }); } catch (e) {}
+    dropAssets(this.keys);                       // (its pictures: unloaded unless another avatar shows the same PNGtuber)
+    this.keys = [];
+  };
 
   HA.PngRig = PngRig;
 
@@ -3691,7 +3958,7 @@
     var im = bg.image || {}, id = im.item || '', meta = id ? st.items[id] : null;
     if (meta && meta.kind === 'live2d') meta = null;                     // (pictures only)
     if (id !== B.imgId || (B.img && !meta)) {
-      if (B.img) { B.img.destroy(); B.img = null; }
+      if (B.img) { dropDisplay(B.img); B.img = null; }
       B.imgId = id;
       if (meta) this._loadBgImage(meta, ++B.imgSeq);
     }
@@ -3740,7 +4007,7 @@
       return;
     }
     if (!disp) return;
-    if (this.bg !== B || !B || B.imgSeq !== seq) { disp.destroy(); return; }
+    if (this.bg !== B || !B || B.imgSeq !== seq) { dropDisplay(disp); return; }
     if (disp.anchor) disp.anchor.set(0.5);
     B.img = disp;
     disp.zIndex = 1;
@@ -3752,6 +4019,7 @@
     if (!B) return;
     this.bg = null;
     if (B.pat) dropPattern(B.pat);
+    if (B.img) { dropDisplay(B.img); B.img = null; }
     try { B.root.destroy({ children: true }); } catch (e) {}
     if (B.tex) { try { B.tex.destroy(true); } catch (e) {} }
   };

@@ -2695,3 +2695,66 @@ def test_vtube_studio_is_found_inside_its_app_on_a_mac(av, monkeypatch, tmp_path
     win = tmp_path / "steamapps" / "common" / "VTube Studio" / "VTube Studio_Data" / "StreamingAssets"
     win.mkdir(parents=True)
     assert library.vts_assets() == win                                          # the Windows layout is still looked at first
+
+
+# ---------------------------------------------------------------- hidden avatars let go of their model (1.18)
+
+@pytest.fixture(scope="module")
+def parked():
+    """avatar_engine.js with a stage of fake avatars whose models load when the test says (tests/avatar_engine_park.js)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, str(HERE / "avatar_engine_park.js"), str(ROOT / "catalog" / "avatar" / "static" / "avatar_engine.js")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_an_overlay_loads_only_what_it_shows_or_keeps_ready(parked):
+    # shown, kept ready, and a hidden parent that a shown avatar hangs from load; a plain hidden one does not
+    assert parked["opened"]["started"] == ["child:m4", "parent:m2", "ready:m1", "shown:m1"]
+    assert parked["opened"]["parked"] == ["hidden", "nowHidden"]          # (nowHidden: shown in its settings, hidden for now)
+    assert parked["loaded"] == ["child", "parent", "ready", "shown"]
+
+
+def test_a_parked_avatar_loads_before_it_fades_in(parked):
+    w = parked["whileLoading"]
+    assert w["started"] and w["loading"] and not w["parked"]
+    assert w["alpha"] == 0 and w["motions"] == []                          # held invisible; the motion waits ...
+    assert parked["afterLoad"] == {"loading": False, "motions": ["hidden:Wave"]}   # ... and plays once the model is there
+    assert parked["fadedIn"] == 1
+
+
+def test_hidden_avatars_are_let_go_of_a_minute_later(parked):
+    assert parked["after59s"] == {"shown": False, "hidden": False}
+    a = parked["after62s"]
+    assert a["shown"] and a["hidden"] and a["modelGone"] and a["shownModel"] is None
+    assert parked["unloaded1"] == ["tex:m3"]                               # m1 stays: `ready` (kept ready) shows the same model
+    assert parked["parentParked"] and parked["unloaded2"] == ["tex:m2", "tex:m3"]   # nothing shown hangs from it any more
+    assert parked["unloaded3"] == ["tex:m1", "tex:m2", "tex:m3"]          # keep ready off: the last hold on m1 goes
+    assert parked["reloads"] == ["shown:m1"]                                # shown again: loaded again
+
+
+def test_a_picture_is_unloaded_only_when_nothing_holds_it(parked):
+    assert parked["heldOnce"] is False and parked["heldAgainInTime"] is False and parked["finallyGone"] is True
+
+
+def test_a_parked_pngtuber_keeps_its_state_and_what_it_was_told(parked):
+    assert parked["pngQueued"] == {"queue": 2, "exprs": []}                # waits for the pictures ...
+    assert parked["pngAfterLoad"] == {"state": "happy", "picture": "shrug", "queue": 0}   # ... and is shown with them
+    assert parked["pngParked"] == {"parked": True, "png": None, "keep": ["angry", "shrug"]}
+    assert parked["pngBack"] == {"state": "angry", "picture": "shrug"}      # back from parking as it was
+
+
+def test_keep_ready_is_saved_and_the_overlay_reports_its_memory(av, renderers):
+    a = _avatar(av, "main")
+    assert a["keep_loaded"] is False
+    r = av.post("/avatar/api/avatars/main", json={"keep_loaded": True})
+    assert r.status_code == 200 and r.json()["avatar"]["keep_loaded"] is True
+    assert av.get("/avatar/api/avatars").json()["avatars"][0]["keep_loaded"] is True
+    assert av.mod.norm_avatar({"name": "x"})["keep_loaded"] is False         # (an avatar from before the setting)
+    c = renderers()
+    per = {"main": {"ms": 1.2, "visible": False, "loaded": False, "parked": True, "mb": 0}}
+    asyncio.run(av.mod.on_render_message(c, {"type": "stats", "fps": 60, "frame_ms": 1.5, "avatars": per, "mb": 412.5, "w": 1920, "h": 1080}))
+    assert c.stats["mb"] == 412.5 and c.stats["avatars"] == per

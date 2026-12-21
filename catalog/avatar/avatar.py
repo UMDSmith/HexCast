@@ -108,6 +108,9 @@ GESTURES = ["nod", "shake", "tilt", "bounce", "lean_left", "lean_right", "look_a
 
 AVATAR_DEFAULTS: dict[str, Any] = {
     "name": "", "model": "", "visible": True, "locked": False, "overlay": DEFAULT_OVERLAY,
+    # kept loaded while hidden (it appears at once when shown); off: a hidden avatar's model is let go of a minute after it
+    # was hidden and loaded again when it is shown (see Stage._residency in avatar_engine.js)
+    "keep_loaded": False,
     # placement on the 1920x1080 stage: the model's centre at x/y (% of the stage); scale 1 = the
     # model's full height fills the stage height
     "x": 50.0, "y": 55.0, "scale": 1.0, "rotation": 0.0, "flip": False,
@@ -389,7 +392,7 @@ def norm_avatar(d: dict, existing: dict | None = None) -> dict:
     home = str(a.get("overlay") or "").strip().lower()
     out = {
         "name": str(a.get("name") or ""), "model": library.slug(str(a.get("model") or ""), "") if a.get("model") else "",
-        "visible": bool(a.get("visible", True)), "locked": bool(a.get("locked")),
+        "visible": bool(a.get("visible", True)), "locked": bool(a.get("locked")), "keep_loaded": bool(a.get("keep_loaded")),
         "overlay": home if NAME_RE.match(home) else DEFAULT_OVERLAY,
         "x": _num(a.get("x"), -100, 200, 50), "y": _num(a.get("y"), -100, 200, 55),
         "scale": _num(a.get("scale"), 0.02, 20, 1), "rotation": _num(a.get("rotation"), -360, 360, 0),
@@ -2032,7 +2035,7 @@ async def on_render_message(c: Client, msg: dict) -> None:
             except (OSError, library.LibraryError):
                 pass
     elif t == "stats":
-        c.stats = {k: msg.get(k) for k in ("fps", "frame_ms", "avatars", "gpu", "w", "h")}
+        c.stats = {k: msg.get(k) for k in ("fps", "frame_ms", "avatars", "gpu", "mb", "w", "h")}
         c.stats["at"] = time.time()
         await HUB.panels({"type": "stats", "client": c.id, "role": c.role, "overlay": c.overlay, "via": c.via, **c.stats})
     elif t == "live_params":

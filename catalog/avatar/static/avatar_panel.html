@@ -310,6 +310,7 @@
           <span class="grow"></span>
           <label class="sw" title="Shown on stream"><input type="checkbox" id="i-visible"> Visible</label>
           <label class="sw" title="Can't be dragged or zoomed by accident"><input type="checkbox" id="i-locked"> Lock</label>
+          <label class="sw" title="Keep its model loaded while it is hidden, so it appears at once when shown (it takes memory all the time). Off: a hidden avatar's model is let go of a minute after it was hidden, and loaded again when it is shown - a moment before it fades in."><input type="checkbox" id="i-keep"> Keep ready</label>
         </div>
         <div class="row" style="margin-top:8px">
           <select id="i-model" class="grow" title="The model this avatar shows"></select>
@@ -810,6 +811,11 @@
     stage.on('reset', function (name) { api('POST', '/avatar/api/avatars/' + encodeURIComponent(name), { x: 50, y: 55, scale: 1, rotation: 0 }); });
     stage.on('model_info', function (m) { if (rws && rws.readyState === 1) rws.send(JSON.stringify({ type: 'model_info', model: m.model, info: m.info })); infoChanged(m.model); });
     stage.on('stats', function (s) { S.pvStats = s; renderStats(); });
+    stage.on('lost', function () {                         // the browser took the graphics memory back: the preview draws nothing until the page reloads
+      $('pv-msg').textContent = 'The preview lost its graphics memory (too much loaded, or the graphics driver reset). Reload this page to bring it back.';
+      $('pv-msg').style.display = '';
+      log('x', '', 'the preview lost its graphics memory - reload the page');
+    });
     stage.init().then(function () {
       var pause = $('pv-pause');
       pause.disabled = false;
@@ -885,14 +891,22 @@
 
   function renderStats() {
     var obs = S.obsStats[S.ov], pv = S.pvStats, parts = [], src = ovList().length > 1 ? 'OBS ' + S.ov : 'OBS';
-    if (obs && Date.now() / 1000 - obs.at < 6) parts.push(src + ' ' + obs.fps + ' fps \u00b7 ' + obs.frame_ms + ' ms');
-    else parts.push(src + ' not connected');
+    var live = obs && Date.now() / 1000 - obs.at < 6;
+    if (live) {
+      var all = Object.keys(obs.avatars || {}), on = all.filter(function (n) { return obs.avatars[n].loaded; });
+      parts.push(src + ' ' + obs.fps + ' fps \u00b7 ' + obs.frame_ms + ' ms' + (all.length ? ' \u00b7 ' + on.length + ' of ' + all.length + ' loaded' : '') +
+                 (obs.mb != null ? ' \u00b7 ' + fmtMb(obs.mb) : ''));
+    } else parts.push(src + ' not connected');
     if (pv) parts.push('preview ' + pv.fps + ' fps');
-    var a = S.sel && obs && obs.avatars && obs.avatars[S.sel];
-    if (a && a.visible) parts.push(S.sel + ' ' + a.ms + ' ms');
+    var a = S.sel && live && obs.avatars && obs.avatars[S.sel];
+    if (a && a.visible) parts.push(S.sel + ' ' + a.ms + ' ms' + (a.mb ? ' \u00b7 ' + fmtMb(a.mb) : ''));
+    else if (a && a.parked) parts.push(S.sel + ' not loaded (hidden)');
+    else if (a && a.loaded) parts.push(S.sel + ' hidden, loaded' + (a.mb ? ' \u00b7 ' + fmtMb(a.mb) : ''));
     $('stats').textContent = parts.join('  \u00b7  ');
-    $('stats').title = 'Frame time is the CPU work per frame (the GPU draws in parallel). Lower the update rate of avatars that hardly move to make them cheaper.';
+    $('stats').title = 'Frame time is the CPU work per frame (the GPU draws in parallel). Lower the update rate of avatars that hardly move to make them cheaper.\n' +
+      'Memory is about what the pictures of the loaded avatars take, unpacked (the OBS source holds them, on the graphics card too). A hidden avatar is let go of a minute after it was hidden, unless Keep ready is on.';
   }
+  function fmtMb(mb) { return mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB'; }
 
   /* ---------------------------------------------------------------- panel socket */
   function connectPanel() {
@@ -1024,7 +1038,7 @@
       return;
     }
     $('i-name').textContent = a.name;
-    $('i-visible').checked = a.visible; $('i-locked').checked = a.locked;
+    $('i-visible').checked = a.visible; $('i-locked').checked = a.locked; $('i-keep').checked = !!a.keep_loaded;
     var sel = $('i-model');
     sel.innerHTML = '<option value="">(no model)</option>' + Object.keys(S.models).map(function (id) {
       var m = S.models[id]; return '<option value="' + esc(id) + '"' + (id === a.model ? ' selected' : '') + (m.ok ? '' : ' disabled') + '>' + esc(m.name) + '</option>';
@@ -1055,6 +1069,7 @@
   }
   $('i-visible').onchange = function () { var a = cur(); if (a) api('POST', '/avatar/api/avatars/' + encodeURIComponent(a.name), { visible: this.checked }); };
   $('i-locked').onchange = function () { var a = cur(); if (a) api('POST', '/avatar/api/avatars/' + encodeURIComponent(a.name), { locked: this.checked }); };
+  $('i-keep').onchange = function () { var a = cur(); if (a) api('POST', '/avatar/api/avatars/' + encodeURIComponent(a.name), { keep_loaded: this.checked }); };
   $('i-reload').onclick = function () { cmd('reload').then(function (r) { if (r) toast('Reloaded'); }); };
   $('i-model').onchange = function () { var a = cur(); if (a) api('POST', '/avatar/api/avatars/' + encodeURIComponent(a.name), { model: this.value }); };
   $('st-fps').onchange = function () { api('POST', '/avatar/api/stage', { fps: parseInt(this.value, 10) }); };

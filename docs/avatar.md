@@ -321,7 +321,7 @@ A GIF or video from the **Soundboard** can be locked to an avatar, so it plays g
 - It is a setting **of the clip**: anything that plays it - a bot (`GET /api/play/<name>`), a hotkey, a redeem - gets it locked. For one play: `?avatar=hex&anchor=head_top&dy=-40&ascale=0.8` locks that play (tuning the clip's saved lock if it names the same avatar); `?avatar=` (empty) plays it on the Soundboard overlay whatever the clip says.
 - It plays **on the overlay that shows that avatar**, so **its sound comes out of that overlay's OBS source** — tick *Control audio via OBS* on it. (Keyed clips keep their chroma key and trim; the preview is silent.)
 - Size: `scale` is a factor of the clip's own size, on top of the avatar's own; the clip's Soundboard position and scale are used only when it is not locked.
-- If no open overlay draws the avatar (OBS is closed, or the avatar is on an overlay whose source is not open), the clip plays where the Soundboard puts it, as if it were not locked, and the play call answers `"attached": false`. `"attached": true` means an overlay drew it. (A *hidden* avatar still counts: the clip plays where it stands.)
+- If no open overlay draws the avatar (OBS is closed, or the avatar is on an overlay whose source is not open), the clip plays where the Soundboard puts it, as if it were not locked, and the play call answers `"attached": false`. `"attached": true` means an overlay drew it. (A *hidden* avatar still counts: the clip plays where it stands — if the avatar had been let go of, it is loaded for the clip first, so the clip appears a moment later.)
 - Locking and reading it: `GET /index` lists `attach` for each video; `POST /attach` `{"file": "heart.mp4", "kind": "video", "attach": {"avatar": "hex", "anchor": "head_top", "x": 50, "y": 20, "dx": 0, "dy": -40, "scale": 1, "rotation": 0, "layer": "front", "follow_angle": true, "mirror": false}}` (`"attach": null` lets it go). The Soundboard page does not know what an avatar is — only the name travels — and Edit Mode keeps the lock when it saves a clip's position.
 
 ## Colors
@@ -497,7 +497,7 @@ Parameters and art meshes appear once the model has been drawn (by an overlay or
 | Call | Body |
 | --- | --- |
 | `POST /avatar/api/avatars` | `{"name": "guest", "model": "akari", "overlay": "guest"}` — create (`overlay` is optional: main; an overlay that doesn't exist is a 404) |
-| `POST /avatar/api/avatars/<name>` | any settings: `model`, `overlay`, `visible`, `locked`, `x`, `y`, `scale`, `rotation`, `flip`, `replace_expressions` (true: a new expression replaces the others; false: they stack), `idle {…}`, `mouth {…}` (`lipsync` true / false, `source` `speech` / `device` / `none`, `device`, `gain`, `cutoff`, `vowels`, `smoothing`, `delay_ms`, `open`; send only the keys you change: `{"mouth": {"lipsync": false}}`), `emotions {…}`, `colors {…}` (`{"all", "parts", "meshes"}` as above; replaces the saved set), `attach {…}` (as the `attach` call; `null` lets go; replaces the saved one), `light {…}` (`lights` replaces the list), `outline {…}`, `backgrounds [{name, fill: {kind: none\|color\|gradient, color, color2, angle, opacity}, image: {item, fit: cover\|contain\|stretch, opacity}, pattern: {kind: none\|dots\|lines, color, color2, dir, fade, size, weight, angle, opacity, speed}, echo: {enabled, style: dots\|lines\|solid\|glow, color, color2, art, scale, x, y, size, weight, angle, shade, fade, opacity, speed, mirror}}, …]` (up to 16; replaces the list), `background` (the name of the one that is on, `""` for none) |
+| `POST /avatar/api/avatars/<name>` | any settings: `model`, `overlay`, `visible`, `locked`, `keep_loaded` (true: kept loaded while hidden, so it appears at once; false - the default: let go of a minute after it is hidden, loaded again when shown), `x`, `y`, `scale`, `rotation`, `flip`, `replace_expressions` (true: a new expression replaces the others; false: they stack), `idle {…}`, `mouth {…}` (`lipsync` true / false, `source` `speech` / `device` / `none`, `device`, `gain`, `cutoff`, `vowels`, `smoothing`, `delay_ms`, `open`; send only the keys you change: `{"mouth": {"lipsync": false}}`), `emotions {…}`, `colors {…}` (`{"all", "parts", "meshes"}` as above; replaces the saved set), `attach {…}` (as the `attach` call; `null` lets go; replaces the saved one), `light {…}` (`lights` replaces the list), `outline {…}`, `backgrounds [{name, fill: {kind: none\|color\|gradient, color, color2, angle, opacity}, image: {item, fit: cover\|contain\|stretch, opacity}, pattern: {kind: none\|dots\|lines, color, color2, dir, fade, size, weight, angle, opacity, speed}, echo: {enabled, style: dots\|lines\|solid\|glow, color, color2, art, scale, x, y, size, weight, angle, shade, fade, opacity, speed, mirror}}, …]` (up to 16; replaces the list), `background` (the name of the one that is on, `""` for none) |
 | `POST /avatar/api/avatars/<name>/rename` | `{"to": "host"}` |
 | `POST /avatar/api/avatars/<name>/delete` | |
 | `POST /avatar/api/overlays` | `{"name": "guest"}` — a new overlay, an OBS source at `/avatar/overlay/guest` |
@@ -588,7 +588,7 @@ Every connected bot gets every event, for every avatar, including what someone d
 | `motion_end` | `id`, `name`, `reason` | it is over: `finished` (it ran out, back to idle), `replaced` (another motion took over; its `motion_start` comes right after) or `stopped` (`stop_motion`). A motion plays once unless the call said `loop`; a looping one ends only when replaced or stopped |
 | `throw_hit` | `id`, `n`, `item`, `sound` | one thing of a `throw` hit the avatar (`id`: the throw's, from the call's answer; `n`: which thing, from 0) |
 | `loaded` | `model` | a model has loaded on an overlay (after `reload`, a model change, or an OBS source opening) |
-| `error` | `message` | an overlay couldn't do something: an unknown expression or motion, a model or item that failed to load |
+| `error` | `message` | an overlay couldn't do something: an unknown expression or motion, a model or item that failed to load, or the overlay lost its graphics memory and is reloading itself (`avatar` is empty) |
 
 **Events come from the overlays**, so with none open nothing comes. An OBS source showing the avatar's overlay sends them all (`"role": "obs"`). The Avatars tab's preview sends `motion_start`, `loaded` and `error` too (`"role": "preview"`), but not the speech events or `motion_end`, because those report what happened on stream. Two OBS sources on the same overlay both report, so match on `id`. `at` is when Hexcast passed the event on (Unix time, seconds).
 
@@ -665,9 +665,15 @@ Copy it into your bot and keep the `Avatar` class: `send()` waits for a command'
 
 - One WebGL canvas draws every avatar; an avatar costs what its model costs, nothing more.
 - A hidden avatar (or one faded out) isn't updated at all.
+- **A hidden avatar is let go of.** An overlay loads only the avatars it shows. A minute after an avatar is hidden, its model, its items and its background picture leave memory (the browser's and the graphics card's) — so an overlay can hold a hundred PNGtubers and pay only for the few on screen. Showing one loads it first; it fades in once it is there (a PNGtuber or a model from this PC's library: a fraction of a second; a big Live2D model: up to a second or two). What a bot tells a hidden avatar is kept: emotions, expressions, a PNGtuber's state, held parameters and colours are there when it comes back, and a motion asked for while it loads plays once it is there.
+- **Keep ready** (next to **Visible**, or `"keep_loaded": true`) keeps an avatar loaded while it is hidden, so it appears at once — for the few big models you switch to during a stream. It costs their memory all the time.
+- Also kept loaded while hidden: an avatar that a shown avatar hangs from, an avatar a Soundboard clip is locked to while the clip plays, an avatar things are being thrown at, and (in the tab's preview only) the avatar selected in the tab.
+- Two avatars showing the same model share its pictures; they go when neither needs them.
+- What a model's pictures take is their size unpacked — width × height × 4 bytes each — not the size of the files: an 8192×8192 texture is about 256 MB however small the PNG is.
 - **Idle → Update rate** runs an avatar at 30 or 20 fps — for one that hardly moves; **Stage → Frame rate cap** caps the whole OBS source.
 - No camera, no tracking, no extra program: the work is the model's own deformation and drawing, done on the GPU of the PC running OBS.
-- The bar above the preview shows the OBS source's frame rate and the time each avatar takes per frame.
+- The bar above the preview shows the OBS source's frame rate, the time each avatar takes per frame, how many of the overlay's avatars are loaded and about how much memory their pictures take — and, for the selected avatar, its share or "not loaded (hidden)".
+- If the browser takes the graphics memory back (too much loaded at once, or a graphics driver reset), nothing would draw until the source reloads: the OBS overlay reloads itself (after 1 s, longer apart when it keeps happening) and says so in the tab's log and to bots as an `error` event.
 
 ## Files
 
@@ -687,6 +693,8 @@ Live2D's Cubism Core is Live2D Inc.'s software under the [Live2D Proprietary Sof
 
 ## Troubleshooting
 
+- **An avatar appears a moment after it is shown** — it was hidden for over a minute, so its model had been let go of and loads first (see [Performance](#performance)). Tick **Keep ready** on the ones that must appear at once.
+- **The overlay goes blank for a moment and comes back** — the browser took the graphics memory back and the overlay reloaded itself (the tab's log says so). If it keeps happening, too much is loaded at once: untick **Keep ready** where you don't need it, or use smaller textures.
 - **The overlay stays empty** — the Live2D runtime isn't set up (open the tab), the avatar is hidden, or its model can't be drawn (the tab says why). Or the avatar is on another overlay: each source shows only its own (the tab says which overlay you are looking at, and its URL). `?note=1` on the overlay URL shows problems on the overlay itself.
 - **Two avatars scale and move together in OBS** — they are on the same overlay, which is one source. Make an overlay for one of them (**+ Overlay**, then **Overlay** on its Placement tab) and add that URL as its own Browser source.
 - **No sound from speech** — tick **Control audio via OBS** on the browser source (or OBS plays nothing from it), and check `overlays` in the `speak` answer.

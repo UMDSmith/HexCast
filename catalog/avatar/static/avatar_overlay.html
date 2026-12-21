@@ -42,6 +42,19 @@
   stage.on('event', function (e) { send(Object.assign({ type: 'event' }, e)); });
   stage.on('model_info', function (m) { send({ type: 'model_info', model: m.model, info: m.info }); });
   stage.on('stats', function (s) { send(Object.assign({ type: 'stats' }, s)); });
+  /* The browser took the graphics memory back (too much loaded, a driver reset): nothing draws until the page loads again, so
+     it reloads itself - sooner the first time, longer apart when it keeps happening (the times live in this source's session). */
+  stage.on('lost', function () {
+    var key = 'hexcast-avatar-lost', now = Date.now(), times = [];
+    try { times = JSON.parse(sessionStorage.getItem(key) || '[]').filter(function (t) { return now - t < 600000; }); } catch (e) {}
+    times.push(now);
+    try { sessionStorage.setItem(key, JSON.stringify(times)); } catch (e) {}
+    var wait = Math.min(60, Math.pow(2, times.length - 1));
+    send({ type: 'event', event: 'error', avatar: '', message: 'overlay ' + overlay + ' lost its graphics memory - reloading in ' + wait + ' s' +
+           (times.length > 1 ? ' (' + times.length + ' times in 10 minutes: too much loaded? see Performance in the help)' : '') });
+    say('Avatars: the graphics memory was lost - reloading...');
+    setTimeout(function () { location.reload(); }, wait * 1000);
+  });
   function checkOverlay(cfg) {                            // a typo in the URL (or a deleted overlay) draws nothing - say so
     var known = cfg && cfg.overlays;
     if (known) say(known.indexOf(overlay) < 0 ? 'Avatars: there is no overlay called "' + overlay + '" (overlays: ' + known.join(', ') + ').' : '');

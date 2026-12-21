@@ -34,6 +34,13 @@ http://localhost:4747/avatar/overlay?audio=0         silent (another source play
     avatars: a fill, a picture, a pattern of dots or lines over all of it, and an <b>echo</b> - the avatar
     again, bigger, in halftone dots, lines, a shape or a glow, in its own colours or yours, like a karaoke
     stream) and API (ready-made calls for that avatar).</p>
+  <h3>Hidden avatars and memory</h3>
+  <p class="hint">An overlay loads only the avatars it shows. A minute after an avatar is hidden its model,
+    items and background picture leave memory; showing it loads it again, and it fades in once it is there
+    (a moment later - a second or two for a big Live2D model). What a bot told it meanwhile is kept. Tick
+    <b>Keep ready</b> (next to Visible) on the few you need to appear at once: they stay loaded while hidden.
+    The bar over the preview says how many of the overlay's avatars are loaded and about how much memory
+    their pictures take. If the browser ever drops the graphics memory, the OBS overlay reloads itself.</p>
   <h3>Spout output - Shoost and other apps, no OBS</h3>
   <p class="hint">Tick <b>Spout output</b> under an overlay's address and it goes out as a Spout sender
     (<b>Hexcast Avatars</b>) with its transparency: Shoost (Settings &rarr; Spout Capture, then a Spout
@@ -100,7 +107,7 @@ http://localhost:4747/avatar/overlay?audio=0         silent (another source play
     <tr><td>gesture</td><td><code>{"name": "nod|double_nod|shake|tilt|bounce|lean_left|lean_right|look_away", "amount": 1}</code></td></tr>
     <tr><td>throw</td><td><code>{"count": 10}</code> throws things of the item library at the avatar with its own Throw tab settings: each flies in, knocks the head and drops away. Or send any of <code>"item"</code> / <code>"items"</code>, <code>"things": [{"url": "/..."}]</code> (pictures by address, as the Throw plugin sends them), <code>"interval"</code>, <code>"size"</code>, <code>"force"</code> (0-3), <code>"speed"</code>, <code>"from": "sides|left|right|top|random"</code>, <code>"at": "head|body|&lt;pin point&gt;"</code>, <code>"sound"</code> (a Soundboard sound per hit), <code>"flinch"</code>. Each hit is a <code>throw_hit</code> event.</td></tr>
     <tr><td>transform</td><td><code>{"x": 70, "y": 55, "scale": 1.2, "rotation": 0, "flip": false, "duration": 1, "ease": "out"}</code>, <code>by_x</code> … relative, <code>"save": true</code> to keep, <code>{"reset": true}</code></td></tr>
-    <tr><td>show · hide · visible</td><td><code>{"fade": 0.4, "save": false}</code>; <code>visible</code> takes <code>{"state": "on|off|toggle"}</code> (<code>toggle</code> flips it)</td></tr>
+    <tr><td>show · hide · visible</td><td><code>{"fade": 0.4, "save": false}</code>; <code>visible</code> takes <code>{"state": "on|off|toggle"}</code> (<code>toggle</code> flips it). An avatar hidden for over a minute loads before it fades in, unless its <code>keep_loaded</code> setting is on</td></tr>
     <tr><td>speak</td><td>multipart field <code>audio</code>, raw audio, <code>{"url": …}</code> or <code>{"audio_b64": …}</code>; <code>volume</code>, <code>text</code>, <code>interrupt</code>; <code>?wait=1</code> answers when it has played</td></tr>
     <tr><td>stop_speaking</td><td></td></tr>
     <tr><td>lipsync</td><td><code>{"state": "on|off|toggle"}</code> — the Mouth tab's <b>Lipsync</b> tick box (saved, like ticking it); the answer has <code>state</code>, what it is now. Takes effect at once, also mid-line</td></tr>
