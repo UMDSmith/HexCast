@@ -53,7 +53,8 @@
     opacity:var(--bg-img-opacity,1)}
   .bgs-slice{border-style:solid;border-width:var(--bg-slice-w,24px);border-image-source:var(--bg-image,none);
     border-image-slice:var(--bg-slice,32) fill;border-image-width:var(--bg-slice-w,24px);border-image-repeat:var(--bg-slice-repeat,stretch)}
-  @media (prefers-reduced-motion: reduce){ .part,.bgs-animated::before{animation:none !important} }
+  /* (a PC set to show less motion: no moving entrances, as in the Twitch chat; a fade is not motion and stays) */
+  @media (prefers-reduced-motion: reduce){ .part:not(.in-fade),.bgs-animated::before{animation:none !important} }
 
   /* captions: hang from the point of the box the settings say (out of the box its bottom middle, so more lines grow
      upwards). The words are in .in, so a box taller than they are can hold them at its top, middle or bottom. */
@@ -173,7 +174,7 @@ function caps(v){ return TRANSFORMS.indexOf(v) >= 0 ? v : 'none'; }
 function type(c, p){
   return 'font-weight:' + c[p + '_weight'] + ';font-style:' + (c[p + '_italic'] ? 'italic' : 'normal') + ';text-transform:' + caps(c[p + '_transform'])
     + ';letter-spacing:' + c[p + '_spacing'] + 'em;border-radius:' + (bgStyle(c, p) === 'slice' ? 0 : c[p + '_radius']) + 'px;text-shadow:' + edge(c, p)
-    + (c[p + '_line'] ? ';line-height:' + c[p + '_line'] : '') + ';' + bgVars(c, p) + motion(c, p);
+    + (c[p + '_line'] ? ';line-height:' + c[p + '_line'] : '') + ';' + bgVars(c, p) + ';' + motion(c, p);
 }
 /* the box of a part (the background styles of the Twitch chat): its style, and the --bg-* it is drawn with */
 var BG_STYLES = ['solid', 'gradient', 'animated', 'glass', 'frame', 'glow', 'image', 'slice'];

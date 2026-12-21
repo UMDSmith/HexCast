@@ -67,6 +67,8 @@ function page(search) {
     text: () => els.cap.querySelectorAll('.w').map(w => w.textContent).join(' '),
     box: () => ({ css: els.cap.style.cssText, minHeight: els.cap.style.minHeight, gen: els.gen.textContent,
                   reach: els.reach.classList.contains('on') ? els.reach.style.cssText : '' }),
+    classes: id => [...els[id].classList.s].sort(),
+    gen: () => els.gen.textContent,
   };
 }
 
@@ -137,4 +139,23 @@ out.box.preview = p.box();
 p = page('?preview=1&pick=now');
 p.send({ type: 'config', config: box });
 out.box.previewOther = p.box();
+// 1.5, the options of the Twitch chat: a style of box, an entrance and an exit, a shadow, capitals
+const look = { ...CFG, cap_bg_style: 'gradient', cap_bg_color2: '#00ff00', cap_bg_angle: 90, cap_bg_shadow: 10, cap_anim: 'zoom',
+               cap_anim_time: 0.6, cap_out: 'up', cap_out_time: 0.4, cap_shadow: true, cap_shadow_x: 1, cap_shadow_y: 2,
+               cap_shadow_blur: 3, cap_shadow_color: '#112233', cap_shadow_opacity: 0.5, cap_transform: 'capitalize',
+               cap_spk_transform: 'lowercase', cap_spk_spacing: 0.2,
+               now_bg_style: 'slice', now_bg_image: '/media/overlays/frame.png', now_bg_pad: 10,
+               q_bg_style: 'slice', q_bg_image: '', q_out: 'none' };
+p = page();
+p.send({ type: 'config', config: look });
+out.look = { gen: p.gen(), hidden: p.classes('cap') };
+p.send({ type: 'caption', id: 'c7', text: 'hi', speaker: 'Hex', color: '', duration: 1, add: false });
+out.look.up = p.classes('cap');
+p.send({ type: 'caption_end', id: 'c7', cut: true });
+out.look.going = p.classes('cap');
+p.send({ type: 'caption', id: 'c8', text: 'again', speaker: '', color: '', duration: 1, add: false });
+out.look.again = p.classes('cap');
+out.look.now = p.classes('now'); out.look.queue = p.classes('queue');
+p.send({ type: 'config', config: { ...look, cap_bg_style: 'bogus', cap_anim: 'none' } });
+out.look.bogus = p.classes('cap');
 console.log(JSON.stringify(out));

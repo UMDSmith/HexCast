@@ -457,9 +457,12 @@ speech), **the prompt** that is being answered right now (it stays up until
 the bot says it is done), and **the queue**: how many messages are waiting.
 The bot sends them with plain calls; with the Avatars plugin, the `text` sent
 with an avatar's `speak` is captioned by itself. Each part is placed and
-styled on its own: a font picker (Google fonts, or a font file you upload),
-size, weight, spacing, an edge around the letters, and headings (who is
-talking, the prompt's heading, who asked) with their own font and size.
+styled on its own with the Twitch chat's options: a font picker (Google fonts,
+or a font file you upload), size, weight, capitals, spacing, an edge and a drop
+shadow, the chat's background styles (gradient, glass, neon glow, pictures,
+9-slice frames), entrances and exits, and headings (who is talking, the
+prompt's heading, who asked) with their own font and size. One click copies
+the look of the Twitch chat, or gives one part's look to the other two.
 Details: [docs/captions.md](docs/captions.md).
 
 ### 🔗 OBS Link *(plugin, by JocTeev)*

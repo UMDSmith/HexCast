@@ -362,3 +362,74 @@ def test_the_overlay_shows_the_words_one_by_one_in_step(mod):
     assert "--tx:-50%;--ty:-100%;padding:9px 30px;justify-content:flex-start" in b["odd"]["gen"]  # (unknown: the usual)
     assert b["fixed"]["reach"] == "" and b["previewOther"]["reach"] == ""                             # only the tab, placing captions
     assert b["preview"]["reach"].startswith("left:50%;top:93%;width:900px;height:") and "--ax:0%;--ay:0%" in b["preview"]["reach"]
+    # 1.5: the options of the Twitch chat. Out of the box: a solid box that fades in and out, as before.
+    lk = got["look"]                                                             # (the classes the page adds)
+    assert lk["hidden"] == ["bgs", "bgs-gradient"]
+    assert lk["up"] == ["bgs", "bgs-gradient", "in-zoom", "show"]
+    assert lk["going"] == ["bgs", "bgs-gradient", "leaving", "out-up"]
+    assert lk["again"] == ["bgs", "bgs-gradient", "in-zoom", "show"]       # (it comes up the same way again)
+    assert lk["bogus"] == ["bgs", "bgs-solid", "in-zoom", "show"]          # (a style it does not know: solid)
+    assert lk["now"] == ["bgs", "bgs-slice"] and lk["queue"] == ["bgs", "bgs-solid"]   # (a frame with no picture: solid)
+    gen = lk["gen"]
+    assert "text-transform:capitalize" in gen and "1px 2px 3px rgba(17,34,51,0.5)" in gen
+    assert "--bg-color2:rgba(0,255,0,0.72);--bg-angle:90deg" in gen
+    assert ";--bg-filter:drop-shadow(0 5px 10px rgba(0,0,0,.55));--in-dur:0.6s;--out-dur:0.4s;" in gen      # (each a declaration of its own)
+    assert "#cap .spk,#measure .spk{font-size:1em;font-weight:800;text-transform:lowercase;letter-spacing:0.2em}" in gen
+    assert '--bg-image:url("/media/overlays/frame.png")' in gen and "border-left-width:var(--bg-slice-w)" in gen
+    assert "padding:calc(0.5em + 10px) calc(0.8em + 10px) calc(0.55em + 10px)" in gen          # (more space inside a picture)
+    assert "border-radius:0px" in gen.split("#now{")[1].split("}")[0]                            # (a picture frame has no round corners)
+    assert gen.split("#queue{")[1].split("}")[0].count("--out-dur:0s") == 1                     # (exit: vanish)
+
+
+def test_the_options_of_the_twitch_chat(c, mod):
+    """1.5: each part has the Twitch chat's options (the names are the chat's, with the part in front): capitals, a
+    drop shadow of its own, a box in the chat's background styles with a picture from the shared library, and how it
+    comes up and goes. Each is checked."""
+    r = c.post("/captions/api/config", json={
+        "cap_transform": "capitalize", "now_transform": "sideways", "q_shadow_blur": 99, "cap_shadow_x": -5.5,
+        "now_bg_style": "glass", "q_bg_style": "plaid", "cap_bg_color2": "#12ab34", "now_bg_color2": "green",
+        "cap_bg_image": "/media/overlays/frame.png", "now_bg_image": "/x.png\") no-repeat, url(evil", "q_bg_image": "javascript:alert(1)",
+        "cap_bg_fit": "tile", "now_bg_position": "upwards", "cap_bg_slice_repeat": "round", "q_bg_shadow": 500,
+        "cap_anim": "bounce", "now_anim": "spin", "cap_anim_time": 0, "q_out": "down", "now_out": "explode", "q_out_time": 9,
+        "cap_spk_transform": "uppercase", "now_user_spacing": 3}).json()["config"]
+    assert (r["cap_transform"], r["now_transform"], r["q_shadow_blur"], r["cap_shadow_x"]) == ("capitalize", "none", 40.0, -5.5)
+    assert (r["now_bg_style"], r["q_bg_style"], r["cap_bg_color2"], r["now_bg_color2"]) == ("glass", "solid", "#12ab34", "#5b2a86")
+    assert (r["cap_bg_image"], r["now_bg_image"], r["q_bg_image"]) == ("/media/overlays/frame.png", "", "")
+    assert (r["cap_bg_fit"], r["now_bg_position"], r["cap_bg_slice_repeat"], r["q_bg_shadow"]) == ("tile", "center", "round", 60)
+    assert (r["cap_anim"], r["now_anim"], r["cap_anim_time"], r["q_out"], r["now_out"], r["q_out_time"]) == ("bounce", "fade", 0.05, "down", "fade", 3.0)
+    assert (r["cap_spk_transform"], r["now_user_spacing"]) == ("uppercase", 1.0)
+    # what a bot or a page of an older Captions sends: ALL CAPITALS on or off
+    r = c.post("/captions/api/config", json={"q_upper": True, "now_label_upper": False, "cap_upper": "no"}).json()["config"]
+    assert (r["q_transform"], r["now_label_transform"], r["cap_transform"]) == ("uppercase", "none", "none")
+    assert not any(k.endswith("_upper") for k in r)
+    # out of the box every part looks and moves as before: a solid box that fades in and out in .25 s
+    d = mod.DEFAULT_CONFIG
+    assert all(d[f"{p}_bg_style"] == "solid" and d[f"{p}_anim"] == d[f"{p}_out"] == "fade" and d[f"{p}_anim_time"] == d[f"{p}_out_time"] == 0.25
+               for p in ("cap", "now", "q"))
+    assert (d["now_label_transform"], d["cap_transform"], d["now_user_spacing"]) == ("uppercase", "none", 0.02)
+
+
+def test_settings_of_1_4_look_the_same_in_1_5(mod):
+    """Up to 1.4 the shadow under the letters went with the text size (.07em down, .14em blur), the name in front of a
+    caption had the caption's letter spacing, and capitals were on or off."""
+    mod.CONFIG_PATH.write_text(json.dumps({"cap_size": 80, "now_size": 20, "cap_shadow": True, "cap_spacing": 0.06, "cap_spk_size": 150,
+                                           "cap_upper": True, "now_label_upper": False, "q_upper": False}), encoding="utf-8")
+    cfg = mod.load_config()
+    assert (cfg["cap_shadow_y"], cfg["cap_shadow_blur"], cfg["now_shadow_y"], cfg["now_shadow_blur"]) == (5.6, 11.2, 1.4, 2.8)
+    assert (cfg["q_shadow_y"], cfg["q_shadow_blur"], cfg["cap_shadow_opacity"], cfg["cap_shadow_x"]) == (2.1, 4.2, 0.7, 0.0)
+    assert cfg["cap_spk_spacing"] == 0.04                                     # 0.06 em of 80 px = 0.04 em of 120 px
+    assert (cfg["cap_transform"], cfg["now_label_transform"], cfg["q_transform"], cfg["now_transform"]) == ("uppercase", "none", "none", "none")
+    assert cfg["cap_bg_style"] == "solid" and cfg["cap_anim"] == "fade"
+    mod.save_config({**cfg, "cap_shadow_y": 1})                              # once saved by 1.5, what was chosen stays
+    assert mod.load_config()["cap_shadow_y"] == 1.0
+    mod.CONFIG_PATH.unlink()
+
+
+def test_an_overlay_from_before_an_update_loads_itself_again(c, mod):
+    """After an update Hexcast closes the overlay's socket; the page connects again and, told of a newer Captions,
+    loads itself again (an OBS browser source would otherwise keep running the page from before)."""
+    assert mod.VERSION == "1.5.0"
+    page = c.get("/captions/overlay").text
+    assert "PAGE_VERSION = '1.5.0'" in page and "if(outdated(m.version)) return;" in page
+    with c.websocket_connect("/captions/ws/overlay") as ws:
+        assert hello(ws)[0]["version"] == "1.5.0"
