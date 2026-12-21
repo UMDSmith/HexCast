@@ -297,6 +297,34 @@ def test_the_name_the_tab_tries_captions_with(c, mod):
     assert 'id="t-spk"' in panel and "speaker: $('t-spk').value" in panel and "speaker: 'AI'" not in panel
 
 
+def test_the_captions_box_can_keep_one_size_and_hang_from_any_point(c, mod):
+    """1.4: a box always this wide / tall, which point of it is on its spot, where its words sit, the space inside."""
+    d = mod.DEFAULT_CONFIG                                              # out of the box: as before
+    assert (d["cap_fixed_w"], d["cap_fixed_h"], d["cap_anchor_x"], d["cap_anchor_y"], d["cap_valign"]) == (False, False, "center", "bottom", "top")
+    assert (d["cap_pad_x"], d["cap_pad_y"]) == (round(44 * 0.6), round(44 * 0.28))
+    cfg = c.post("/captions/api/config", json={"cap_fixed_w": "1", "cap_fixed_h": True, "cap_anchor_x": "left", "cap_anchor_y": "top",
+                                                "cap_valign": "middle", "cap_pad_x": 999, "cap_pad_y": -4}).json()["config"]
+    assert (cfg["cap_fixed_w"], cfg["cap_fixed_h"], cfg["cap_anchor_x"], cfg["cap_anchor_y"], cfg["cap_valign"]) == (True, True, "left", "top", "middle")
+    assert (cfg["cap_pad_x"], cfg["cap_pad_y"]) == (200, 0)
+    for k, bad in (("cap_anchor_x", "top"), ("cap_anchor_y", "left"), ("cap_valign", "sideways")):
+        assert c.post("/captions/api/config", json={k: bad}).json()["config"][k] == d[k], k
+    with c.websocket_connect("/captions/ws/overlay") as ws:
+        assert hello(ws)[0]["config"]["cap_fixed_w"] is True
+    # settings from 1.3 keep their look: the space inside went with the text size
+    mod.CONFIG_PATH.write_text('{"cap_size": 60, "cap_align": "left"}', encoding="utf-8")
+    old = mod.load_config()
+    assert (old["cap_pad_x"], old["cap_pad_y"], old["cap_fixed_w"], old["cap_anchor_x"]) == (36, 17, False, "center")
+    # where the box hangs from and whether it keeps one size can differ per scene; how it looks cannot
+    assert {"cap_anchor_x", "cap_anchor_y", "cap_fixed_w", "cap_fixed_h"} <= set(mod.SCENE_KEYS)
+    assert not {"cap_valign", "cap_pad_x", "cap_pad_y"} & set(mod.SCENE_KEYS)
+    c.post("/captions/api/config", json={"scene": "Gaming", "cap_anchor_x": "right", "cap_pad_x": 5})
+    assert mod.SCENES["Gaming"] == {"cap_anchor_x": "right"}
+    panel = c.get("/captions").text
+    for k in ("cap_fixed_w", "cap_fixed_h", "cap_anchor_x", "cap_anchor_y", "cap_valign", "cap_pad_x", "cap_pad_y"):
+        assert "['" + k + "'" in panel, k
+    assert 'class="hd" data-e="l"' in panel
+
+
 def test_the_overlay_shows_the_words_one_by_one_in_step(mod):
     """The real overlay script under node, with a clock moved by hand (tests/captions_overlay_harness.js)."""
     node = shutil.which("node")
@@ -325,3 +353,12 @@ def test_the_overlay_shows_the_words_one_by_one_in_step(mod):
     assert got["badColor"] == "hi"
     assert got["sample"] == '<span class="spk">Hex:</span>This is what a caption looks like while I am talking.'
     assert got["sampleNone"] == "This is what a caption looks like while I am talking."
+    # the captions box (1.4): always 900 px wide and a 3-line page tall, its top left on the spot, the words at its bottom
+    b = got["box"]
+    assert "width:900px" in b["fixed"]["css"] and "max-width" not in b["fixed"]["css"] and b["fixed"]["minHeight"]
+    assert "transform:translate(0%,0%);padding:9px 30px;justify-content:flex-end" in b["fixed"]["gen"]
+    assert "max-width:1300px" in b["fit"]["css"] and b["fit"]["minHeight"] == ""                     # out of the box: as before
+    assert "transform:translate(-50%,-100%);padding:12px 26px;justify-content:flex-start" in b["fit"]["gen"]
+    assert "transform:translate(-50%,-100%);padding:9px 30px;justify-content:flex-start" in b["odd"]["gen"]  # (unknown: the usual)
+    assert b["fixed"]["reach"] == "" and b["previewOther"]["reach"] == ""                             # only the tab, placing captions
+    assert b["preview"]["reach"].startswith("left:50%;top:93%;width:900px;height:") and "--ax:0%;--ay:0%" in b["preview"]["reach"]

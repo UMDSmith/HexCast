@@ -8,9 +8,10 @@
   .part{position:absolute;box-sizing:border-box;opacity:0;transition:opacity .25s ease;pointer-events:none}
   .part.show{opacity:1}
 
-  /* captions: hang from their bottom middle, so more lines grow upwards */
+  /* captions: hang from the point of the box the settings say (out of the box its bottom middle, so more lines grow
+     upwards). The words are in .in, so a box taller than they are can hold them at its top, middle or bottom. */
   .capbox{transform:translate(-50%,-100%);padding:.28em .6em;border-radius:.3em;line-height:1.28;font-weight:600;
-       overflow-wrap:break-word;width:max-content}
+       overflow-wrap:break-word;width:max-content;display:flex;flex-direction:column}
   .capbox .spk{font-weight:800;margin-right:.35em;opacity:.85}
   .capbox .spk.above{display:block;margin-right:0}
   /* "one by one, as they are said": every word of the page holds its place from the start and comes up when said */
@@ -33,6 +34,12 @@
   body.preview .part.sample{opacity:.75;outline:2px dashed rgba(255,255,255,.35);outline-offset:4px}
   body.preview .part.off{opacity:.22}
   body.preview .part.pick{outline:3px dashed #ffd23f;outline-offset:4px}
+  /* the captions box being placed: as wide and tall as it can get, with a dot on its spot (the tab drags its edges) */
+  body.preview #cap.pick{outline:none}
+  #reach{position:absolute;box-sizing:border-box;display:none;pointer-events:none;outline:3px dashed #ffd23f}
+  body.preview #reach.on{display:block}
+  #reach::after{content:'';position:absolute;left:var(--ax);top:var(--ay);width:18px;height:18px;margin:-9px 0 0 -9px;
+                border-radius:50%;background:#ffd23f;box-shadow:0 0 0 3px rgba(0,0,0,.55)}
 </style>
 <style id="faces"></style>
 <style id="gen"></style>
@@ -42,8 +49,9 @@
 <div id="stage">
   <div class="part" id="now"><div class="lbl"><span class="what"></span><span class="usr"></span></div><div class="txt"></div></div>
   <div class="part" id="queue"></div>
-  <div class="part capbox" id="cap"></div>
-  <div class="part capbox" id="measure"></div>
+  <div class="part capbox" id="cap"><div class="in"></div></div>
+  <div class="part capbox" id="measure"><div class="in"></div></div>
+  <div id="reach"></div>
 </div>
 <script>
 /* Captions overlay (1920x1080). The server sends:
@@ -59,6 +67,7 @@
 (function(){
 var W = 1920, H = 1080, q = new URLSearchParams(location.search), PREVIEW = q.get('preview') === '1';
 var stage = document.getElementById('stage'), capEl = document.getElementById('cap'), meaEl = document.getElementById('measure');
+var capIn = capEl.querySelector('.in'), meaIn = meaEl.querySelector('.in'), reachEl = document.getElementById('reach');
 var nowEl = document.getElementById('now'), queEl = document.getElementById('queue');
 var CFG = null, NOW = null, QUEUE = 0, SKEW = 0, PICK = q.get('pick') || '';
 var pages = [], cur = null, capTimer = 0, wordTimer = 0;  // caption pages waiting: {spk, words, color, secs, id, last}; the one that is up
@@ -115,6 +124,13 @@ function type(c, p){
     + ';letter-spacing:' + c[p + '_spacing'] + 'em;border-radius:' + c[p + '_radius'] + 'px;text-shadow:' + edge(c, p)
     + (c[p + '_line'] ? ';line-height:' + c[p + '_line'] : '');
 }
+/* the captions box: which of its points sits on the spot (percent of the box), and where its words sit in it */
+var AX = {left: 0, center: 50, right: 100}, AY = {top: 0, middle: 50, bottom: 100}, VA = {top: 'flex-start', middle: 'center', bottom: 'flex-end'};
+function anchor(c){ return [c.cap_anchor_x in AX ? AX[c.cap_anchor_x] : 50, c.cap_anchor_y in AY ? AY[c.cap_anchor_y] : 100]; }
+function capBox(c){
+  var a = anchor(c);
+  return 'transform:translate(' + -a[0] + '%,' + -a[1] + '%);padding:' + (+c.cap_pad_y || 0) + 'px ' + (+c.cap_pad_x || 0) + 'px;justify-content:' + (VA[c.cap_valign] || 'flex-start');
+}
 function head(c, k, upper){        // a heading: its own font (or the part's), size, weight
   return (c[k + '_font'] ? 'font-family:' + font(c[k + '_font']) + ';' : '') + 'font-size:' + c[k + '_size'] / 100 + 'em;font-weight:' + c[k + '_weight']
     + ';text-transform:' + (upper ? 'uppercase' : 'none');
@@ -126,7 +142,7 @@ function style(){
   [capEl, meaEl].forEach(function(el){
     el.classList.toggle('outline', !!c.cap_outline);
     el.classList.toggle('spk-above', !!c.cap_spk_above);
-    el.style.cssText = 'left:' + c.cap_x + '%;top:' + c.cap_y + '%;max-width:' + c.cap_width + 'px;font-size:' + c.cap_size + 'px;color:' + c.cap_color
+    el.style.cssText = 'left:' + c.cap_x + '%;top:' + c.cap_y + '%;' + (c.cap_fixed_w ? 'width:' : 'max-width:') + c.cap_width + 'px;font-size:' + c.cap_size + 'px;color:' + c.cap_color
       + ';background:' + rgba(c.cap_bg, c.cap_bg_opacity) + ';font-family:' + font(c.cap_font) + ';text-align:' + c.cap_align;
   });
   nowEl.style.cssText = 'left:' + c.now_x + '%;top:' + c.now_y + '%;max-width:' + c.now_width + 'px;width:max-content;font-size:' + c.now_size + 'px;color:' + c.now_color
@@ -139,7 +155,7 @@ function style(){
   // the type: in a sheet of its own, ahead of the Custom CSS (which so has the last word)
   ['cap_font', 'cap_spk_font', 'now_font', 'now_label_font', 'now_user_font', 'q_font'].forEach(function(k){ useFont(c[k]); });
   document.getElementById('gen').textContent =
-    '#cap,#measure{' + type(c, 'cap') + '}\n'
+    '#cap,#measure{' + type(c, 'cap') + ';' + capBox(c) + '}\n'
     + '#cap .spk,#measure .spk{' + head(c, 'cap_spk', c.cap_spk_upper) + (c.cap_spk_color ? ';color:' + c.cap_spk_color + ';opacity:1' : '') + '}\n'
     + '#now{' + type(c, 'now') + ';text-align:' + c.now_align + (c.now_edge ? '' : ';border-left-width:0') + '}\n'
     + '#now .what{' + head(c, 'now_label', c.now_label_upper) + ';font-style:normal;letter-spacing:' + c.now_label_spacing + 'em}\n'
@@ -187,13 +203,13 @@ function speaker(name){
 }
 function paginate(m){
   var c = CFG, words = m.text.split(/\s+/).filter(Boolean), out = [], spk = speaker(m.speaker);
-  meaEl.innerHTML = 'X';
+  meaIn.innerHTML = 'X';
   var one = meaEl.offsetHeight, pad = parseFloat(getComputedStyle(meaEl).paddingTop) * 2 || 0;       // (offsetHeight: stage px, whatever the page's scale)
   var lineH = (one - pad) || c.cap_size * c.cap_line;
-  meaEl.innerHTML = spk + 'X';                             // (a speaker on its own line, or in bigger letters, makes the first line taller)
+  meaIn.innerHTML = spk + 'X';                             // (a speaker on its own line, or in bigger letters, makes the first line taller)
   var max = Math.max(one, meaEl.offsetHeight) + lineH * (c.cap_lines - 1) + 2;
   var line = [], total = Math.max(1, m.text.length), secs = m.duration > 0 ? m.duration : Math.max(1.2, total / c.cap_speed);
-  function tall(ws){ meaEl.innerHTML = spk + esc(ws.join(' ')); return meaEl.offsetHeight > max; }
+  function tall(ws){ meaIn.innerHTML = spk + esc(ws.join(' ')); return meaEl.offsetHeight > max; }
   var color = /^#[0-9a-fA-F]{6}$/.test(m.color || '') ? m.color : '';
   function push(ws){ out.push({ spk: spk, words: ws, color: color, chars: ws.join(' ').length + 1, id: m.id }); }
   for(var i = 0; i < words.length; i++){
@@ -228,14 +244,34 @@ function revealWords(){
   });
   if(next < Infinity) wordTimer = setTimeout(revealWords, Math.max(10, (next - due) * 1000));
 }
+/* a page at its tallest: who is talking (when names are shown) and `cap_lines` lines. A box that is always as tall
+   is this tall, whoever talks, so it does not change size from one caption to the next. */
+function fullHeight(){
+  var c = CFG, lines = [];
+  for(var i = 0; i < c.cap_lines; i++) lines.push('X');
+  meaIn.innerHTML = speaker(c.cap_speaker ? 'X' : '') + lines.join('<br>');
+  return meaEl.offsetHeight;
+}
 function drawCap(){
   var c = CFG; if(!c) return;
   var live = cur && c.cap_on, sample = !live && PREVIEW;
   capEl.classList.toggle('show', !!live);
   capEl.classList.toggle('sample', sample); capEl.classList.toggle('off', PREVIEW && !c.cap_on); capEl.classList.toggle('pick', PICK === 'cap');
-  if(live){ capEl.innerHTML = pageHtml(cur); revealWords(); }
-  else if(sample) capEl.innerHTML = speaker(c.cap_sample_speaker) + 'This is what a caption looks like while I am talking.';
+  if(live){ capIn.innerHTML = pageHtml(cur); revealWords(); }
+  else if(sample) capIn.innerHTML = speaker(c.cap_sample_speaker) + 'This is what a caption looks like while I am talking.';
+  capEl.style.minHeight = c.cap_fixed_h && (live || sample) ? fullHeight() + 'px' : '';
+  drawReach();
 }
+function drawReach(){             // the tab's preview: where the captions box can reach, while it is being placed
+  var c = CFG, on = PREVIEW && PICK === 'cap';
+  reachEl.classList.toggle('on', on);
+  if(!on) return;
+  var a = anchor(c);
+  reachEl.style.cssText = 'left:' + c.cap_x + '%;top:' + c.cap_y + '%;width:' + c.cap_width + 'px;height:' + fullHeight() + 'px;transform:translate('
+    + -a[0] + '%,' + -a[1] + '%);--ax:' + a[0] + '%;--ay:' + a[1] + '%';
+}
+if(document.fonts && document.fonts.addEventListener)        // a font that comes in late changes how tall a line is
+  document.fonts.addEventListener('loadingdone', function(){ if(CFG) drawCap(); });
 function nextPage(){
   clearTimeout(capTimer); clearTimeout(wordTimer);
   cur = pages.shift() || null;

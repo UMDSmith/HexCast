@@ -61,10 +61,13 @@ MAX_TEXT = 4000                                      # characters of one caption
 MAX_QUEUE = 99999
 ALIGN = ("center", "left", "right")
 REVEAL = ("page", "word")                            # how a page of a caption comes up: all at once, or word by word
+UPDOWN = ("bottom", "top", "middle")                 # the point of the captions box on its spot, up and down
+VALIGN = ("top", "middle", "bottom")                 # where the words sit in a box taller than they are
 
 # One flat settings file. cap_* = the captions, now_* = the prompt that is playing, q_* = the queue counter.
-# x, y: percent of the 1920x1080 stage. The captions hang from their bottom middle (they grow upwards), the prompt
-# from its top middle (it grows downwards), the counter from its middle. Sizes are stage pixels.
+# x, y: percent of the 1920x1080 stage. The captions hang from the point of their box the settings say (out of the
+# box its bottom middle: they grow upwards), the prompt from its top middle (it grows downwards), the counter from its
+# middle. Sizes are stage pixels.
 DEFAULT_CONFIG: dict[str, Any] = {
     "cap_on": True, "cap_x": 50.0, "cap_y": 93.0, "cap_width": 1300, "cap_size": 44, "cap_lines": 2,
     "cap_color": "#ffffff", "cap_bg": "#000000", "cap_bg_opacity": 0.72, "cap_font": "", "cap_align": "center",
@@ -99,6 +102,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "now_label_font": "", "now_label_size": 52, "now_label_weight": 800, "now_label_upper": True, "now_label_spacing": 0.14,
     "now_edge": True,           # the colored edge down the left of the prompt
     "now_user_font": "", "now_user_size": 52, "now_user_weight": 700, "now_user_color": "", "now_user_upper": False,
+
+    # 1.4: the captions box. Its spot (cap_x, cap_y) is the point of the box cap_anchor_x (left | center | right) and
+    # cap_anchor_y (bottom | top | middle) say: with the left edge on the spot the words always start at the same
+    # place. cap_fixed_w: always cap_width wide (else as wide as the words, up to cap_width); cap_fixed_h: always as
+    # tall as a page of cap_lines lines (else as tall as the words). cap_valign: where the words sit in a box taller
+    # than they are. cap_pad_x / cap_pad_y: the space inside the box at its sides / top and bottom (px).
+    "cap_anchor_x": "center", "cap_anchor_y": "bottom", "cap_fixed_w": False, "cap_fixed_h": False,
+    "cap_valign": "top", "cap_pad_x": 26, "cap_pad_y": 12,
 }
 _RANGES = {"cap_x": (0, 100), "cap_y": (0, 100), "cap_width": (200, 1920), "cap_size": (12, 160), "cap_lines": (1, 6),
            "cap_bg_opacity": (0, 1), "cap_speed": (4, 60), "cap_linger": (0, 20),
@@ -106,12 +117,14 @@ _RANGES = {"cap_x": (0, 100), "cap_y": (0, 100), "cap_width": (200, 1920), "cap_
            "now_bg_opacity": (0, 1), "now_timeout": (0, 7200),
            "q_x": (0, 100), "q_y": (0, 100), "q_size": (12, 160), "q_bg_opacity": (0, 1),
            "cap_line": (0.8, 2.5), "now_line": (0.8, 2.5),
-           "cap_spk_size": (30, 300), "now_label_size": (20, 300), "now_user_size": (20, 300), "now_label_spacing": (-0.1, 1)}
+           "cap_spk_size": (30, 300), "now_label_size": (20, 300), "now_user_size": (20, 300), "now_label_spacing": (-0.1, 1),
+           "cap_pad_x": (0, 200), "cap_pad_y": (0, 150)}
 for _p in ("cap", "now", "q"):
     _RANGES.update({f"{_p}_weight": (100, 900), f"{_p}_spacing": (-0.1, 1), f"{_p}_outline_width": (0.5, 12),
                     f"{_p}_radius": (0, 99)})
 _RANGES.update({k: (100, 900) for k in ("cap_spk_weight", "now_label_weight", "now_user_weight")})
-_CHOICES = {"cap_align": ALIGN, "now_align": ALIGN, "cap_reveal": REVEAL}
+_CHOICES = {"cap_align": ALIGN, "now_align": ALIGN, "cap_reveal": REVEAL,
+            "cap_anchor_x": ALIGN, "cap_anchor_y": UPDOWN, "cap_valign": VALIGN}
 _LENGTHS = {"css": 20000}
 _COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _FONT = re.compile(r"^[\w \-.']{0,80}$")
@@ -171,7 +184,8 @@ def load_config() -> dict:
 
 def _upgrade(raw: Any) -> Any:
     """Settings saved by 1.0 / 1.1 look the same in 1.2: the corners of the boxes went with the text size, and the
-    dark edge around the captions came with a shadow."""
+    dark edge around the captions came with a shadow. Up to 1.3 the space inside the captions box went with the
+    text size too (.6em at the sides, .28em above and below)."""
     if not isinstance(raw, dict) or not raw:
         return raw
     raw = dict(raw)
@@ -180,6 +194,9 @@ def _upgrade(raw: Any) -> Any:
             raw[f"{p}_radius"] = round(_num(raw[f"{p}_size"], 12, 160, DEFAULT_CONFIG[f"{p}_size"]) * part)
     if "cap_shadow" not in raw and _flag(raw.get("cap_outline")):
         raw["cap_shadow"] = True
+    if "cap_pad_x" not in raw and "cap_size" in raw:
+        size = _num(raw["cap_size"], 12, 160, DEFAULT_CONFIG["cap_size"])
+        raw["cap_pad_x"], raw["cap_pad_y"] = round(size * 0.6), round(size * 0.28)
     return raw
 
 
@@ -211,6 +228,7 @@ def list_fonts() -> list[dict]:
 # ones above. {scene name: {key: value}} in config/captions_scenes.json. An overlay shows the settings of the
 # scene that is live; one opened with ?scene=Name always shows that scene's.
 SCENE_KEYS = ("cap_on", "cap_x", "cap_y", "cap_width", "cap_size", "cap_lines",
+              "cap_anchor_x", "cap_anchor_y", "cap_fixed_w", "cap_fixed_h",
               "now_on", "now_x", "now_y", "now_width", "now_size", "now_lines",
               "q_on", "q_x", "q_y", "q_size")
 LIVE_SCENE = ""                                      # the scene that is live in OBS, as OBS Link last said

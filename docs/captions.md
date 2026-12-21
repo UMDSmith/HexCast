@@ -15,7 +15,7 @@ Contents: [Set it up](#set-it-up) · [Captions](#captions-1) · [The prompt that
 1. Open the **Captions** tab and copy the address under **OBS browser source** (`http://localhost:4747/captions/overlay`).
 2. In OBS add a **Browser** source with that address, 1920×1080, stretched over the whole canvas, above your avatar. Uncheck **Shutdown source when not visible**.
 3. Press the buttons at the top of the tab (**Show it**, **Put it up**, **+**) to see each part in OBS. The small box beside the caption is **who is talking**: put your AI's name there (or leave it empty). **Show it** sends that name, and the sample caption in the tab's picture shows it too.
-4. Under **Where they sit and how they look**, pick a part and drag in the picture to move it.
+4. Under **Where they sit and how they look**, pick a part and drag in the picture to move it. The captions are a box: drag the yellow squares on its edges to size it (see [The captions box](#the-captions-box)).
 
 Only the settings are kept. After a restart of Hexcast the screen is empty and the queue is 0 until the bot sends them again.
 
@@ -85,8 +85,21 @@ Each part has its own tab under **Where they sit and how they look**, with its s
   - The prompt, **Who asked**: the `user` name beside the heading, with its own font, size, weight and color.
   - The size of a heading is a percentage of the text it sits with, so it grows and shrinks with it.
 - **Edge and shadow**: an edge around the letters (any thickness and color) and a soft shadow under them, for text with little or no box behind it.
-- **Box**: color, how solid it is (0 = no box), round corners, and how wide the part may get.
-- **Timing**: lines at a time, reading speed and how the words come up (captions: all lines together, or one by one as they are said), when the prompt comes off by itself.
+- **Box**: color, how solid it is (0 = no box), round corners, and how wide the part may get. The captions box has more: see below.
+- **Timing**: reading speed and how the words come up (captions: all lines together, or one by one as they are said), when the prompt comes off by itself.
+
+### The captions box
+
+Out of the box the captions box is only as big as the words in it and hangs from its bottom middle, so it grows and shrinks around its spot from one page to the next. Under **Box** on the Captions tab:
+
+- **Always this wide** / **Always as tall as the lines at a time**: the box keeps one size, whatever is in it. **Width** and **Lines at a time** are that size (or the most it may get, with these off).
+- **Its spot (dot) is at its** left edge / middle / right edge, **and at its** bottom / middle / top: which point of the box sits where you click in the picture. Bottom: more lines grow upwards; top: downwards.
+- **The words sit at its** top / middle / bottom: in a box taller than its words.
+- **Space inside**: between the edge of the box and the words, at the sides and above and below (px).
+
+While the Captions tab is picked, the picture draws the box as big as it can get, in yellow, with a dot on its spot. Click or drag anywhere to move the spot; drag a square on a side to change the width (the other side stays where it is), on the top or bottom for the number of lines.
+
+**Left-aligned words that always start at the same place**, for example when they come up one by one: set **Lines are** (under Text) to left-aligned and tick **Always this wide**, or put the spot on the box's **left edge**. With neither, each page's box is only as wide as its words and centered on the spot, so where its first word starts moves from page to page.
 
 ### Fonts
 
@@ -103,7 +116,7 @@ Settings made with an older version look the same after the update.
 
 ## A place per OBS scene
 
-With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears above the picture under **Where they sit and how they look**. Pick a scene: where each part sits, its width, text size, number of lines and whether it is shown are then set for that scene only (a gameplay scene with the captions at the top, a chat scene with no queue counter). Colors, fonts and wording are the same in every scene. **Same as all scenes** drops a scene's own layout.
+With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears above the picture under **Where they sit and how they look**. Pick a scene: where each part sits, its width, text size, number of lines and whether it is shown (for the captions also which point of the box is on its spot, and whether it keeps one size) are then set for that scene only (a gameplay scene with the captions at the top, a chat scene with no queue counter). Colors, fonts and wording are the same in every scene. **Same as all scenes** drops a scene's own layout.
 
 The overlay follows OBS: when you switch scenes it moves within a second. Over the API, send `"scene"` with the settings:
 
@@ -146,7 +159,7 @@ curl "http://localhost:4747/captions/api/done?sub=1"
 
 The settings are kept in `config/captions.json`: `cap_*` (captions), `now_*` (the prompt), `q_*` (the queue), `follow_avatars`, `css`. `GET /captions/api/config` lists them with what they came as.
 
-The type of a part `P` (`cap`, `now`, `q`): `P_font`, `P_size` (px), `P_weight` (100 to 900), `P_italic`, `P_upper`, `P_spacing` (em), `P_color`, `P_outline` / `P_outline_width` / `P_outline_color`, `P_shadow`, `P_bg` / `P_bg_opacity` / `P_radius`; `cap_line`, `now_line` (line height), `cap_align`, `now_align` (`left`, `center`, `right`). The headings: `cap_spk_*` (who is talking; `cap_spk_above` puts it on its own line), `now_label_*` (the heading; `now_edge` is the colored edge), `now_user_*` (who asked), each with `_font`, `_size` (percent of the part's text), `_weight`, `_upper`; `cap_spk_color` and `now_user_color` are a color or empty (the color of the text they sit with). `cap_reveal` is `page` (all lines together) or `word` (one by one, as they are said); anything else counts as `page`. `cap_sample_speaker` is the name in the tab's try-it box and on the preview's sample. A `_font` is the name of an uploaded font, of a Google font, or of a font installed on the PC; empty is the usual one.
+The type of a part `P` (`cap`, `now`, `q`): `P_font`, `P_size` (px), `P_weight` (100 to 900), `P_italic`, `P_upper`, `P_spacing` (em), `P_color`, `P_outline` / `P_outline_width` / `P_outline_color`, `P_shadow`, `P_bg` / `P_bg_opacity` / `P_radius`; `cap_line`, `now_line` (line height), `cap_align`, `now_align` (`left`, `center`, `right`). The headings: `cap_spk_*` (who is talking; `cap_spk_above` puts it on its own line), `now_label_*` (the heading; `now_edge` is the colored edge), `now_user_*` (who asked), each with `_font`, `_size` (percent of the part's text), `_weight`, `_upper`; `cap_spk_color` and `now_user_color` are a color or empty (the color of the text they sit with). `cap_reveal` is `page` (all lines together) or `word` (one by one, as they are said); anything else counts as `page`. The captions box: `cap_fixed_w` (always `cap_width` wide), `cap_fixed_h` (always `cap_lines` lines tall), `cap_anchor_x` (`left`, `center`, `right`) and `cap_anchor_y` (`bottom`, `top`, `middle`): the point of the box on its spot; `cap_valign` (`top`, `middle`, `bottom`), `cap_pad_x` / `cap_pad_y` (px). `cap_sample_speaker` is the name in the tab's try-it box and on the preview's sample. A `_font` is the name of an uploaded font, of a Google font, or of a font installed on the PC; empty is the usual one.
 
 ```bash
 curl -X POST http://localhost:4747/captions/api/config -H "Content-Type: application/json" \
@@ -162,4 +175,5 @@ curl -X POST http://localhost:4747/captions/api/config -H "Content-Type: applica
 - **The prompt disappears in the middle of a long answer.** Raise **Take it off by itself after**, or set it to 0.
 - **The counter is never shown.** It is hidden at 0 unless **With none** has text.
 - **The font is right in the tab but not in OBS.** A Google font needs the internet on the PC that runs OBS; upload the font file instead. After uploading, refresh the browser source once if it still shows the old letters.
+- **Left-aligned captions do not start at the same place.** The box is only as wide as each page of words and centered on its spot. Tick **Always this wide** under **Box**, or put its spot on its left edge ([The captions box](#the-captions-box)).
 - **A weight does nothing.** The font does not come in that weight (many display fonts have one). It uses its nearest.

@@ -58,6 +58,12 @@
       repeating-linear-gradient(90deg,#0c0c11 0 39px,#141420 39px 40px),#0a0a0e;
     border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none}
   #pl-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none}
+  /* the captions box's edges, dragged to size it */
+  #pl-stage .hd{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;background:#ffd23f;border:2px solid #000;
+                border-radius:4px;display:none;z-index:2;touch-action:none}
+  #pl-stage .hd.on{display:block}
+  #pl-stage .hd[data-e=l],#pl-stage .hd[data-e=r]{cursor:ew-resize}
+  #pl-stage .hd[data-e=t],#pl-stage .hd[data-e=b]{cursor:ns-resize}
   .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
   .tabs button{background:#0d0d13;color:var(--dim);border:1px solid var(--line);border-radius:9px;padding:9px 16px;font:700 13px inherit;cursor:pointer}
   .tabs button.on{color:var(--ink);border-color:var(--accent);background:#14141f}
@@ -151,13 +157,15 @@
 
   <div class="card">
     <h2>Where they sit and how they look</h2>
-    <p class="hint">Pick a part, then click or drag in the picture to move it (it is marked in yellow). Below the picture are its text, its headings, the edge around the letters and its box. A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
+    <p class="hint">Pick a part, then click or drag in the picture to move it (it is marked in yellow). The captions are a box: the yellow dot is its spot, and the squares on its edges size it. Below the picture are its text, its headings, the edge around the letters and its box. A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
     <div class="tabs" id="tabs">
       <button data-part="cap" class="on">Captions</button><button data-part="now">The prompt</button><button data-part="queue">The queue</button>
     </div>
     <div id="scene-tabs" style="display:none"></div>
     <p class="hint" id="scene-note" hidden>These are the place, size and on/off of the parts while <b id="scene-name"></b> is live in OBS. Colors, fonts and wording are the same in every scene. <button class="sec sm" id="scene-reset">Same as all scenes</button></p>
-    <div id="pl-stage"><iframe id="pl-frame" title="Captions preview"></iframe></div>
+    <div id="pl-stage"><iframe id="pl-frame" title="Captions preview"></iframe>
+      <div class="hd" data-e="l" title="Drag: how wide the captions box is"></div><div class="hd" data-e="r" title="Drag: how wide the captions box is"></div>
+      <div class="hd" data-e="t" title="Drag: how many lines the captions box holds"></div><div class="hd" data-e="b" title="Drag: how many lines the captions box holds"></div></div>
     <div class="pane" id="pane-cap" style="margin-top:16px"></div>
     <div class="pane" id="pane-now" style="margin-top:16px" hidden></div>
     <div class="pane" id="pane-queue" style="margin-top:16px" hidden></div>
@@ -272,9 +280,21 @@ var SCHEMA = {
            .concat(heading('cap_spk', 'Same as the caption'),
                    [['cap_spk_color', 'Color', 'ocolor', 0, 0, 0, 'same as the caption'], ['cap_spk_upper', 'ALL CAPITALS', 'check']])},
         edges('cap'),
-        box('cap', [['cap_width', 'Widest', 'range', 300, 1900, 10, 'px']]),
-        {t: 'Timing', rows: [['cap_lines', 'Lines at a time', 'range', 1, 5, 1, ''],
-          ['cap_reveal', 'The words come up', 'select', 0, 0, 0, [['page', 'all lines together'], ['word', 'one by one, as they are said']],
+        {t: 'Box', note: 'The box the captions sit in. In the picture the yellow dot is its spot and the squares on its edges size it. For words that always start at the same place: left-aligned (under Text) in a box that is always this wide, or with its spot on its left edge.',
+         rows: [['cap_fixed_w', 'Always this wide', 'check', 0, 0, 0, '', 'Off: the box is only as wide as the words, up to the width below.'],
+                ['cap_fixed_h', 'Always as tall as the lines at a time', 'check', 0, 0, 0, '', 'Off: the box is only as tall as the words.'],
+                ['cap_width', 'Width', 'range', 200, 1920, 10, 'px', 'How wide the box is (or may get, when it is not always this wide).'],
+                ['cap_lines', 'Lines at a time', 'range', 1, 6, 1, '', 'How many lines of a caption are up at once; a longer one goes by a page at a time.'],
+                ['cap_anchor_x', 'Its spot (dot) is at its', 'select', 0, 0, 0, [['left', 'left edge'], ['center', 'middle'], ['right', 'right edge']],
+                 'Which point of the box sits where you click in the picture. Left edge: the box grows to the right from there.'],
+                ['cap_anchor_y', 'and at its', 'select', 0, 0, 0, [['bottom', 'bottom (it grows upwards)'], ['middle', 'middle'], ['top', 'top (it grows downwards)']]],
+                ['cap_valign', 'The words sit at its', 'select', 0, 0, 0, [['top', 'top'], ['middle', 'middle'], ['bottom', 'bottom']],
+                 'In a box that is taller than its words (always as tall as the lines at a time).'],
+                ['cap_pad_x', 'Space inside: sides', 'range', 0, 120, 1, 'px', 'Between the edge of the box and the words.'],
+                ['cap_pad_y', 'Space inside: top, bottom', 'range', 0, 80, 1, 'px'],
+                ['cap_bg', 'Color', 'color'], ['cap_bg_opacity', 'How solid', 'range', 0, 1, 0.02, 'x100', '0 = no box at all'],
+                ['cap_radius', 'Round corners', 'range', 0, 99, 1, 'px']]},
+        {t: 'Timing', rows: [['cap_reveal', 'The words come up', 'select', 0, 0, 0, [['page', 'all lines together'], ['word', 'one by one, as they are said']],
            'One by one: each word comes up when it is said, worked out from the length of the speech. It keeps step with the voice when the bot sends duration (or with an avatar).'],
           ['cap_speed', 'Reading speed', 'range', 6, 40, 1, ' letters/s', 'Used when the bot does not say how long the speech is. With the length (or from an avatar) the lines keep step with the audio.'],
           ['cap_linger', 'The last lines stay for', 'range', 0, 8, 0.1, ' s']]}],
@@ -623,6 +643,59 @@ function place(e){
 }
 stage.addEventListener('pointerdown', function(e){ stage.setPointerCapture(e.pointerId); place(e); });
 stage.addEventListener('pointermove', function(e){ if(e.buttons & 1) place(e); });
+
+/* ---- the captions box: the squares on its edges size it. The preview draws the box as big as it can get (#reach); a
+   side keeps the other side where it is (the spot moves with the box), top and bottom go by whole lines. */
+var HD = Array.prototype.slice.call(stage.querySelectorAll('.hd')), DRAG = null;
+var AXF = {left: 0, center: .5, right: 1}, AYF = {top: 0, middle: .5, bottom: 1};
+function reachRect(){
+  var el = null;
+  try{ el = frame.contentDocument && frame.contentDocument.getElementById('reach'); }catch(e){}
+  if(!el || !el.classList.contains('on')) return null;
+  var r = el.getBoundingClientRect();                         // (the frame fills the picture: its corner is the picture's)
+  return r.width ? r : null;
+}
+function handles(){
+  var r = PART === 'cap' && CFG ? reachRect() : null;
+  HD.forEach(function(h){
+    h.classList.toggle('on', !!r);
+    if(!r) return;
+    var e = h.dataset.e;
+    h.style.left = (e === 'l' ? r.left : e === 'r' ? r.right : (r.left + r.right) / 2) + 'px';
+    h.style.top = (e === 't' ? r.top : e === 'b' ? r.bottom : (r.top + r.bottom) / 2) + 'px';
+  });
+  requestAnimationFrame(handles);
+}
+requestAnimationFrame(handles);
+function pct(v){ return +Math.max(0, Math.min(100, v)).toFixed(2); }
+HD.forEach(function(h){
+  h.addEventListener('pointerdown', function(e){
+    e.stopPropagation(); e.preventDefault();
+    var r = reachRect(); if(!r || !CFG) return;
+    h.setPointerCapture(e.pointerId);
+    var st = stage.getBoundingClientRect(), W = stage.clientWidth;
+    DRAG = {e: h.dataset.e, l: r.left, r: r.right, t: r.top, b: r.bottom, n: CFG.cap_lines, s: W / 1920, W: W, H: stage.clientHeight,
+            ox: st.left + stage.clientLeft, oy: st.top + stage.clientTop, line: CFG.cap_size * (CFG.cap_line || 1.28) * W / 1920};
+  });
+  h.addEventListener('pointermove', function(e){
+    e.stopPropagation();
+    var d = DRAG; if(!d || !(e.buttons & 1)) return;
+    var x = e.clientX - d.ox, y = e.clientY - d.oy;
+    if(d.e === 'l' || d.e === 'r'){
+      var w = Math.round(Math.max(200, Math.min(1920, (d.e === 'r' ? x - d.l : d.r - x) / d.s)) / 10) * 10;
+      var left = d.e === 'r' ? d.l : d.r - w * d.s;
+      save('cap_width', w); save('cap_x', pct((left + AXF[CFG.cap_anchor_x] * w * d.s) / d.W * 100));
+    } else {
+      var h0 = d.b - d.t, want = d.e === 't' ? d.b - y : y - d.t;
+      var n = Math.max(1, Math.min(6, Math.round(d.n + (want - h0) / d.line))), nh = h0 + (n - d.n) * d.line;
+      if(n === CFG.cap_lines) return;
+      save('cap_lines', n); save('cap_y', pct(((d.e === 't' ? d.b - nh : d.t) + AYF[CFG.cap_anchor_y] * nh) / d.H * 100));
+    }
+    showConfig();
+  });
+  h.addEventListener('pointerup', function(e){ e.stopPropagation(); DRAG = null; });
+  h.addEventListener('lostpointercapture', function(){ DRAG = null; });
+});
 
 $('u-overlay').textContent = $('u-overlay').href = ORIGIN + '/captions/overlay';
 $('copy-overlay').onclick = function(){ copyText(ORIGIN + '/captions/overlay'); };

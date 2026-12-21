@@ -2,7 +2,7 @@
  * node, on a pretend page (the elements it uses, a socket the test speaks through, a clock moved by hand), and
  * reports what the captions box holds and which of its words are up, when.
  *   node captions_overlay_harness.js <captions_overlay.html>   (stdin: the settings, as the server sends them)
- * A pretend box is one line (50 px) per 20 letters of its text, so a long caption makes pages. */
+ * A pretend box is one line (50 px) per 20 letters of its text (with what is in it), so a long caption makes pages. */
 'use strict';
 const fs = require('fs'), vm = require('vm');
 const html = fs.readFileSync(process.argv[2], 'utf8');
@@ -23,9 +23,12 @@ class El {
     });
   }
   get innerHTML() { return this.html; }
-  get offsetHeight() { return 50 * Math.max(1, Math.ceil(this.html.replace(/<[^>]*>/g, '').length / 20)); }
+  get offsetHeight() {
+    const all = this.html + Object.values(this.subs).map(s => s.html).join('');
+    return 50 * Math.max(1, Math.ceil(all.replace(/<[^>]*>/g, '').length / 20));
+  }
   querySelector(sel) { return this.subs[sel] || (this.subs[sel] = new El()); }
-  querySelectorAll(sel) { return sel === '.w' ? this.words : []; }
+  querySelectorAll(sel) { return sel === '.w' ? this.words.concat(...Object.values(this.subs).map(s => s.words)) : []; }
   appendChild() {}
 }
 
@@ -59,9 +62,11 @@ function page(search) {
       }
       clock = end;
     },
-    html: () => els.cap.html,
-    on: () => els.cap.words.map(w => (w.classList.contains('on') ? 1 : 0)),
-    text: () => els.cap.words.map(w => w.textContent).join(' '),
+    html: () => els.cap.querySelector('.in').html,
+    on: () => els.cap.querySelectorAll('.w').map(w => (w.classList.contains('on') ? 1 : 0)),
+    text: () => els.cap.querySelectorAll('.w').map(w => w.textContent).join(' '),
+    box: () => ({ css: els.cap.style.cssText, minHeight: els.cap.style.minHeight, gen: els.gen.textContent,
+                  reach: els.reach.classList.contains('on') ? els.reach.style.cssText : '' }),
   };
 }
 
@@ -115,4 +120,21 @@ for (const [key, name] of [['sample', 'Hex'], ['sampleNone', '']]) {
   p.send({ type: 'config', config: { ...CFG, cap_sample_speaker: name } });
   out[key] = p.html();
 }
+// the captions box: always this wide, always this tall, the point of it on its spot, the space inside
+const box = { ...CFG, cap_fixed_w: true, cap_fixed_h: true, cap_anchor_x: 'left', cap_anchor_y: 'top', cap_valign: 'bottom',
+              cap_pad_x: 30, cap_pad_y: 9, cap_width: 900, cap_lines: 3 };
+p = page();
+p.send({ type: 'config', config: box });
+p.send({ type: 'caption', id: 'c6', text: 'hi', speaker: '', color: '', duration: 1, add: false });
+out.box = { fixed: p.box() };
+p.send({ type: 'config', config: CFG });
+out.box.fit = p.box();
+p.send({ type: 'config', config: { ...box, cap_anchor_x: 'sideways', cap_anchor_y: 1, cap_valign: '' } });
+out.box.odd = p.box();
+p = page('?preview=1&pick=cap');                                                 // the tab, placing the captions
+p.send({ type: 'config', config: box });
+out.box.preview = p.box();
+p = page('?preview=1&pick=now');
+p.send({ type: 'config', config: box });
+out.box.previewOther = p.box();
 console.log(JSON.stringify(out));
