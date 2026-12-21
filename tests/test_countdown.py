@@ -198,3 +198,27 @@ def test_the_soundboard_answer_is_read(world, cd, monkeypatch):
     cd._APP = world.app
     assert asyncio.run(cd._fire_media_clip("video", "no such clip")) == (False, None)
     assert asyncio.run(cd._fire_media_clip("video", "")) == (False, None)
+
+
+def test_an_end_at_zero_cue_hides_the_numbers_until_zero(cd, played):
+    """The usual case: a clip set to End at 0 s left starts its length before zero and hides the timer until zero."""
+    async def main():
+        cd.CONFIG["media_cues"] = [cd._norm_cue({"kind": "audio", "name": "intro", "anchor": "end", "offset": 0, "hide": True})]
+        played["length"] = 0.3                                                      # /index: a 0.3 s clip
+        cd.TIMER.update(running=True, ends_at=__import__("time").time() + 0.5)      # 0.5 s left: it starts in 0.2 s
+        await cd._schedule_media_cues(reset_fired=True)
+        await asyncio.sleep(0.1)
+        assert not cd.cue_hidden()
+        await asyncio.sleep(0.2)
+        assert cd.cue_hidden() and played["played"] == [("audio", "intro")]
+        await asyncio.sleep(0.35)                                                   # zero: the clip is over
+        assert not cd.cue_hidden()
+
+    old = cd.CONFIG.get("media_cues")
+    cd.MEDIA_FIRED.clear()
+    try:
+        asyncio.run(main())
+    finally:
+        cd.CONFIG["media_cues"] = old
+        cd.TIMER.update(running=False, ends_at=None)
+    assert played["sent"] == [True, False]
