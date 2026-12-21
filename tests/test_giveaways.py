@@ -1,7 +1,8 @@
-"""Giveaways: prizes, who can win (everyone in chat, followers for long enough, subscribers - any ticked group, every
-eligible viewer with the same chance), the exclusions, the show (draw -> reveal -> away), rerolls and codes, the API
-and the sockets - on the shared Twitch connection, without the Twitch plugin. Nothing talks to Twitch: who is in
-chat, the follower and subscriber checks and posting in chat are replaced."""
+"""Giveaways: prizes (with rules of their own), who can win (everyone in chat, or who typed the entry word while
+entries were open; followers for long enough, subscribers - any ticked group, every eligible viewer with the same
+chance), the exclusions, the show (entries -> draw -> reveal -> away), rerolls and codes, the API and the sockets - on
+the shared Twitch connection, without the Twitch plugin. Nothing talks to Twitch: who is in chat, the chat lines, the
+follower and subscriber checks and posting in chat are replaced."""
 
 import asyncio
 import collections
@@ -21,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "catalog" / "giveaways" / "static"
 SCOPES = ["user:read:chat", "user:write:chat", "moderator:read:chatters", "moderator:read:followers",
           "channel:read:subscriptions"]
-CONFIGS = ("giveaways.json", "twitch_core.json", "twitch_secrets.json")
+CONFIGS = ("giveaways.json", "giveaways_entries.json", "twitch_core.json", "twitch_secrets.json")
 NOW = time.time()
 DAY = 86400
 
@@ -44,6 +45,7 @@ class Twitch:
         self.follows = {"2": NOW - 30 * DAY, "3": NOW - 2 * 3600, "6": NOW - 400 * DAY}     # alice 30 days, bob 2 hours, dave
         self.subs = {"4": "1000"}                                                         # carol
         self.sent = []
+        self.at = []                                                                      # when each line was posted
         self.follow_checks = 0
 
 
@@ -65,6 +67,7 @@ def tw(world, monkeypatch):
 
     async def send_chat(text, channel=""):
         t.sent.append((text, channel))
+        t.at.append(time.time())
         return {"ok": True}
 
     async def nothing():
@@ -210,6 +213,8 @@ def test_a_draw_reveals_records_announces_and_hands_out_a_code(world, tw):
         event = next(m for m in iter(panel.receive_json, None) if m.get("type") == "event")
         assert event["event"] == "winner" and event["winner"]["login"] == winner
         wait_for(lambda: tw.sent)
+        shown = c.get("/giveaways/api/status").json()["show"]
+        assert shown["entry"] == gw.CONFIG["history"][0]["id"] and "AAA" not in str(shown)   # the tab finds the code by it
     entry = gw.CONFIG["history"][0]
     assert entry["winner"]["login"] == winner and entry["code"] == "AAA" and entry["prize"] == "Steam key: Hades"
     assert gw.CONFIG["prizes"][0]["quantity"] == 1 and gw.CONFIG["prizes"][0]["codes"] == ["BBB"]
@@ -319,7 +324,12 @@ def test_status_says_why_a_draw_cannot_work(world, tw):
     c = TestClient(world.app)
     assert c.get("/giveaways/api/status").json()["problem"] == ""
     gw.tc.SECRETS.accounts["1"].rec["scopes"] = ["user:read:chat"]                          # signed in before Giveaways
+    gw.CONFIG["draw_from"] = "chat"                                                         # a draw from who is in chat
     assert "moderator:read:chatters" in c.get("/giveaways/api/status").json()["problem"]
+    gw.CONFIG["draw_from"] = "entries"                      # who types the word is seen without it; saying how is not
+    assert "user:write:chat" in c.get("/giveaways/api/status").json()["problem"]
+    gw.CONFIG.update(enter_posts=0, enter_closed="")
+    assert c.get("/giveaways/api/status").json()["problem"] == ""
 
 
 def test_the_socket_draws_for_a_bot(world, tw):
@@ -437,3 +447,257 @@ def test_a_place_per_obs_scene(world, tw):
     finally:
         gv.SCENES, gv.LIVE_SCENE = {}, ""
         gv.SCENES_PATH.unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------- entries: who types the word is in
+
+def chat(c, gw, login, text, channel="hexacore_ai"):
+    """A chat line, through the Twitch connection's own hook (in the app's event loop)."""
+    msg = {"type": "chat", "channel": channel, "text": text,
+           "user": {"id": f"u-{login}", "login": login, "name": login.title()}}
+    c.portal.call(gw.tc._emit, gw.tc.HOOKS.chat, msg, gw.tc.ChannelRT(channel))
+
+
+def events(ws, until):
+    """The panel socket's events, up to and with the one named `until`."""
+    out = []
+    for m in iter(ws.receive_json, None):
+        if m.get("type") == "event":
+            out.append(m)
+            if m["event"] == until:
+                return out
+
+
+def test_a_prize_has_rules_of_its_own_and_the_entry_settings_are_checked(world, tw):
+    gw = tw.gw
+    p = gw.clean_prize({"name": "GPU", "rules": "  Lower 48 US\n   only. ", "quantity": 1})
+    assert p["rules"] == "Lower 48 US only." and gw.public_prize(p)["rules"] == "Lower 48 US only."
+    assert len(gw.clean_prize({"rules": "x" * 999})["rules"]) == 300
+    assert gw.DEFAULT_CONFIG["draw_from"] == "entries" and gw.DEFAULT_CONFIG["enter_word"] == "!enter"
+    c = TestClient(world.app)
+    cfg = c.post("/giveaways/api/config", json={"enter_word": " !Ticket ", "enter_seconds": 30, "enter_posts": "2",
+                                                "draw_from": "chat"}).json()["config"]
+    assert (cfg["enter_word"], cfg["enter_seconds"], cfg["enter_posts"], cfg["draw_from"]) == ("!Ticket", 30, 2, "chat")
+    for bad in ({"enter_word": "two words"}, {"enter_word": ""}, {"enter_seconds": 5}, {"enter_posts": 6},
+                {"draw_from": "raffle"}):
+        assert c.post("/giveaways/api/config", json=bad).status_code == 400, bad
+
+
+def test_how_to_enter_is_said_spread_out_to_a_last_call(tw):
+    gw = tw.gw
+    assert gw.post_times(60, 3) == [0, 25, 50]                      # as entries open, halfway-ish, 10 seconds left
+    assert gw.post_times(30, 3) == [0, 10, 20]
+    assert gw.post_times(120, 5) == [0, 27.5, 55, 82.5, 110]
+    assert gw.post_times(60, 1) == [0] and gw.post_times(60, 0) == []
+
+
+def test_entries_take_who_types_the_word_once_and_the_draw_is_from_them_only(world, tw):
+    gw = tw.gw
+    p = prize(gw, rules="Lower 48 US only.")
+    gw.CONFIG["message"] = "GG @{winner}: {prize}. {rules}"
+    with TestClient(world.app) as c, c.websocket_connect("/giveaways/ws/overlay") as ov, \
+            c.websocket_connect("/giveaways/ws") as panel:
+        ov.receive_json(), panel.receive_json(), panel.receive_json()
+        r = c.post("/giveaways/api/open", json={"prize": p["id"]})
+        assert r.status_code == 200 and r.json()["entries"]["count"] == 0
+        show = ov.receive_json()["show"]
+        assert (show["state"], show["word"], show["seconds"], show["count"], show["closed"]) == ("entries", "!enter", 60, 0, False)
+        assert show["prize"]["rules"] == "Lower 48 US only." and "AAA" not in str(show)
+        wait_for(lambda: tw.sent)                                       # how to enter, as entries open
+        assert tw.sent == [("Giveaway: Steam key: Hades! Type !enter in chat to enter - 60 seconds left. Lower 48 US only.",
+                            "hexacore_ai")]
+        for login, text, channel in (("alice", "!enter", "hexacore_ai"), ("alice", "!ENTER please", "hexacore_ai"),  # once
+                                     ("bob", "hi", "hexacore_ai"), ("dave", "!enterx", "hexacore_ai"),     # not the word
+                                     ("carol", "!enter", "hexacore_ai_beta"),                            # another channel
+                                     ("nightbot", "!enter", "hexacore_ai"), ("hexacore_ai", "!enter", "hexacore_ai"),
+                                     ("eve", "  !Enter", "hexacore_ai")):          # not in Twitch's chatters list: in
+            chat(c, gw, login, text, channel)
+        e = c.get("/giveaways/api/entries").json()
+        assert e["open"] and e["count"] == 2 and e["latest"] == ["Eve", "Alice"] and e["word"] == "!enter"
+        assert next(m for m in iter(ov.receive_json, None) if m["show"].get("count") == 2)["show"]["state"] == "entries"
+        assert c.post("/giveaways/api/close").json() == {"ok": True, "entries": 2}
+        seen = events(panel, "winner")
+        wait_for(lambda: len(tw.sent) == 3)
+    assert [m["event"] for m in seen] == ["entries_open", "entries_closed", "winner"]
+    entry = gw.CONFIG["history"][0]
+    assert entry["winner"]["login"] in {"alice", "eve"} and entry["code"] == "AAA"
+    assert (entry["how"], entry["entries"], entry["pool"]) == ("entries", 2, 2)       # not the 4 in chat
+    assert gw.CONFIG["prizes"][0]["quantity"] == 1 and gw.ROUND is None
+    assert set(tw.sent[1:]) == {("Entries are closed: 2 entered. Good luck!", "hexacore_ai"),
+                                (f"GG @{entry['winner']['name']}: Steam key: Hades. Lower 48 US only.", "hexacore_ai")}
+
+
+def test_entries_close_by_themselves_with_the_last_call_on_time(world, tw, monkeypatch):
+    gw = tw.gw
+    p = prize(gw)
+    monkeypatch.setitem(gw.NUMBERS, "enter_seconds", (1, 600))
+    gw.CONFIG.update(enter_posts=3, enter_message="{word}: {left} left", enter_closed="")
+    with TestClient(world.app) as c:
+        t0 = time.time()
+        assert c.post("/giveaways/api/open", json={"prize": p["id"], "seconds": 3}).status_code == 200
+        chat(c, gw, "bob", "!enter")
+        wait_for(lambda: gw.CONFIG["history"], timeout=8)
+        took = time.time() - t0
+        wait_for(lambda: len(tw.sent) == 4)
+    assert 2.9 <= took < 4.5
+    assert [t for t, _ in tw.sent[:3]] == ["!enter: 3 seconds left", "!enter: 2 seconds left", "!enter: 1 second left"]
+    gaps = [round(a - tw.at[0], 1) for a in tw.at[1:3]]
+    assert 0.8 <= gaps[0] <= 1.4 and 1.8 <= gaps[1] <= 2.4, gaps
+    assert gw.CONFIG["history"][0]["winner"]["login"] == "bob"           # (and no closing line: it was left empty)
+
+
+def test_nobody_entered_puts_the_prize_back_up(world, tw):
+    gw = tw.gw
+    p = prize(gw)
+    with TestClient(world.app) as c, c.websocket_connect("/giveaways/ws") as panel:
+        panel.receive_json(), panel.receive_json()
+        c.post("/giveaways/api/open", json={"prize": p["id"]})
+        c.post("/giveaways/api/close")
+        failed = events(panel, "entries_failed")[-1]
+        wait_for(lambda: gw.ROUND is None)
+    assert failed["error"] == "nobody entered" and failed["entries"] == 0
+    assert gw.SHOW["state"] == "showing" and gw.SHOW["prize"]["id"] == p["id"]
+    assert gw.CONFIG["history"] == [] and gw.CONFIG["prizes"][0]["quantity"] == 2
+    assert len(tw.sent) == 1                                            # the how-to line; no "closed: 0 entered"
+
+
+def test_while_entries_are_open_nothing_else_starts_and_cancel_means_nobody_wins(world, tw):
+    gw = tw.gw
+    p = prize(gw)
+    empty = prize(gw, name="Hoodie", quantity=0)
+    with TestClient(world.app) as c:
+        assert "no Hoodie left" in c.post("/giveaways/api/open", json={"prize": empty["id"]}).json()["error"]
+        assert c.post("/giveaways/api/open", json={"prize": p["id"]}).status_code == 200
+        for path, body in (("open", {"prize": p["id"]}), ("draw", {"prize": p["id"]}), ("show", {"prize": p["id"]}),
+                           ("hide", None), ("test", {"where": "stream"}), ("reroll", None)):
+            r = c.post(f"/giveaways/api/{path}", json=body)
+            assert r.status_code in (409, 400) and "entries are open" in r.json()["error"] or path == "reroll", (path, r.json())
+        assert c.post("/giveaways/api/test", json={"where": "preview"}).status_code == 200   # the tab's own preview
+        chat(c, gw, "alice", "!enter")
+        assert c.post("/giveaways/api/cancel").json() == {"ok": True}
+        assert gw.SHOW == {"state": "idle"} and gw.ROUND is None
+        chat(c, gw, "bob", "!enter")                                    # too late: nothing is open
+        assert c.post("/giveaways/api/close").json()["error"] == "no entries are open"
+        assert c.post("/giveaways/api/enter", json={"login": "bob"}).json()["error"] == "no entries are open"
+    assert gw.CONFIG["history"] == [] and gw.CONFIG["prizes"][0]["quantity"] == 2
+
+
+def test_a_reroll_draws_again_from_the_same_entrants(world, tw):
+    gw = tw.gw
+    p = prize(gw, quantity=1, codes=[])
+    with TestClient(world.app) as c:
+        c.post("/giveaways/api/open", json={"prize": p["id"]})
+        chat(c, gw, "alice", "!enter")
+        chat(c, gw, "eve", "!enter")
+        c.post("/giveaways/api/close")
+        wait_for(lambda: gw.CONFIG["history"])
+        first = gw.CONFIG["history"][0]["winner"]["login"]
+        r = c.post("/giveaways/api/reroll")
+        assert r.status_code == 200
+        d = r.json()["draw"]
+        wait_for(lambda: len(gw.CONFIG["history"]) == 2)
+        assert {first, d["winner"]["login"]} == {"alice", "eve"}             # never someone who only sat in chat
+        assert (d["entries"], d["pool"]) == (2, 1) and "entrants" not in d and "entrants" not in str(gw.status())
+        kept = gw.load_entrants()                                            # (kept on disk: a restart keeps them)
+        assert [sorted(u["login"] for u in kept[h["id"]]) for h in gw.CONFIG["history"]] == [["alice", "eve"]] * 2
+        c.post("/giveaways/api/history/clear")
+    assert gw.ENTRANTS == {} and not gw.ENTRANTS_PATH.exists()
+
+
+def test_a_bot_enters_people_and_reads_the_entries(world, tw, monkeypatch):
+    gw = tw.gw
+    p = prize(gw)
+    looked = []
+
+    async def lookup_user(login, acct):
+        looked.append(login)
+        return {"id": "77", "login": login} if login == "zed" else None
+
+    monkeypatch.setattr(gw.tc, "lookup_user", lookup_user)
+    with TestClient(world.app) as c, c.websocket_connect("/giveaways/ws") as ws:
+        assert {"open", "close", "enter", "entries"} <= set(ws.receive_json()["commands"])
+        ws.receive_json()
+        assert c.get("/giveaways/api/entries").json() == {"ok": True, "open": False}
+        c.post("/giveaways/api/open", json={"prize": p["id"], "eligible": {"everyone": False, "followers": True}})
+        r = c.post("/giveaways/api/enter", json={"login": "@Zed", "name": "Zed"}).json()
+        assert r == {"ok": True, "entered": True, "why": "", "count": 1} and looked == ["zed"]   # followers need the id
+        assert c.post("/giveaways/api/enter", json={"login": "nobody_here"}).json()["error"] == "Twitch has no user 'nobody_here'"
+        r = c.post("/giveaways/api/enter", json={"login": "zed", "id": "77"}).json()
+        assert r["entered"] is False and r["why"] == "zed is in already"
+        assert "never wins" in c.post("/giveaways/api/enter", json={"login": "nightbot", "id": "5"}).json()["why"]
+        ws.send_json({"cmd": "entries", "rid": 3})
+        got = next(m for m in iter(ws.receive_json, None) if m.get("type") == "result" and m.get("rid") == 3)
+        assert got["ok"] and got["count"] == 1 and got["latest"] == ["Zed"] and got["left"] > 50
+        assert gw.ROUND["entrants"]["zed"]["id"] == "77"
+        c.post("/giveaways/api/cancel")
+
+
+def test_a_test_with_entries_plays_them_first_and_in_the_preview_only(world, tw, monkeypatch):
+    gw = tw.gw
+    monkeypatch.setattr(gw, "TEST_ENTRY_SECONDS", 1)
+    prize(gw)
+    with TestClient(world.app) as c, c.websocket_connect("/giveaways/ws/overlay") as obs, \
+            c.websocket_connect("/giveaways/ws/overlay?preview=1") as pv:
+        obs.receive_json(), pv.receive_json()
+        r = c.post("/giveaways/api/test", json={"where": "preview", "entries": True}).json()
+        assert r["draw"]["state"] == "entries" and r["draw"]["test"] is True
+        seen = []
+        for m in iter(pv.receive_json, None):
+            assert m["preview_only"] is True
+            seen.append(m["show"])
+            if m["show"]["state"] == "drawing":
+                break
+        assert seen[0]["state"] == "entries" and seen[0]["count"] == 0 and seen[0]["word"] == "!enter"
+        assert [s["closed"] for s in seen[:-1]][-1] is True and seen[-1]["test"] is True
+        assert gw.SHOW == {"state": "idle"}                                  # the stream's overlay never saw it
+        c.post("/giveaways/api/show", json={"prize": gw.CONFIG["prizes"][0]["id"]})
+        assert obs.receive_json()["show"]["state"] == "showing"              # (the first thing OBS got)
+        assert c.post("/giveaways/api/test", json={"where": "stream", "entries": True}).status_code == 200
+        assert gw.SHOW["state"] == "entries" and gw.SHOW["test"] is True and gw.ROUND is None
+        assert c.post("/giveaways/api/cancel").json() == {"ok": True}
+    assert gw.CONFIG["history"] == [] and tw.sent == []
+
+
+def test_the_overlay_shows_the_word_the_time_and_who_is_in():
+    """The overlay's entries card in node: the word, the count, then closed; a prize's rules as small print."""
+    out = subprocess.run([_node(), "-e", r"""
+      const fs = require('fs'), vm = require('vm');
+      const html = fs.readFileSync(%s, 'utf8');
+      const js = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n');
+      const els = {};
+      const el = (id) => els[id] || (els[id] = { id, style: { setProperty(){}, }, classList: { add(){}, remove(){}, toggle(){} },
+        setAttribute(k, v){ this[k] = v; }, getAttribute(k){ return this[k]; }, innerHTML: '', textContent: '', className: '',
+        children: [], getContext(){ return { clearRect(){}, save(){}, restore(){}, translate(){}, rotate(){}, fillRect(){} }; },
+        getBoundingClientRect(){ return { left: 0, top: 0, width: 100, height: 100 }; } });
+      let frame = null;
+      const sb = { document: { getElementById: el }, window: { innerWidth: 1920, innerHeight: 1080, addEventListener(){} },
+        location: { search: '', protocol: 'http:', host: 'h', origin: 'http://h' }, performance: { now: () => 0 },
+        requestAnimationFrame(fn){ frame = fn; return 1; }, cancelAnimationFrame(){}, setTimeout(){ return 1; }, clearTimeout(){},
+        WebSocket: function(){ }, Math, JSON, String, encodeURIComponent, parseInt, console };
+      sb.addEventListener = () => {};
+      vm.createContext(sb);
+      vm.runInContext(js.replace("window.addEventListener('message'", "(()=>{})('message'"), sb);
+      const out = {};
+      const show = { state: 'entries', id: 'r1', word: '!enter', seconds: 60, elapsed: 15, count: 0, closed: false,
+                     prize: { name: 'GPU', description: 'A card', rules: 'Lower 48 <US> only' } };
+      sb.play(show, false);
+      frame(0);
+      out.open = { cls: els['card'].className, word: els['word'].textContent, a: els['call-a'].textContent,
+                   foot: els['foot'].textContent, num: String(els['enum'].textContent), rules: els['rules'].innerHTML };
+      sb.play(Object.assign({}, show, { count: 3 }), false);
+      out.three = els['foot'].textContent;
+      sb.play(Object.assign({}, show, { count: 3, closed: true }), false);
+      frame(1000);
+      out.closed = { cls: els['card'].className, a: els['call-a'].textContent, num: String(els['enum'].textContent), foot: els['foot'].textContent };
+      sb.play({ state: 'showing', id: 's1', prize: { name: 'Mug' } }, false);
+      out.norules = els['rules'].innerHTML;
+      console.log(JSON.stringify(out));
+    """ % repr(str(STATIC / "giveaways_overlay.html"))], capture_output=True, encoding="utf-8", timeout=60)
+    assert out.returncode == 0, out.stderr
+    import json
+    r = json.loads(out.stdout)
+    assert r["open"] == {"cls": "on entries", "word": "!enter", "a": "Type", "foot": "Be the first to enter!", "num": "45",
+                         "rules": "<b>Rules</b>Lower 48 &lt;US&gt; only"}
+    assert r["three"] == "3 entered"
+    assert r["closed"] == {"cls": "on entries closed", "a": "Entries are closed", "num": "0", "foot": "3 entered"}
+    assert r["norules"] == ""

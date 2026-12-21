@@ -115,16 +115,35 @@
 
     <div class="card">
       <h2>Prizes</h2>
-      <p class="hint">What you give away: a picture, a name and a description show on the overlay. <b>How many</b> goes down by one with every winner. Keys or codes stay private - one goes to each winner, shown to you in the winners list to send them.</p>
+      <p class="hint">What you give away: a picture, a name, a description and its rules (who may enter - "lower 48 US only" for something you ship) show on the overlay; the rules also go in the chat messages as <code>{rules}</code>. Hexcast cannot check them: if a winner does not meet them, <b>Reroll</b>. <b>How many</b> goes down by one with every winner - each one is its own draw. Keys or codes stay private - one goes to each winner, shown to you in the winners list to send them.</p>
       <div id="prizes"></div>
       <div class="row" style="margin-top:4px"><button class="sec" id="add-prize">+ Add a prize</button></div>
     </div>
 
     <div class="card">
       <h2>Who can win</h2>
-      <p class="hint">The winner comes from Twitch's list of who is connected to your chat right now - lurkers too, but not people watching with chat closed, and it can lag a minute or two. Every viewer who qualifies has the same chance. Tick the groups that may win (any of them counts):</p>
+      <div class="grid" style="grid-template-columns:minmax(0,1fr);margin:10px 0 4px">
+        <label class="f">Who is in the draw<select data-k="draw_from">
+          <option value="entries">those who type a word in chat while entries are open</option>
+          <option value="chat">everyone in chat right now - nobody types anything</option></select></label>
+      </div>
+      <div id="entries-set">
+        <p class="hint" style="margin:8px 0 12px"><b>Open entries</b> puts the prize on the overlay with the word to type and a countdown, and says it in chat. Everyone who types the word in time is in - once, however often they type it. When the time is up the draw starts by itself, from them only. Every copy of a prize gets its own round.</p>
+        <div class="grid">
+          <label class="f">The word they type<input data-k="enter_word" maxlength="30" placeholder="!enter"></label>
+          <label class="f">Entries stay open (seconds)<input type="number" data-k="enter_seconds" min="10" max="600"></label>
+          <label class="f">Say how to enter in chat<select data-k="enter_posts" data-num="1">
+            <option value="0">never</option><option value="1">once, as entries open</option><option value="2">2 times</option>
+            <option value="3">3 times</option><option value="4">4 times</option><option value="5">5 times</option></select></label>
+        </div>
+        <label class="f" style="margin-top:12px">How to enter (chat message)<input data-k="enter_message" maxlength="500"></label>
+        <label class="f" style="margin-top:12px">When entries close (chat message - empty: say nothing)<input data-k="enter_closed" maxlength="500"></label>
+        <p class="hint" style="margin:10px 0 16px"><code>{prize}</code> <code>{word}</code> <code>{left}</code> (the time left: "25 seconds") <code>{rules}</code> (the prize's rules) <code>{channel}</code>, and <code>{entries}</code> (how many are in) when they close, are filled in. Said more than once, the message is spread out: as entries open, then on to a last call about 10 seconds before they close. Entries still count for <b>After (seconds)</b> under The draw once the time is up - your stream delay - so what viewers typed while they saw time left counts.</p>
+      </div>
+      <p class="hint" id="chat-hint">The winner comes from Twitch's list of who is connected to your chat right now - lurkers too, but not people watching with chat closed, and it can lag a minute or two.</p>
+      <p class="hint">Every viewer who qualifies has the same chance. Tick the groups that may win (any of them counts):</p>
       <div class="groups">
-        <div class="grp"><label class="sw"><input type="checkbox" data-k="eligible.everyone"> <b>Everyone in chat</b></label></div>
+        <div class="grp"><label class="sw"><input type="checkbox" data-k="eligible.everyone"> <b id="everyone-label">Everyone in chat</b></label></div>
         <div class="grp" data-g="followers"><label class="sw"><input type="checkbox" data-k="eligible.followers"> <b>Followers</b></label>
           <span class="follow-for">who followed at least
             <input type="number" id="follow-n" min="0" step="1"> <select id="follow-unit">
@@ -154,7 +173,7 @@
         <label class="f">Chat message<input data-k="message" maxlength="500"></label>
         <label class="f">After (seconds - about your stream delay)<input type="number" data-k="announce_delay" min="0" max="60"></label>
       </div>
-      <p class="hint" style="margin:10px 0 0"><code>{winner}</code> <code>{login}</code> <code>{prize}</code> <code>{channel}</code> are filled in. The message waits that long after the reveal on the overlay, so chat does not spoil it for viewers watching a few seconds behind.</p>
+      <p class="hint" style="margin:10px 0 0"><code>{winner}</code> <code>{login}</code> <code>{prize}</code> <code>{rules}</code> <code>{channel}</code> are filled in. The message waits that long after the reveal on the overlay, so chat does not spoil it for viewers watching a few seconds behind.</p>
     </div>
 
     <div class="card">
@@ -221,7 +240,7 @@
         <button class="sec" id="test-preview">Test in the preview</button>
         <button class="sec" id="test-stream">Test on stream</button>
       </div>
-      <p class="hint" style="margin:10px 0 0">A test plays the whole show with made-up names: nothing is drawn, recorded or posted in chat.</p>
+      <p class="hint" style="margin:10px 0 0">A test plays the whole show with made-up names (with entries: a few seconds of them coming in first): nothing is drawn, recorded or posted in chat.</p>
     </div>
   </aside>
 </div>
@@ -290,13 +309,23 @@ function fillFields(){
   $('follow-unit').value = String(unit); $('follow-n').value = s ? s / unit : 0;
   paintGroups();
   fillChannels();
+  paintMode();
+}
+function byEntries(){ return DRAFT ? DRAFT.draw_from === 'entries' : true; }
+function paintMode(){
+  $('entries-set').hidden = !byEntries();
+  $('chat-hint').hidden = byEntries();
+  $('everyone-label').textContent = byEntries() ? 'Everyone who enters' : 'Everyone in chat';
+  if(!STATUS) $('draw').textContent = byEntries() ? 'Open entries' : 'Draw a winner';
+  paintNow();
 }
 function readField(el){
   var k = el.dataset.k, v;
   if(el.type === 'checkbox') v = el.checked;
-  else if(el.type === 'number') v = el.value === '' ? 0 : +el.value;
+  else if(el.type === 'number' || el.dataset.num) v = el.value === '' ? 0 : +el.value;
   else v = el.value;
   setPath(DRAFT, k, v);
+  if(k === 'draw_from'){ paintMode(); renderPrizes(); }
   if(k.indexOf('look.') === 0) pushLook();
   if(k.indexOf('eligible.') === 0) paintGroups();
 }
@@ -352,11 +381,12 @@ function renderPrizes(){
       +   '<div class="ptop"><input class="pname p-name" value="' + esc(p.name) + '" placeholder="Prize name - e.g. Steam key: Hades" maxlength="80">'
       +   '<label class="f" style="gap:2px">How many<input type="number" class="p-qty" min="0" max="9999" value="' + esc(p.quantity) + '"></label></div>'
       +   '<textarea class="p-desc" rows="2" maxlength="400" placeholder="Description (optional)">' + esc(p.description) + '</textarea>'
+      +   '<input class="p-rules" maxlength="300" placeholder="Rules (optional) - e.g. Open to residents of the lower 48 US only" value="' + esc(p.rules || '') + '">'
       +   '<details class="codes"' + ((p.codes || []).length ? '' : '') + '><summary>Keys / codes, one per line (private) - ' + (p.codes || []).length + ' left</summary>'
       +     '<textarea class="p-codes" rows="3" placeholder="XXXXX-XXXXX-XXXXX">' + esc((p.codes || []).join('\n')) + '</textarea></details>'
       +   '<div class="pact"><span class="pleft' + (p.quantity > 0 ? '' : ' none') + '">' + left + '</span><span class="sp"></span>'
       +     '<button class="sec" data-pact="show">Show on stream</button>'
-      +     '<button class="act" data-pact="draw">Draw a winner</button>'
+      +     '<button class="act" data-pact="draw">' + (byEntries() ? 'Open entries' : 'Draw a winner') + '</button>'
       +     '<button class="sec" data-pact="del" title="Delete this prize">&times;</button></div>'
       + '</div></div>';
   }).join('');
@@ -367,6 +397,7 @@ function readPrize(card){
   p.name = card.querySelector('.p-name').value;
   p.quantity = Math.max(0, +card.querySelector('.p-qty').value || 0);
   p.description = card.querySelector('.p-desc').value;
+  p.rules = card.querySelector('.p-rules').value;
   p.codes = card.querySelector('.p-codes').value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
 }
 function fillLivePrizes(){
@@ -392,9 +423,16 @@ function paintNow(){
   var sh = STATUS.show || {}, html = '', st = sh.state;
   var prize = sh.prize ? esc(sh.prize.name) : '';
   if(st === 'showing') html = 'Showing <b>' + prize + '</b> - up for grabs.';
+  else if(st === 'entries'){
+    var en = STATUS.entries || {}, eleft = sh.seconds - (sh.elapsed || 0) - (Date.now() - SHOW_AT) / 1000;
+    html = (sh.test ? 'Test entries' : 'Entries open') + ' for <b>' + prize + '</b> - type <code>' + esc(sh.word) + '</code>: <b>' + (sh.count || 0) + '</b> entered'
+         + (sh.closed ? '. Closed - the draw starts in a moment.' : ' - closes in ' + clock(eleft) + '.')
+         + (!sh.test && en.latest && en.latest.length ? '<div class="muted" style="font-size:13px;margin-top:4px">Latest: ' + en.latest.map(esc).join(', ') + '</div>' : '');
+  }
   else if(st === 'drawing'){
     var left = sh.countdown - (sh.elapsed || 0) - (Date.now() - SHOW_AT) / 1000;
-    html = (sh.test ? 'Test draw' : 'Drawing') + ' for <b>' + prize + '</b>: ' + sh.pool + ' could win (' + sh.in_chat + ' in chat' + (sh.groups ? ', ' + esc(sh.groups) : '') + ') - the winner shows in ' + clock(left) + '.';
+    var from = sh.entries != null ? sh.entries + ' entered' : sh.in_chat + ' in chat';
+    html = (sh.test ? 'Test draw' : 'Drawing') + ' for <b>' + prize + '</b>: ' + sh.pool + ' could win (' + from + (sh.groups ? ', ' + esc(sh.groups) : '') + ') - the winner shows in ' + clock(left) + '.';
   }
   else if(st === 'revealed'){
     var w = sh.winner || {}, code = winnerCode(sh.entry);
@@ -405,11 +443,13 @@ function paintNow(){
   else html = 'Nothing on the overlay.';
   if(STATUS.problem) html += '<div style="color:var(--warn);margin-top:6px;font-size:13px">' + esc(STATUS.problem) + '</div>';
   $('now').innerHTML = html;
-  $('draw').disabled = st === 'drawing';
-  $('cancel').disabled = st !== 'drawing';
+  var open = st === 'entries' && !sh.test;
+  $('draw').textContent = open ? (sh.closed ? 'Drawing soon...' : 'Close entries now') : byEntries() ? 'Open entries' : 'Draw a winner';
+  $('draw').disabled = st === 'drawing' || (open && sh.closed);
+  $('cancel').disabled = st !== 'drawing' && st !== 'entries';
   $('hide').disabled = !(st === 'showing' || st === 'revealed');
-  $('reroll').disabled = st === 'drawing' || !((SAVED && SAVED.history) || []).some(function(h){ return !h.rerolled; });
-  $('show').disabled = st === 'drawing';
+  $('reroll').disabled = st === 'drawing' || st === 'entries' || !((SAVED && SAVED.history) || []).some(function(h){ return !h.rerolled; });
+  $('show').disabled = st === 'drawing' || st === 'entries';
 }
 function winnerCode(entry){
   var h = ((SAVED && SAVED.history) || []).filter(function(x){ return x.id === entry; })[0];
@@ -530,8 +570,17 @@ document.addEventListener('click', function(e){
 function act(path, body, ok){
   return api('POST', path, body).then(function(){ if(ok) toast(ok); }).catch(function(e){ toast(e.message); });
 }
+var ENTRY_KEYS = ['draw_from', 'enter_word', 'enter_seconds', 'enter_posts', 'enter_message', 'enter_closed', 'announce_delay'];
 function drawNow(id){
   if(!id){ toast('Add a prize and save first'); return; }
+  if(byEntries()){
+    if(ENTRY_KEYS.some(function(k){ return JSON.stringify(SAVED[k]) !== JSON.stringify(DRAFT[k]); })){ toast('Save first - entries use the saved word, time and messages'); return; }
+    $('draw').disabled = true;
+    api('POST', '/giveaways/api/open', {prize: id}).then(function(d){
+      toast('Entries open - type ' + d.show.word + ' (' + d.show.seconds + 's)');
+    }).catch(function(e){ toast(e.message); $('draw').disabled = false; });
+    return;
+  }
   $('draw').disabled = true;
   api('POST', '/giveaways/api/draw', {prize: id}).then(function(d){
     toast('Drawing - ' + d.draw.pool + ' could win');
@@ -545,17 +594,21 @@ function reroll(entry){
 
 $('add-prize').onclick = function(){
   document.querySelectorAll('.prize').forEach(readPrize);
-  DRAFT.prizes.push({id: '', name: '', description: '', image: '', quantity: 1, codes: []});
+  DRAFT.prizes.push({id: '', name: '', description: '', rules: '', image: '', quantity: 1, codes: []});
   renderPrizes(); markDirty();
   var names = document.querySelectorAll('.p-name'); if(names.length) names[names.length - 1].focus();
 };
-$('draw').onclick = function(){ drawNow($('live-prize').value); };
+$('draw').onclick = function(){
+  var sh = (STATUS && STATUS.show) || {};
+  if(sh.state === 'entries' && !sh.test){ act('/giveaways/api/close', undefined, 'Entries closed - the draw is next'); return; }
+  drawNow($('live-prize').value);
+};
 $('reroll').onclick = function(){ reroll(''); };
-$('cancel').onclick = function(){ act('/giveaways/api/cancel', undefined, 'Cancelled - nobody won'); };
+$('cancel').onclick = function(){ act('/giveaways/api/cancel', undefined, 'Cancelled - nobody wins'); };
 $('hide').onclick = function(){ act('/giveaways/api/hide', undefined, 'Hidden'); };
 $('show').onclick = function(){ var id = $('live-prize').value; if(!id){ toast('Add a prize and save first'); return; } act('/giveaways/api/show', {prize: id}, 'On the overlay'); };
-$('test-preview').onclick = function(){ act('/giveaways/api/test', {prize: $('live-prize').value, where: 'preview'}); };
-$('test-stream').onclick = function(){ act('/giveaways/api/test', {prize: $('live-prize').value, where: 'stream'}, 'Test on stream'); };
+$('test-preview').onclick = function(){ act('/giveaways/api/test', {prize: $('live-prize').value, where: 'preview', entries: byEntries()}); };
+$('test-stream').onclick = function(){ act('/giveaways/api/test', {prize: $('live-prize').value, where: 'stream', entries: byEntries()}, 'Test on stream'); };
 $('check-pool').onclick = function(){
   var line = $('pool-line'); line.className = ''; line.textContent = 'asking Twitch...';
   api('GET', '/giveaways/api/pool').then(function(d){
@@ -599,6 +652,8 @@ function connect(){
       paintNow();
     }
     if(m.type === 'event' && m.event === 'winner') toast(m.winner.name + ' won ' + m.prize.name + '!');
+    if(m.type === 'event' && m.event === 'entries_closed') toast('Entries closed - ' + m.entries + ' entered');
+    if(m.type === 'event' && m.event === 'entries_failed') toast('No winner: ' + m.error);
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };
   ws.onerror = function(){ try{ ws.close(); }catch(err){} };
@@ -610,7 +665,7 @@ TwitchConnect.mount($('twitch-conn'), {back: '/giveaways', label: 'Giveaways', c
                                        needs: ['moderator:read:chatters', 'user:write:chat']});
 load().then(connect);
 loadClips();
-setInterval(function(){ if(STATUS && STATUS.show && STATUS.show.state === 'drawing') paintNow(); }, 250);
+setInterval(function(){ if(STATUS && STATUS.show && (STATUS.show.state === 'drawing' || STATUS.show.state === 'entries')) paintNow(); }, 250);
 </script>
 <script src="/static/hexbar.js?v=2"></script>
 </body></html>

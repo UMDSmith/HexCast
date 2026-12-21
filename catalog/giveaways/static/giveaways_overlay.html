@@ -54,6 +54,11 @@
 
   #prize{position:relative;font-size:46px;font-weight:800;line-height:1.15;margin:0 0 8px;text-shadow:0 3px 14px rgba(0,0,0,.7)}
   #desc{position:relative;font-size:24px;line-height:1.35;color:var(--ink-a72);margin:0 auto 4px;max-width:640px}
+  /* the prize's own rules (who may enter): small print, always shown when there are some */
+  #rules{position:relative;display:inline-block;font-size:19px;line-height:1.35;color:var(--ink-a72);margin:10px auto 0;
+         max-width:640px;padding:6px 14px;border-radius:10px;background:rgba(255,255,255,.07)}
+  #rules b{color:var(--ink);letter-spacing:.06em;text-transform:uppercase;font-size:16px;margin-right:6px}
+  #rules:empty{display:none}
   #foot{position:relative;margin-top:20px;font-size:22px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
         color:var(--ink-a75)}
 
@@ -69,13 +74,27 @@
   #strip div{height:112px;line-height:112px;font-size:54px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 22px}
   .mark{position:absolute;top:50%;width:0;height:0;border:14px solid transparent;z-index:3;transform:translateY(-50%)}
   .mark.l{left:-2px;border-left-color:var(--accent)} .mark.r{right:-2px;border-right-color:var(--accent)}
-  #ring{position:relative;flex:0 0 112px;height:112px}
-  #ring svg{position:absolute;inset:0;transform:rotate(-90deg)}
-  #ring circle{fill:none;stroke-width:9}
-  #ring .track{stroke:rgba(255,255,255,.12)}
-  #ring .arc{stroke:url(#grad);stroke-linecap:round;stroke-dasharray:314.16;transition:stroke-dashoffset .12s linear}
-  #num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--title-font),sans-serif;font-size:44px}
-  #num.pop{animation:pop .45s cubic-bezier(.2,1.6,.4,1)}
+  .ring{position:relative;flex:0 0 112px;height:112px}
+  .ring svg{position:absolute;inset:0;transform:rotate(-90deg)}
+  .ring circle{fill:none;stroke-width:9}
+  .ring .track{stroke:rgba(255,255,255,.12)}
+  .ring .arc{stroke:url(#grad);stroke-linecap:round;stroke-dasharray:314.16;transition:stroke-dashoffset .12s linear}
+  .ring .num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:var(--title-font),sans-serif;font-size:44px}
+  .ring .num.pop{animation:pop .45s cubic-bezier(.2,1.6,.4,1)}
+
+  /* entries: the word to type in chat, and the time left to type it */
+  #enterrow{position:relative;display:none;align-items:center;gap:22px;margin-top:26px}
+  #card.entries #enterrow{display:flex}
+  #call{flex:1;min-width:0;min-height:112px;box-sizing:border-box;padding:10px 18px;border-radius:18px;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;background:rgba(0,0,0,.45);
+        box-shadow:inset 0 0 0 2px rgba(255,255,255,.08),inset 0 10px 30px rgba(0,0,0,.6)}
+  #call .lbl{font-size:19px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-a75)}
+  #word{font-family:var(--title-font),sans-serif;font-size:52px;line-height:1.15;max-width:100%;overflow-wrap:anywhere;
+        background:linear-gradient(90deg,var(--accent),#ffd166,var(--accent2));-webkit-background-clip:text;background-clip:text;
+        color:transparent;filter:drop-shadow(0 0 12px var(--accent-a35));animation:beat 1.3s ease-in-out infinite}
+  @keyframes beat{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+  #card.closed #word{animation:none;opacity:.45}
+  #card.closed #ering{opacity:.4}
   @keyframes pop{0%{transform:scale(1.6);color:#ffd166}100%{transform:scale(1)}}
 
   /* the reveal */
@@ -95,6 +114,9 @@
 </style></head>
 <body>
 <div id="stage">
+  <!-- the rings' gradient, out here: one inside a hidden row (display:none) would draw nothing in the other ring -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff3b30" id="g1"/><stop offset="1" stop-color="#a970ff" id="g2"/></linearGradient></defs></svg>
   <div id="wrap">
     <div id="card">
       <div id="inner">
@@ -102,13 +124,19 @@
         <div id="pic"></div>
         <div id="prize"></div>
         <div id="desc"></div>
+        <div id="rules"></div>
+        <div id="enterrow">
+          <div id="call"><span class="lbl" id="call-a">Type</span><span id="word"></span><span class="lbl" id="call-b">in chat to enter</span></div>
+          <div class="ring" id="ering"><svg viewBox="0 0 112 112">
+            <circle class="track" cx="56" cy="56" r="50"/><circle class="arc" id="earc" cx="56" cy="56" r="50"/></svg>
+            <div class="num" id="enum"></div></div>
+        </div>
         <div id="drawrow">
           <div id="winlabel">WINNER</div>
           <div id="reel"><div id="strip"></div><span class="mark l"></span><span class="mark r"></span></div>
-          <div id="ring"><svg viewBox="0 0 112 112"><defs><linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#ff3b30" id="g1"/><stop offset="1" stop-color="#a970ff" id="g2"/></linearGradient></defs>
+          <div class="ring" id="ring"><svg viewBox="0 0 112 112">
             <circle class="track" cx="56" cy="56" r="50"/><circle class="arc" id="arc" cx="56" cy="56" r="50"/></svg>
-            <div id="num"></div></div>
+            <div class="num" id="num"></div></div>
         </div>
         <div id="foot"></div>
       </div>
@@ -173,6 +201,7 @@ function fillPrize(p){
   $('pic').innerHTML = p.image ? '<img src="' + esc(p.image) + '" alt="">' : '<div class="gift">&#127873;</div>';
   $('prize').textContent = p.name || 'A prize';
   $('desc').textContent = p.description || '';
+  $('rules').innerHTML = p.rules ? '<b>Rules</b>' + esc(p.rules) : '';
 }
 
 function hide(){
@@ -224,9 +253,34 @@ function reveal(show, fresh){
   if(fresh && LOOK.confetti !== false){ confetti(); later(confetti, 650); }
 }
 
+// Entries: the word to type, the time left on a ring, how many are in; closed, it waits for the draw.
+function paintEntries(show){
+  var n = show.count || 0, closed = !!show.closed;
+  card.className = 'on entries' + (closed ? ' closed' : '');
+  $('word').textContent = show.word || '!enter';
+  $('call-a').textContent = closed ? 'Entries are closed' : 'Type';
+  $('call-b').textContent = closed ? 'the winner is drawn next' : 'in chat to enter';
+  $('foot').textContent = (show.test ? 'A test - ' : '') + (n ? n + ' entered' : closed ? 'Nobody entered' : 'Be the first to enter!');
+}
+
+function runEntries(show){
+  var secs = show.seconds || 60, t0 = performance.now() - Math.max(0, show.elapsed || 0) * 1000, lastNum = -1;
+  function frame(now){
+    var left = CUR && CUR.closed ? 0 : Math.max(0, secs * 1000 - (now - t0)) / 1000, num = Math.ceil(left);
+    $('earc').style.strokeDashoffset = CIRC * (1 - left / secs);
+    if(num !== lastNum){
+      lastNum = num; var el = $('enum'); el.textContent = num;
+      if(num <= 10 && num > 0){ el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
+    }
+    if(left > 0) raf = requestAnimationFrame(frame);
+  }
+  raf = requestAnimationFrame(frame);
+}
+
 function play(show, previewOnly){
   var sameShow = CUR && CUR.id === show.id;
   if(show.state === 'idle'){ hide(); return; }
+  if(sameShow && show.state === 'entries' && CUR.state === 'entries'){ CUR = show; paintEntries(show); return; }
   if(sameShow && CUR.state === show.state) return;
   if(sameShow && CUR.state === 'drawing' && show.state === 'revealed'){ CUR = show; reveal(show, false); return; }
   clearTimers();
@@ -235,6 +289,11 @@ function play(show, previewOnly){
   if(show.state === 'showing'){
     card.className = 'on showing';
     $('foot').textContent = 'Up for grabs - stay in chat!';
+    return;
+  }
+  if(show.state === 'entries'){
+    paintEntries(show);
+    runEntries(show);
     return;
   }
   var countdown = show.countdown || 10, elapsed = show.elapsed || 0, hold = show.hold || 0;

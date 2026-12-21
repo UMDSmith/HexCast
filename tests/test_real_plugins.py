@@ -74,9 +74,9 @@ def test_the_twitch_modules_share_one_connection(real_world):
     assert set(real_world.host.dependents("twitch_core")) == {"giveaways", "chat_timers", "twitch"}
     from hexcast_core import running_plugin
     core = running_plugin("twitch_core").core
-    assert len(core.HOOKS.chat) == 2 and len(core.HOOKS.event) == 2                     # Twitch's and Timers' listeners
+    assert len(core.HOOKS.chat) == 3 and len(core.HOOKS.event) == 2     # Twitch's, Timers' and Giveaways' (its !enter)
     asyncio.run(real_world.host.unload("chat_timers"))
-    assert len(core.HOOKS.chat) == 1 and "twitch_core" in real_world.host.loaded       # Timers' listeners went with it
+    assert len(core.HOOKS.chat) == 2 and "twitch_core" in real_world.host.loaded       # Timers' listeners went with it
     c = TestClient(real_world.app)
     assert c.get("/twitch/api/connection").status_code == 200 and c.get("/twitch/api/status").status_code == 200
     stopped, clean = asyncio.run(real_world.host.unload("twitch_core"))                 # the library takes its users along
