@@ -53,6 +53,7 @@
   .cue label.f{flex:1 1 130px;min-width:0}
   .cue label.en{flex:0 0 auto;align-self:center}
   .cue .x{flex:0 0 auto;align-self:center;padding:9px 12px}
+  .cue label.hd{flex:0 0 auto;align-self:center;max-width:190px;line-height:1.25}
   #cue-list:empty::after{content:'No clips yet — add one below.';color:var(--dim);font-size:13px}
 
   /* placement editor */
@@ -118,7 +119,7 @@
 
   <div class="card">
     <h2>Media cues</h2>
-    <p class="hint">Auto-fire soundboard clips against this master timer — add as many as you like. Each clip is anchored to a countdown threshold (seconds remaining): <b>Start at</b> fires the clip when the countdown hits that point; <b>End at</b> makes the clip <i>finish</i> at that point (the server reads the clip's trimmed length and counts back to start it on time — e.g. intro music finishing exactly at 0:00). Armed when you press <b>Start</b> (or on autostart).</p>
+    <p class="hint">Auto-fire soundboard clips against this master timer — add as many as you like. Each clip is anchored to a countdown threshold (seconds remaining): <b>Start at</b> fires the clip when the countdown hits that point; <b>End at</b> makes the clip <i>finish</i> at that point (the server reads the clip's trimmed length and counts back to start it on time — e.g. intro music finishing exactly at 0:00). Armed when you press <b>Start</b> (or on autostart). <b>Hide countdown timer while it plays</b> takes the numbers and words off the overlay from when that clip starts until it has played its (trimmed) length, so a video runs without the timer over it; the background panel stays. A reset, or starting again, shows them at once.</p>
     <div id="cue-list"></div>
     <div class="row"><button type="button" class="sec" id="cue-add">+ Add clip</button></div>
   </div>
@@ -272,6 +273,8 @@ function addCueRow(cue){
       '<option value="end">End at … s left</option><option value="start">Start at … s left</option>' +
       '</select></label>' +
     '<label class="f">Seconds left<input type="number" class="c-offset" min="0" max="86399" step="1" value="0"></label>' +
+    '<label class="f sw hd" title="Hide the numbers and words of the countdown from when this clip starts until it has played (the background stays)">' +
+      '<input type="checkbox" class="c-hide"> Hide countdown timer while it plays</label>' +
     '<button type="button" class="sec x" title="Remove clip">✕</button>';
   var en   = row.querySelector('.c-enabled');
   var kind = row.querySelector('.c-kind');
@@ -280,6 +283,7 @@ function addCueRow(cue){
   kind.value   = (cue.kind === 'video') ? 'video' : 'audio';
   row.querySelector('.c-anchor').value = (cue.anchor === 'start') ? 'start' : 'end';
   row.querySelector('.c-offset').value = Math.max(0, parseInt(cue.offset, 10) || 0);
+  row.querySelector('.c-hide').checked = !!cue.hide;
   fillClipOptions(name, kind.value, cue.name || '');
   kind.addEventListener('change', function(){ fillClipOptions(name, kind.value, name.value); });
   row.querySelector('.x').addEventListener('click', function(){ row.remove(); });
@@ -297,7 +301,8 @@ function collectCues(){
       kind:    row.querySelector('.c-kind').value === 'video' ? 'video' : 'audio',
       name:    (row.querySelector('.c-name').value || '').trim(),
       anchor:  row.querySelector('.c-anchor').value === 'start' ? 'start' : 'end',
-      offset:  Math.max(0, parseInt(row.querySelector('.c-offset').value, 10) || 0)
+      offset:  Math.max(0, parseInt(row.querySelector('.c-offset').value, 10) || 0),
+      hide:    row.querySelector('.c-hide').checked
     });
   });
   return out;
@@ -607,14 +612,14 @@ function curRemaining(){
 function tick(){
   $('readout').textContent = fmt(curRemaining());
   var running = T.running, atZero = curRemaining() <= 0;
-  $('tstate').textContent = running ? (atZero ? 'finished' : 'running') : 'idle';
+  $('tstate').textContent = (running ? (atZero ? 'finished' : 'running') : 'idle') + (T.cueHidden ? ' · hidden while a clip plays' : '');
   $('t-start').disabled  = running;
   $('t-pause').disabled  = !running;
   $('t-resume').disabled = running || T.remaining <= 0;
   $('t-reset').disabled  = false;
 }
 setInterval(tick, 200);
-function onTimer(m){ T.running=!!m.running; T.remaining=+m.remaining||0; T.anchor=performance.now(); tick(); }
+function onTimer(m){ T.running=!!m.running; T.remaining=+m.remaining||0; T.anchor=performance.now(); T.cueHidden=!!m.cue_hidden; tick(); }
 
 function connect(){
   var proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -636,7 +641,7 @@ fetch('/countdown/api/config').then(function(r){ return r.json(); }).then(functi
   $('u-overlay').href = overlayUrl;
 });
 $('f-mode').addEventListener('change', reflectMode);
-$('cue-add').addEventListener('click', function(){ addCueRow({enabled:true, kind:'audio', name:'', anchor:'end', offset:0}); });
+$('cue-add').addEventListener('click', function(){ addCueRow({enabled:true, kind:'audio', name:'', anchor:'end', offset:0, hide:false}); });
 $('copy-overlay').addEventListener('click', function(){ copyText(location.origin + '/countdown/overlay'); });
 $('save-all').addEventListener('click', saveAll);
 $('t-start').addEventListener('click', function(){ timerAction('start'); });

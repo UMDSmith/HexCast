@@ -53,3 +53,148 @@ def test_a_place_per_obs_scene(world, cd):
     assert cd.SCENES == {}
     plugin = importlib.import_module("hexcast_plugins.countdown.plugin")
     assert asyncio.iscoroutinefunction(plugin.scene_changed)
+
+
+# ---------------------------------------------------------------- a media cue can hide the countdown while its clip plays
+
+def test_the_manifest_version_was_bumped():
+    import json
+    from pathlib import Path
+    manifest = json.loads((Path(__file__).resolve().parent.parent / "catalog" / "countdown" / "plugin.json").read_text(encoding="utf-8"))
+    assert manifest["version"] == "1.2.0"
+
+
+def test_a_cue_keeps_its_hide_tick_box(world, cd):
+    assert cd._norm_cue({"name": "intro"})["hide"] is False                                   # cues from before: they hide nothing
+    c = TestClient(world.app)
+    r = c.post("/countdown/api/config", json={"media_cues": [{"kind": "video", "name": "intro", "hide": True},
+                                                              {"kind": "audio", "name": "beep"}]}).json()
+    assert [q["hide"] for q in r["config"]["media_cues"]] == [True, False]
+    assert [q["hide"] for q in cd.load_config()["media_cues"]] == [True, False]
+
+
+@pytest.fixture
+def played(cd, monkeypatch):
+    """The soundboard is faked: what it is asked to play, what it answers, how long each clip is; and every timer
+    message the overlays would get."""
+    out = {"answer": True, "says": None, "length": 0.4, "played": [], "sent": []}
+
+    async def fire(kind, name):
+        out["played"].append((kind, name))
+        return out["answer"], out["says"]
+
+    async def length(kind, name):
+        return out["length"]
+
+    async def broadcast():
+        out["sent"].append(cd.timer_snapshot()["cue_hidden"])
+
+    monkeypatch.setattr(cd, "_fire_media_clip", fire)
+    monkeypatch.setattr(cd, "_clip_play_seconds", length)
+    monkeypatch.setattr(cd.HUB, "broadcast_timer", broadcast)
+    yield out
+    cd.show_timer()
+
+
+def test_a_hiding_cue_hides_the_numbers_while_its_clip_plays(cd, played):
+    async def main():
+        await cd._cue_runner(0, "video", "intro", 0, hide=True, length=None)     # a "start at" cue: its length is read now
+        assert cd.cue_hidden() and cd.timer_snapshot()["cue_hidden"] is True
+        await asyncio.sleep(0.25)
+        assert cd.cue_hidden()
+        await asyncio.sleep(0.3)                                                    # 0.4 s clip: over
+        assert not cd.cue_hidden()
+        await cd._cue_runner(1, "audio", "beep", 0, hide=False, length=5)           # a cue without the tick: nothing hidden
+        assert not cd.cue_hidden()
+
+    cd.TIMER.update(running=True, ends_at=1e12)
+    cd.MEDIA_FIRED.clear()
+    try:
+        asyncio.run(main())
+    finally:
+        cd.TIMER.update(running=False, ends_at=None)
+    assert played["played"] == [("video", "intro"), ("audio", "beep")]
+    assert played["sent"] == [True, False]                                          # told once when hidden, once when shown
+
+
+def test_overlapping_cues_show_the_numbers_after_the_last_one(cd, played):
+    async def main():
+        await cd._cue_runner(0, "video", "long", 0, hide=True, length=0.6)
+        await cd._cue_runner(1, "video", "short", 0, hide=True, length=0.2)        # inside the first one: changes nothing
+        await asyncio.sleep(0.35)
+        assert cd.cue_hidden()
+        await asyncio.sleep(0.4)
+        assert not cd.cue_hidden()
+
+    cd.TIMER.update(running=True, ends_at=1e12)
+    cd.MEDIA_FIRED.clear()
+    try:
+        asyncio.run(main())
+    finally:
+        cd.TIMER.update(running=False, ends_at=None)
+    assert played["sent"] == [True, False]
+
+
+def test_a_clip_that_did_not_play_hides_nothing_and_an_unknown_length_waits_for_a_reset(world, cd, played):
+    async def main():
+        played["answer"] = False                                                    # not in the library, or on its cooldown
+        await cd._cue_runner(0, "video", "missing", 0, hide=True, length=3)
+        assert not cd.cue_hidden()
+        played["answer"], played["length"] = True, None                             # a clip whose length cannot be read
+        await cd._cue_runner(1, "video", "odd", 0, hide=True)
+        assert cd.cue_hidden() and cd.CUE_HIDE["until"] == float("inf")
+
+    cd.TIMER.update(running=True, ends_at=1e12)
+    cd.MEDIA_FIRED.clear()
+    try:
+        asyncio.run(main())
+    finally:
+        cd.TIMER.update(running=False, ends_at=None)
+    c = TestClient(world.app)
+    with c.websocket_connect("/countdown/ws/overlay") as ws:                         # an overlay that connects now hides them too
+        assert ws.receive_json()["type"] == "config" and ws.receive_json()["cue_hidden"] is True
+    assert c.post("/countdown/api/timer", json={"action": "pause"}).json()["timer"]["cue_hidden"] is True   # the clip plays on
+    assert c.post("/countdown/api/timer", json={"action": "reset"}).json()["timer"]["cue_hidden"] is False
+
+
+def test_starting_again_shows_the_numbers(world, cd, played):
+    async def main():
+        await cd._hide_timer_for(None)
+
+    asyncio.run(main())
+    c = TestClient(world.app)
+    r = c.post("/countdown/api/timer", json={"action": "start", "seconds": 60}).json()
+    assert r["timer"]["cue_hidden"] is False and r["timer"]["running"] is True
+    c.post("/countdown/api/timer", json={"action": "reset"})
+
+
+def test_the_overlay_and_the_tab_know_about_hiding():
+    from pathlib import Path
+    static = Path(__file__).resolve().parent.parent / "catalog" / "countdown" / "static"
+    ov = (static / "countdown_overlay.html").read_text(encoding="utf-8")
+    assert "#box.cue-hidden{ opacity:0; }" in ov and "T.cueHidden = !!m.cue_hidden;" in ov
+    panel = (static / "countdown_panel.html").read_text(encoding="utf-8")
+    assert 'class="c-hide"> Hide countdown timer while it plays' in panel and "hide:    row.querySelector('.c-hide').checked" in panel
+
+
+def test_the_length_the_soundboard_answers_comes_first(cd, played):
+    async def main():
+        played["says"] = 0.2                                                        # the soundboard played it for 0.2 s
+        await cd._cue_runner(0, "video", "intro", 0, hide=True, length=9)
+        assert cd.cue_hidden()
+        await asyncio.sleep(0.3)
+        assert not cd.cue_hidden()
+
+    cd.TIMER.update(running=True, ends_at=1e12)
+    cd.MEDIA_FIRED.clear()
+    try:
+        asyncio.run(main())
+    finally:
+        cd.TIMER.update(running=False, ends_at=None)
+
+
+def test_the_soundboard_answer_is_read(world, cd, monkeypatch):
+    """_fire_media_clip against the real soundboard routes: a missing clip is not played."""
+    cd._APP = world.app
+    assert asyncio.run(cd._fire_media_clip("video", "no such clip")) == (False, None)
+    assert asyncio.run(cd._fire_media_clip("video", "")) == (False, None)

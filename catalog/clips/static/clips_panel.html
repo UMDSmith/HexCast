@@ -118,7 +118,7 @@
      canvas with a grid, the label dragged center-anchored in % coordinates,
      plus the same 3x3 quick-position pad. */
   #cr-stage{background:#050303;border:1px solid var(--line);border-radius:8px;aspect-ratio:16/9;
-            position:relative;overflow:hidden;cursor:grab;margin-top:14px;touch-action:none}
+            position:relative;overflow:hidden;cursor:grab;margin-top:14px;touch-action:none;max-width:100%}
   #cr-stage.dragging{cursor:grabbing}
   #cr-stage .grid-ov{position:absolute;inset:0;pointer-events:none;background-image:
       linear-gradient(to right, rgba(31,199,168,.14) 1px, transparent 1px),
@@ -130,6 +130,22 @@
   .quickpos button{background:#1c1c25;color:var(--ink);border:1px solid var(--line);border-radius:5px;
                    padding:2px;font-size:12px;line-height:1;min-width:0;cursor:pointer}
   .quickpos button:hover{border-color:var(--clips)}
+  /* where clips play: a box in % of the screen, over a picture of the OBS scene when OBS Link has one */
+  #pl-stage{position:relative;width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:8px;overflow:hidden;
+    touch-action:none;user-select:none;margin-top:4px;background:
+      repeating-linear-gradient(0deg,#0c0c11 0 39px,#141420 39px 40px),
+      repeating-linear-gradient(90deg,#0c0c11 0 39px,#141420 39px 40px),#0a0a0e}
+  #pl-shot{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.85}
+  .pl{position:absolute;border:2px dashed rgba(31,199,168,.95);border-radius:3px;cursor:move;box-sizing:border-box}
+  .pl.hidden{border-color:#ff5a5a}
+  .pl .clip{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(31,199,168,.22);
+    display:grid;place-items:center;color:#bff5ea;font:700 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;pointer-events:none}
+  .pl.hidden .clip{background:rgba(255,90,90,.12);color:#ff9a9a}
+  .pl .crd{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;text-align:center;font-weight:600;pointer-events:none;line-height:1.25}
+  .pl .h{position:absolute;width:12px;height:12px;background:var(--clips);border-radius:2px}
+  .pl .nw{left:-7px;top:-7px;cursor:nwse-resize}.pl .ne{right:-7px;top:-7px;cursor:nesw-resize}
+  .pl .sw{left:-7px;bottom:-7px;cursor:nesw-resize}.pl .se{right:-7px;bottom:-7px;cursor:nwse-resize}
+  #scene-tabs{margin-top:2px}
   #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);background:var(--clips);
          color:#032620;padding:11px 20px;border-radius:99px;font-weight:700;font-size:14px;
          transition:transform .25s ease;z-index:20;max-width:80vw;text-align:center}
@@ -202,10 +218,31 @@
 <section id="tab-settings">
   <div class="card">
     <h2>Browser source</h2>
-    <p class="hint">Add as a Browser source in OBS, sized and placed where clips should appear
-      (the video letterboxes to fit). It renders <b>nothing at all</b> while idle, so it can cover
-      the whole canvas. Uncheck "Shutdown source when not visible".</p>
+    <p class="hint">Add as a Browser source in OBS, 1920&times;1080, covering the whole canvas, and put the
+      same source in your other scenes with <b>Add Existing</b>. Where the clip plays inside it is set
+      below. It renders <b>nothing at all</b> while idle. Uncheck "Shutdown source when not visible".
+      (A source you already sized and placed in OBS keeps working: leave the box below at full screen.)</p>
     <div class="url"><a id="u-overlay" href="/clips/overlay" target="_blank" rel="noopener"></a><button class="sec" data-copy="u-overlay">Copy</button></div>
+  </div>
+
+  <div class="card" id="place-card">
+    <h2>Where clips play</h2>
+    <p class="hint">Drag the dashed box to move it, drag a corner to resize it. The clip is fitted inside
+      it with nothing drawn around it: the shaded part is where a 16:9 clip lands. With the
+      <b>OBS Link</b> plugin connected there is a tab per OBS scene, over a picture of that scene: a box
+      placed with a scene picked is for that scene only, and <b>All scenes</b> is used everywhere else.
+      The <b>Scene layout</b> on the OBS Link tab moves this same box.</p>
+    <div id="scene-tabs" style="display:none"></div>
+    <div id="pl-stage"><img id="pl-shot" alt="" style="display:none"><div class="pl" id="pl"><div class="clip" id="pl-clip">clip</div><div class="crd" id="pl-crd"></div><i class="h nw"></i><i class="h ne"></i><i class="h sw"></i><i class="h se"></i></div></div>
+    <div class="row">
+      <button class="sec" id="pl-full">Full screen</button>
+      <button class="sec" id="pl-hide" style="display:none">Hide clips in this scene</button>
+      <button class="sec" id="pl-reset" style="display:none">Same as all scenes</button>
+      <button class="sec" id="pl-refresh" style="display:none">Refresh the picture of the scene</button>
+      <span style="flex:1"></span>
+      <span class="hint" style="margin:0;font-family:var(--mono)" id="pl-xy"></span>
+    </div>
+    <p class="hint" id="pl-note" style="margin:10px 0 0"></p>
   </div>
 
   <div class="card" id="so-settings" style="display:none">
@@ -260,7 +297,8 @@
     <p class="hint">Show where the playing clip came from, drawn over the video -
       <code>twitch.tv/channelname</code> for Twitch, <code>youtube.com/@handle</code> for YouTube
       (pulled from the clip's metadata when it resolves). Drag the label in the preview to place it,
-      or use the position pad - same as the soundboard's edit mode.</p>
+      or use the position pad - same as the soundboard's edit mode. The preview is the clip's box
+      (<b>Where clips play</b>, All scenes), so the label moves with the clip.</p>
     <div class="grid">
       <label class="f sw"><input type="checkbox" id="cr-enabled">Show channel credit</label>
       <label class="f sw"><input type="checkbox" id="cr-show_title">Include the clip title</label>
@@ -376,6 +414,7 @@ document.querySelectorAll('nav button').forEach(function(b){
     document.querySelectorAll('main section').forEach(function(x){ x.classList.remove('sel'); });
     b.classList.add('sel');
     $('tab-'+b.dataset.tab).classList.add('sel');
+    if(b.dataset.tab==='settings'){ crPreview(); drawPlace(); }
   };
 });
 
@@ -631,15 +670,22 @@ function tick(){
 requestAnimationFrame(tick);
 
 /* ---- settings ---------------------------------------------------------- */
+// Fields are only filled in again when their saved values changed: moving the clip's box (here or on the
+// OBS Link tab) sends the settings round again and must not undo an edit that has not been saved yet.
+var PAINTED={};
+function changed(key, val){ var s=JSON.stringify(val); if(PAINTED[key]===s) return false; PAINTED[key]=s; return true; }
 function paintConfig(){
   if(!CFG) return;
-  $('f-predownload').checked=!!CFG.predownload;
-  $('f-iframe_fallback').checked=!!CFG.iframe_fallback;
-  $('f-volume').value=CFG.volume;
-  $('volpct').textContent=Math.round(CFG.volume*100)+'%';
-  $('f-level_enabled').checked=!!CFG.level_enabled;
-  $('f-level_target').value=(CFG.level_target!==undefined?CFG.level_target:-16);
+  if(changed('play',[CFG.predownload,CFG.iframe_fallback,CFG.volume,CFG.level_enabled,CFG.level_target])){
+    $('f-predownload').checked=!!CFG.predownload;
+    $('f-iframe_fallback').checked=!!CFG.iframe_fallback;
+    $('f-volume').value=CFG.volume;
+    $('volpct').textContent=Math.round(CFG.volume*100)+'%';
+    $('f-level_enabled').checked=!!CFG.level_enabled;
+    $('f-level_target').value=(CFG.level_target!==undefined?CFG.level_target:-16);
+  }
   paintCredit();
+  drawPlace();
 }
 $('f-volume').oninput=function(){ $('volpct').textContent=Math.round(this.value*100)+'%'; };
 $('save-cfg').onclick=async function(){
@@ -710,6 +756,7 @@ function loadFont(name){
 }
 function paintCredit(){
   var c=(CFG&&CFG.credit)||{};
+  if(!changed('credit', c)){ crPreview(); return; }
   $('cr-enabled').checked=!!c.enabled;
   $('cr-show_title').checked=!!c.show_title;
   $('cr-font_family').value=c.font_family||'';
@@ -724,9 +771,15 @@ function crPreview(){
   var fam=$('cr-font_family').value.trim();
   if(fam) loadFont(fam);
   l.style.fontFamily=fam?('"'+fam+'", "Segoe UI", system-ui, sans-serif'):"'Segoe UI',system-ui,sans-serif";
-  // The preview canvas stands in for a 1920-wide source; scale px the same
-  // way the overlay does so what you see is what OBS gets.
-  var scale=(st.getBoundingClientRect().width/1920)||1;
+  // The preview is the clip's box (All scenes): its shape, at most 480 px tall. It stands in for a box
+  // that is box.w % of a 1920-wide source; scale px the same way the overlay does so what you see is
+  // what OBS gets.
+  var b=(CFG&&CFG.box)||{w:100,h:100}, ratio=(b.w*16)/(b.h*9);
+  st.style.width='';
+  var room=st.getBoundingClientRect().width;          // the card's width (0 while the tab is not shown)
+  st.style.aspectRatio=String(ratio);
+  st.style.width=room ? Math.min(room, 480*ratio)+'px' : '';
+  var scale=(st.getBoundingClientRect().width/(1920*b.w/100))||1;
   l.style.fontSize=((parseFloat($('cr-font_size').value)||30)*scale)+'px';
   l.style.color=$('cr-color').value;
   l.style.textShadow=$('cr-shadow').checked?'0 2px 8px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.9)':'none';
@@ -735,11 +788,12 @@ function crPreview(){
   l.style.left=CR.x+'%'; l.style.top=CR.y+'%';
   l.style.opacity=$('cr-enabled').checked?'1':'.35';
   $('cr-xy').textContent='x:'+Math.round(CR.x)+'% y:'+Math.round(CR.y)+'%';
+  drawPlaceCredit();
 }
 ['cr-enabled','cr-show_title','cr-font_family','cr-font_size','cr-color','cr-shadow'].forEach(function(id){
   $(id).addEventListener('input', crPreview);
 });
-window.addEventListener('resize', crPreview);
+window.addEventListener('resize', function(){ crPreview(); drawPlace(); });
 (function(){
   var st=$('cr-stage'), l=$('cr-label'), drag=null;
   l.addEventListener('pointerdown', function(e){
@@ -777,6 +831,111 @@ $('cr-save').onclick=async function(){
                                          body:JSON.stringify(body)});
   var d=await r.json(); CFG=d.config; toast('Saved');
 };
+
+/* ---- where clips play ------------------------------------------------- */
+// A box {x, y, w, h} in % of the screen. PL_SCENE '' is All scenes (the shared box, CFG.box); a scene picked
+// on the OBS Link tabs has its own box or hides clips (SCENES, from the server). Saved when a drag ends.
+var SCENES={}, PL_SCENE='', PL_TABS=null, PL_LIVE='', PL_DRAG=null;
+function plBox(sc){ var own=sc && SCENES[sc]; return (own && own.box) || (CFG && CFG.box) || {x:0,y:0,w:100,h:100}; }
+function plHidden(sc){ return !!(sc && SCENES[sc] && SCENES[sc].hidden); }
+function drawPlace(){
+  if(!CFG) return;
+  var b=PL_DRAG ? PL_DRAG.b : plBox(PL_SCENE), el=$('pl'), hid=plHidden(PL_SCENE), own=PL_SCENE && SCENES[PL_SCENE];
+  el.style.left=b.x+'%'; el.style.top=b.y+'%'; el.style.width=b.w+'%'; el.style.height=b.h+'%';
+  el.classList.toggle('hidden', hid);
+  // where a 16:9 clip lands: the screen is 16:9 too, so the box's shape in "screens" is w:h
+  var c=$('pl-clip');
+  if(b.w>b.h){ c.style.height='100%'; c.style.width=(b.h/b.w*100)+'%'; }
+  else { c.style.width='100%'; c.style.height=(b.w/b.h*100)+'%'; }
+  c.textContent=hid ? 'hidden in this scene' : 'clip';
+  $('pl-xy').textContent='x '+Math.round(b.x)+'% · y '+Math.round(b.y)+'% · '+Math.round(b.w)+'% × '+Math.round(b.h)+'%';
+  $('pl-hide').style.display=PL_SCENE ? '' : 'none';
+  $('pl-hide').textContent=hid ? 'Show clips in this scene again' : 'Hide clips in this scene';
+  $('pl-reset').style.display=own ? '' : 'none';
+  $('pl-note').textContent=!PL_SCENE ? ''
+    : hid ? 'In '+PL_SCENE+' nothing of a clip is shown and its sound is turned down; it plays on, so it is back when the scene changes. (A Twitch or YouTube embed, the fallback player, can only be hidden: its sound is its own.)'
+    : own && own.box ? 'This box is for '+PL_SCENE+' only.' : PL_SCENE+' uses the All scenes box until you move it here.';
+  drawPlaceCredit();
+}
+// the channel credit as it would show on the box (from the Channel credit card, saved or not)
+function drawPlaceCredit(){
+  var l=$('pl-crd'), st=$('pl-stage');
+  if(!$('cr-enabled').checked || plHidden(PL_SCENE)){ l.style.display='none'; return; }
+  var fam=$('cr-font_family').value.trim();
+  l.style.display='block';
+  l.style.fontFamily=fam?('"'+fam+'", "Segoe UI", system-ui, sans-serif'):"'Segoe UI',system-ui,sans-serif";
+  l.style.fontSize=((parseFloat($('cr-font_size').value)||30)*((st.getBoundingClientRect().width/1920)||1))+'px';
+  l.style.color=$('cr-color').value;
+  l.style.textShadow=$('cr-shadow').checked?'0 2px 8px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.9)':'none';
+  l.innerHTML=($('cr-show_title').checked?'<span style="font-weight:700;opacity:.92">The clip title</span><br>':'')+'twitch.tv/channelname';
+  l.style.left=CR.x+'%'; l.style.top=CR.y+'%';
+}
+function plShot(){
+  var sc=PL_SCENE || PL_LIVE, img=$('pl-shot');
+  if(!sc || !window.HexObs){ img.style.display='none'; return; }
+  img.onload=function(){ img.style.display=''; };
+  img.onerror=function(){ img.style.display='none'; };
+  img.src=HexObs.shotUrl(sc);
+}
+async function plSave(body){
+  try{
+    var r=await fetch('/clips/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    var d=await r.json();
+    if(!r.ok || d.ok===false){ toast(d.error||'Not saved'); }
+    else { if(d.config) CFG=d.config; if(d.scenes) SCENES=d.scenes; }
+  }catch(e){ toast('Not saved: Hexcast did not answer'); }
+  if(PL_TABS) PL_TABS.redraw();
+  drawPlace(); crPreview();
+}
+function plSaveBox(b){
+  var r=function(v){ return Math.round(v*100)/100; }, box={x:r(b.x), y:r(b.y), w:r(b.w), h:r(b.h)};
+  return plSave(PL_SCENE ? {scene:PL_SCENE, box:box} : {box:box});
+}
+$('pl-full').onclick=function(){ plSaveBox({x:0,y:0,w:100,h:100}); };
+$('pl-hide').onclick=function(){ if(PL_SCENE) plSave({scene:PL_SCENE, hidden:plHidden(PL_SCENE) ? null : true}); };
+$('pl-reset').onclick=function(){ if(PL_SCENE) plSave({scene:PL_SCENE, reset:true}); };
+$('pl-refresh').onclick=plShot;
+(function(){
+  var el=$('pl'), stage=$('pl-stage'), mode=null, start=null, b0=null;
+  var pct=function(e){ var r=stage.getBoundingClientRect(); return {x:(e.clientX-r.left)/r.width*100, y:(e.clientY-r.top)/r.height*100}; };
+  el.addEventListener('pointerdown', function(e){
+    e.preventDefault(); try{ el.setPointerCapture(e.pointerId); }catch(_){}
+    mode=e.target.classList.contains('h') ? e.target.classList[1] : 'move';
+    start=pct(e); b0=Object.assign({}, plBox(PL_SCENE)); PL_DRAG={b:Object.assign({}, b0), moved:false};
+  });
+  el.addEventListener('pointermove', function(e){
+    if(!mode) return;
+    var p=pct(e), dx=p.x-start.x, dy=p.y-start.y, b=Object.assign({}, b0);
+    if(mode==='move'){ b.x=b0.x+dx; b.y=b0.y+dy; }
+    else {
+      if(mode.indexOf('w')>=0){ b.x=Math.max(0, Math.min(b0.x+b0.w-5, b0.x+dx)); b.w=b0.x+b0.w-b.x; }
+      if(mode.indexOf('e')>=0){ b.w=b0.w+dx; }
+      if(mode.indexOf('n')>=0){ b.y=Math.max(0, Math.min(b0.y+b0.h-5, b0.y+dy)); b.h=b0.y+b0.h-b.y; }
+      if(mode.indexOf('s')>=0){ b.h=b0.h+dy; }
+    }
+    b.w=Math.max(5, Math.min(100-(mode==='move'?0:b.x), b.w)); b.h=Math.max(5, Math.min(100-(mode==='move'?0:b.y), b.h));
+    b.x=Math.max(0, Math.min(100-b.w, b.x)); b.y=Math.max(0, Math.min(100-b.h, b.y));
+    if(Math.abs(dx)+Math.abs(dy)>0.1) PL_DRAG.moved=true;
+    PL_DRAG.b=b; drawPlace();
+  });
+  function up(){
+    if(!mode) return;
+    mode=null; var d=PL_DRAG; PL_DRAG=null;
+    if(d && d.moved) plSaveBox(d.b); else drawPlace();
+  }
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+})();
+// The scene tabs come from OBS Link (the same ones Captions, Pictures and the others use); without it there is
+// one place for every scene and no tabs.
+(function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once:true}); })(function(){
+  PL_TABS=HexObs.sceneTabs($('scene-tabs'), {
+    has: function(sc){ return !!SCENES[sc]; },
+    onPick: function(sc){ PL_SCENE=sc||''; drawPlace(); plShot(); }
+  });
+  $('pl-refresh').style.display='';
+  var live=function(){ HexObs.status().then(function(st){ var was=PL_LIVE; PL_LIVE=(st && st.scene)||''; if(PL_LIVE!==was && !PL_SCENE) plShot(); }).catch(function(){}); };
+  live(); setInterval(live, 4000);
+});
 
 /* ---- yt-dlp maintenance ------------------------------------------------ */
 $('upd-ytdlp').onclick=async function(){
@@ -865,7 +1024,7 @@ function connect(){
   var ws=new WebSocket(proto+'://'+location.host+'/clips/ws/panel');
   ws.onmessage=function(e){
     var m=JSON.parse(e.data);
-    if(m.type==='config'){ CFG=m.config; paintConfig(); }
+    if(m.type==='config'){ CFG=m.config; if(m.scenes) SCENES=m.scenes; if(PL_TABS) PL_TABS.redraw(); paintConfig(); }
     else if(m.type==='queue'){ QUEUE=m.queue||[]; renderQueue(); cookieHint(); }
     else if(m.type==='player'){ PLAYER=m.player||{state:'idle'}; playerAt=performance.now(); paintPlayer(); }
     else if(m.type==='shoutouts'){ SHOUT=m; renderShoutouts(); }

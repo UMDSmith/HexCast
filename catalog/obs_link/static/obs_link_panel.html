@@ -246,7 +246,8 @@ async function layInit(){
   LAY.plugins = found.filter(p => (window.HexLayout || {})[p.id]).map(p => ({...p, ad: window.HexLayout[p.id]}));
   let running = [];
   try { running = ((await (await fetch('/api/plugins/nav', {cache:'no-store'})).json()).items || []).filter(i => i.state === 'running').map(i => i.id); } catch(e){}
-  const full = FULL.filter(f => !f[0] || running.includes(f[0])).map(f => ({id: f[0] || 'soundboard', name: f[1], full: true,
+  // one that has a layout of its own (Clips 1.3 and later has a box) is listed with its pieces instead
+  const full = FULL.filter(f => !f[0] || (running.includes(f[0]) && !LAY.plugins.some(p => p.id === f[0]))).map(f => ({id: f[0] || 'soundboard', name: f[1], full: true,
     ad: {tab: f[3], overlays: [{url: f[2]}], load: async () => ({items: [], note: 'Fills the screen, so there is nothing to place.'})}}));
   LAY.plugins = full.slice(0, 1).concat(LAY.plugins, full.slice(1)).map((p, i) => ({...p, color: COLORS[i % COLORS.length], items: [], note: ''}));
   await layLoadAll();

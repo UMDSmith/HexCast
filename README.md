@@ -295,8 +295,10 @@ See [docs/discord.md](docs/discord.md).
 ### 🎬 Clips *(plugin)*
 
 **What it does.** Queue up Twitch clip/VOD links — paste a single URL or a whole
-blob of chat — then fire them **one at a time** to a full-window overlay (no
-auto-advance, so you stay in control). Bots can trigger items by number, and the
+blob of chat — then fire them **one at a time** to an overlay (no
+auto-advance, so you stay in control). The clip plays full screen or in a box you
+drag and resize on the Clips tab, with a box of its own (or none) per OBS scene
+when the OBS Link plugin is connected. Bots can trigger items by number, and the
 Twitch **`!so` shoutouts** play through this same overlay. An optional
 **auto-leveler** brings every clip (and shoutout) in at a consistent volume, so
 one clip doesn't blast while the next whispers.
@@ -322,7 +324,8 @@ duration or to a wall-clock time — positioned on a 1920×1080 stage like the c
 window. **Media cues** can fire any number of soundboard clips, each anchored to
 its own countdown threshold: set a clip to *end* at a point (e.g. intro music
 finishing exactly at 0:00, timed backwards from the clip's length) or to *start*
-at a point.
+at a point. Tick **Hide countdown timer while it plays** on a cue and the numbers
+and words leave the overlay while that clip runs (a video without the timer over it).
 
 **How it works.** The server owns the authoritative remaining time and streams
 it to the overlay, so clock skew between machines never matters; cues are

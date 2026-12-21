@@ -6,6 +6,11 @@ from . import clips
 from .clips import play_shoutout        # noqa: F401  - the Twitch plugin's !so calls running_plugin("clips").play_shoutout(...)
 
 
+async def scene_changed(scene):
+    """OBS switched scene: the OBS Link plugin calls this in every plugin that has it."""
+    await clips.scene_changed(scene)
+
+
 def setup(ctx):
     clips.attach_clips(ctx.app, ctx.port)
 

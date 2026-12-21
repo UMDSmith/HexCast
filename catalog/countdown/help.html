@@ -19,7 +19,10 @@
     <code>enabled</code> (bool), <code>kind</code> (<code>audio</code> | <code>video</code>),
     <code>name</code> (clip name), <code>anchor</code> (<code>end</code> = clip finishes at the
     threshold, timed backwards from its length; <code>start</code> = clip fires at the threshold),
-    <code>offset</code> (seconds remaining at the threshold; <code>0</code> = at zero). Read when
+    <code>offset</code> (seconds remaining at the threshold; <code>0</code> = at zero),
+    <code>hide</code> (bool: <b>Hide countdown timer while it plays</b> — the numbers and words leave the
+    overlay from when the clip starts until it has played its trimmed length; the background stays; a reset
+    or a new start shows them at once). Read when
     the timer starts — pause cancels pending cues, resume re-arms them. The legacy single-cue keys
     (<code>media_enabled</code>/<code>media_kind</code>/<code>media_name</code>/<code>media_end_offset</code>)
     are still migrated automatically.</p>

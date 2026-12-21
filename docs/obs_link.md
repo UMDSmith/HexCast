@@ -7,7 +7,7 @@ Made by [JocTeev](https://www.twitch.tv/jocteev) and shared with Hexcast.
 By itself OBS Link shows nothing on stream. It does two things for the other plugins:
 
 - **Add to OBS**: a button next to every plugin's OBS address that makes the Browser source in OBS for you.
-- **A place per scene**: **Captions**, **Chips**, **Ticker**, **Pictures**, **Net Dive**, **Twitch** (chat and alerts), **Countdown**, **Giveaways** and **Music** can sit somewhere else in each scene, and follow OBS when you switch.
+- **A place per scene**: **Captions**, **Chips**, **Ticker**, **Pictures**, **Net Dive**, **Twitch** (chat and alerts), **Countdown**, **Giveaways**, **Music** and **Clips** can sit somewhere else in each scene, and follow OBS when you switch.
 
 New to Hexcast? [Start here](getting_started.md).
 
@@ -35,13 +35,13 @@ While OBS Link runs, every plugin tab has an **Add to OBS** button next to its O
 - If a source with that name is already there, it is reused. If its address is different (another port, another computer), the address is updated.
 - Nothing is ever removed from OBS, and no other source is touched.
 - A source inside an OBS **group** counts as in the scene the group is in, so it is reused and not made a second time.
-- The Soundboard's own source, and the other overlays that fill the screen (Games, Clips, Throw, Discord), are switched on per scene in the list under **Scene layout** on the OBS Link tab, like every other overlay.
+- The Soundboard's own source, and the other overlays that fill the screen (Games, Throw, Discord), are switched on per scene in the list under **Scene layout** on the OBS Link tab, like every other overlay.
 
 Audio is left as OBS sets it. For a source that plays sound (Soundboard, Clips, Music), tick **Control audio via OBS** in its properties in OBS if you want it in the mixer.
 
 ## A place per scene
 
-Captions, Chips, Ticker, Pictures, Net Dive, Twitch (chat and alerts), Countdown, Giveaways and Music show a row of scene tabs next to their placement settings while OBS Link is connected. The place is always set on the plugin's own tab; without OBS Link those tabs do not show and each overlay has one place, set the same way. Pick a scene and place things: that layout is used while that scene is live. **All scenes** is what every scene without its own layout uses. OBS Link looks at OBS once a second, so an overlay moves within a second of a scene switch.
+Captions, Chips, Ticker, Pictures, Net Dive, Twitch (chat and alerts), Countdown, Giveaways, Music and Clips show a row of scene tabs next to their placement settings while OBS Link is connected. The place is always set on the plugin's own tab; without OBS Link those tabs do not show and each overlay has one place, set the same way. Pick a scene and place things: that layout is used while that scene is live. **All scenes** is what every scene without its own layout uses. OBS Link looks at OBS once a second, so an overlay moves within a second of a scene switch.
 
 An overlay opened with `?scene=Name` always shows that scene's layout and does not follow OBS.
 
@@ -55,7 +55,7 @@ The **Scene layout** card on the OBS Link tab shows every Hexcast overlay piece 
 - **Pick a scene** in the row of tabs. What you set is for that scene only. **All scenes** is the place every scene without its own uses.
 - **Drag a box** to move it, **drag a corner** to resize it. It is saved as you let go, by the plugin that owns it, so the plugin's own tab shows the same place.
 - **Where pieces overlap**, small pieces are drawn above large ones; click a name in the list under the picture to bring that piece to the front.
-- **The list** has, per plugin: the scene tick boxes, **Hide in this scene** for each piece, **Same as all scenes** to drop a scene's own places, and a link to its tab. Overlays that fill the screen (Soundboard, Games, Clips, Throw, Discord) are in the list with their tick boxes and nothing to place.
+- **The list** has, per plugin: the scene tick boxes, **Hide in this scene** for each piece, **Same as all scenes** to drop a scene's own places, and a link to its tab. Overlays that fill the screen (Soundboard, Games, Throw, Discord) are in the list with their tick boxes and nothing to place. Clips (1.3 and later) is drawn as a box: where the clip plays.
 - **Giveaways and Music** have no free box. They show in the list with their own choices (where, size or width, hide).
 - **A dashed box** is a Twitch chat or alert that still uses its classic position; drag it and it is placed by its box from then on.
 - **Chips with no spot yet** (stacked at the landing spot) are not drawn; place them once on the Chips tab.

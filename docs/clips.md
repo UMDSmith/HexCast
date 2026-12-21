@@ -49,10 +49,14 @@ starts lazily on the first request; call `start_clips()` from inside `hexcast.py
 | --- | --- |
 | Clip player | `http://localhost:4747/clips/overlay` |
 
-Add it as a Browser source sized and placed where clips should appear — the
-video letterboxes to fit (`object-fit: contain`), so covering the whole canvas
-is fine: the overlay renders **nothing at all** while idle. Stopped or ended =
-fully transparent.
+Add it as a Browser source, 1920×1080, covering the whole canvas, and put the
+same source in your other scenes with **Add Existing** (or tick the scenes on the
+OBS Link tab). Where the clip plays inside it is set in Hexcast, see
+[Where clips play](#where-clips-play). The overlay renders **nothing at all**
+while idle. Stopped or ended = fully transparent.
+
+A source you already sized and placed in OBS (the way before Clips 1.3) keeps
+working: leave the box at full screen and the clip fills the source as before.
 
 Uncheck **Shutdown source when not visible**. In the browser source's audio
 settings, "Control audio via OBS" works normally — media elements are attached
@@ -129,6 +133,47 @@ A Twitch or YouTube video that loads with sound but no picture counts as
 
 ---
 
+## Where clips play
+
+**Settings → Where clips play** shows a picture of the screen with a dashed box
+on it: the clip plays inside that box. Drag the box to move it, drag a corner to
+resize it; it is saved when you let go. **Full screen** puts it back over the
+whole screen, which is where it starts. The clip is fitted inside the box
+(letterboxed, `object-fit: contain`) with nothing drawn around it; the shaded part
+of the box is where a 16:9 clip lands. A box that is not 16:9 suits clips of
+another shape, such as a tall box for YouTube Shorts.
+
+**A place per OBS scene.** With the [OBS Link](obs_link.md) plugin connected
+there is a row of scene tabs above the picture, which then shows that scene.
+With **All scenes** picked you place the box every scene uses; pick a scene and
+the box you place is for that scene only. A scene can also **Hide clips in this
+scene**: nothing of a clip is shown there and its sound is turned down, but the
+clip plays on, so it is back at the right moment when you switch scenes. (The
+fallback Twitch or YouTube embed is another site's player: it can be hidden, but
+its sound cannot be turned down.) **Same as all scenes** drops the scene's own
+box. The overlay follows the scene that is live in OBS; one opened as
+`/clips/overlay?scene=Name` always uses that scene's place.
+
+The **Scene layout** on the OBS Link tab draws the same box with every other
+overlay's pieces and moves it too: it saves through the Clips settings.
+
+The box is `settings.box` in `config/clips.json` (`x`, `y`, `w`, `h` in % of the
+screen, from the top-left corner; at least 5 % each way). A scene's own box or
+`hidden` is in `config/clips_scenes.json`. A bot can set them too:
+
+```
+curl -X POST http://localhost:4747/clips/api/config -H "Content-Type: application/json" -d "{\"box\": {\"x\": 60, \"y\": 5, \"w\": 35, \"h\": 35}}"
+curl -X POST http://localhost:4747/clips/api/config -H "Content-Type: application/json" -d "{\"scene\": \"Gaming\", \"box\": {\"w\": 40}}"
+curl -X POST http://localhost:4747/clips/api/config -H "Content-Type: application/json" -d "{\"scene\": \"Starting\", \"hidden\": true}"
+curl -X POST http://localhost:4747/clips/api/config -H "Content-Type: application/json" -d "{\"scene\": \"Gaming\", \"reset\": true}"
+```
+
+A box may give only some of `x`, `y`, `w`, `h`; the rest stay as they are. A key
+sent as `null` with a scene goes back to the shared one. `GET /clips/api/scenes`
+lists every scene's own place and the scene that is live.
+
+---
+
 ## Channel credit
 
 The overlay can draw an attribution label over the playing clip showing where
@@ -141,9 +186,14 @@ immediately.
 Configure it on the Settings tab: an on/off toggle, an optional clip-title
 line, font family (Google Fonts names load automatically), size, color and a
 drop shadow. Placement works like the soundboard's edit mode — drag the label
-around a 16:9 preview canvas (center-anchored `x`/`y` percentages) or use the
-3×3 quick-position pad. Everything lives under `settings.credit` in
-`config/clips.json` and applies to the live overlay the moment you save.
+around the preview (center-anchored `x`/`y` percentages) or use the 3×3
+quick-position pad. The position is a spot **on the clip's box** (see
+[Where clips play](#where-clips-play)), so the label moves and shrinks with the
+box, and the preview has the box's shape; its text size is the same on screen
+whatever the box. With the full-screen box it is a spot on the screen, as before.
+The box picture under **Where clips play** shows the label where it will be.
+Everything lives under `settings.credit` in `config/clips.json` and applies to
+the live overlay the moment you save.
 
 ---
 
@@ -244,6 +294,8 @@ exact clip slug, or `next` (the first still-queued item).
 | `POST /clips/api/login/link` | body `{"browser": "firefox"}` or `"chrome"` — test the browser's YouTube sign-in, then link it if the test passes (see [YouTube sign-in](#youtube-sign-in-optional)) |
 | `POST /clips/api/login/unlink` | unlink (back to anonymous) |
 | `GET /clips/api/shoutout/{channel}?count=2` | play random clips from that Twitch channel back to back, ephemerally (nothing queued or saved) — this is what the Twitch module's `!so` command uses |
+| `POST /clips/api/config` | change settings; `{"box": {x, y, w, h}}` places the clip, `{"scene": "Name", "box": ..., "hidden": true, "reset": true}` one OBS scene's place (see [Where clips play](#where-clips-play)) |
+| `GET /clips/api/scenes` | each OBS scene's own place (`box`, `hidden`) and the scene that is live |
 
 Examples:
 
@@ -260,12 +312,12 @@ So a channel-point redeem or a `!playclip 7` chat command is one HTTP call.
 
 ## Storage
 
-Everything persists in `config/clips.json` — settings, the number counter,
+Everything persists in `config/clips.json` — settings (with the clip's box), the number counter,
 and the queue itself (each entry: id, num, url, kind `clip|vod`, title (yt-dlp's)
 and `custom_title` (your rename, if any), channel + credit (the attribution label), duration, thumbnail, status
 `queued|played`, start offset, error, source `manual|api`). Cached clip MP4s live in `media/clips/` and are served through
 the existing `/media` mount; they're deleted when their queue item is removed
-or cleared.
+or cleared. A place per OBS scene is in `config/clips_scenes.json`.
 
 No tokens, no secrets — the module talks to Twitch anonymously through
 yt-dlp. Same security posture as the rest of Hexcast otherwise: no auth, keep
@@ -289,7 +341,14 @@ out-of-scope. Expect these to need the fallback, or to fail entirely.
 
 **Clip plays but there's no audio in the stream.** Check the browser source's
 audio routing in OBS (Advanced Audio Properties), and the master volume on
-the panel's Settings tab.
+the panel's Settings tab. If the live scene hides clips (Settings → Where clips
+play, with that scene's tab picked), its sound is turned down on purpose.
+
+**The clip plays in the wrong place, or is tiny.** The OBS source should cover
+the whole canvas; the clip's place is the box under Settings → Where clips play.
+A source that was sized down in OBS shrinks the box with it: either make the
+source full canvas again, or leave the box at **Full screen**. With OBS Link, check
+which scene tab the box was placed for.
 
 **YouTube items suddenly error (but Twitch works).** YouTube changes
 constantly and old yt-dlp builds stop working — hit **Update yt-dlp** on the

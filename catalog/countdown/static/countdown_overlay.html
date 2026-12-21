@@ -44,6 +44,10 @@
     white-space:nowrap;
   }
   #box.label-below{ flex-direction:column-reverse; }
+  /* A media cue set to hide the countdown while its clip plays: the numbers and words fade out, the
+     background panel stays. */
+  #box{ transition:opacity .35s ease; }
+  #box.cue-hidden{ opacity:0; }
 
   /* ---- background styles (mirror the chat/alert bg-* set) ---- */
   #bgbox.bg-solid{ background:var(--panel-bg); }
@@ -89,7 +93,7 @@ var labelEl = document.getElementById('label');
 var CFG = null;
 // Anchored timer: we take the server's remaining + running flag and tick locally
 // from a performance.now() anchor, so client/server clock skew never matters.
-var T = { running:false, remaining:0, anchor:0 };
+var T = { running:false, remaining:0, anchor:0, cueHidden:false };
 
 function fitStage(){
   var s = Math.min(window.innerWidth/1920, window.innerHeight/1080);
@@ -150,6 +154,7 @@ function applyConfig(cfg){
   box.style.left = cfg.box_x + '%'; box.style.top = cfg.box_y + '%';
   box.style.width = cfg.box_w + '%'; box.style.height = cfg.box_h + '%';
   box.className = (cfg.label_position === 'below' ? 'label-below' : '');
+  box.classList.toggle('cue-hidden', !!T.cueHidden);
 
   // Background box: separate position/size (or full-screen), shown only when a
   // style other than "none" is chosen.
@@ -205,6 +210,8 @@ function onTimer(m){
   T.running = !!m.running;
   T.remaining = +m.remaining || 0;
   T.anchor = performance.now();
+  T.cueHidden = !!m.cue_hidden;        // a media cue's clip is playing: hide the numbers and words
+  box.classList.toggle('cue-hidden', T.cueHidden);
   render();
 }
 

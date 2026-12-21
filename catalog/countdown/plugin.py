@@ -14,3 +14,4 @@ def setup(ctx):
 
 def teardown(ctx):
     countdown._cancel_media_cues()             # pending "fire this clip at 0:10" timers
+    countdown.show_timer()                     # the "show the numbers again" timer of a cue that hid them

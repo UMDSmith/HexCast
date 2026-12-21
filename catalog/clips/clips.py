@@ -4,7 +4,9 @@ HexCast - Clips module
 
 A Hexcast plugin (see plugin.py): install it from the + tab and it adds:
     http://localhost:4747/clips          -> control panel (queue + transport)
-    http://localhost:4747/clips/overlay  -> clip player (OBS browser source)
+    http://localhost:4747/clips/overlay  -> clip player (OBS browser source, the size of the whole canvas;
+                                            the clip plays in a box placed on the Clips tab, per OBS scene
+                                            with the OBS Link plugin)
 
 The yt-dlp plumbing (finding yt-dlp, running it, the YouTube sign-in test) lives in the
 "ytdlp" library plugin, which Clips requires and Music shares.
@@ -26,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import math
 import random
 import re
 import secrets
@@ -134,10 +137,15 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # can't be measured or adjusted. Needs ffmpeg.
     "level_enabled": False,
     "level_target": -16.0,          # LUFS target (EBU R128); -16 is a good stream level
+    # Where the clip plays on the overlay: a box in % of the screen (top-left corner, width, height). The
+    # OBS source stays the size of the whole canvas and the clip is fitted inside this box, letterboxed.
+    # Full screen by default, which is how the overlay always played. With the OBS Link plugin a scene
+    # can have its own box, or hide clips (see SCENES below).
+    "box": {"x": 0.0, "y": 0.0, "w": 100.0, "h": 100.0},
     # Attribution label drawn over the playing clip: where it came from
     # ("twitch.tv/channelname", "youtube.com/@handle"), pulled from yt-dlp
     # metadata at resolve time. Positioned like the soundboard's edit mode:
-    # center-anchored x/y in % of a 1920x1080 canvas.
+    # center-anchored x/y in % of the clip's box (above), so it moves with the clip.
     "credit": {
         "enabled": False,
         "show_title": False,
@@ -161,6 +169,30 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+BOX_MIN = 5.0            # % of the screen: the smallest the clip's box can be made
+
+
+def clean_box(raw: Any) -> dict | None:
+    """A box {x, y, w, h} in % of the screen, kept on the screen; None when it is not a box."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        x, y, w, h = (float(raw[k]) for k in ("x", "y", "w", "h"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (x, y, w, h)):
+        return None
+    w, h = (round(max(BOX_MIN, min(100.0, v)), 2) for v in (w, h))
+    return {"x": round(max(0.0, min(100.0 - w, x)), 2), "y": round(max(0.0, min(100.0 - h, y)), 2), "w": w, "h": h}
+
+
+def clean_settings(raw: dict) -> dict:
+    out = _deep_merge(DEFAULT_SETTINGS, raw or {})
+    out["box"] = clean_box(out.get("box")) or dict(DEFAULT_SETTINGS["box"])
+    out.pop("hidden", None)                         # hiding is per scene only (SCENES)
+    return out
+
+
 def load_store() -> dict:
     raw = {}
     if STORE_PATH.exists():
@@ -169,7 +201,7 @@ def load_store() -> dict:
         except Exception:
             raw = {}
     return {
-        "settings": _deep_merge(DEFAULT_SETTINGS, raw.get("settings") or {}),
+        "settings": clean_settings(raw.get("settings") or {}),
         "seq": int(raw.get("seq") or 0),
         "queue": [e for e in (raw.get("queue") or [])
                   if isinstance(e, dict) and e.get("id")],
@@ -188,6 +220,83 @@ STORE = load_store()
 
 def settings() -> dict:
     return STORE["settings"]
+
+
+# --------------------------------------------------------------------------
+# a place per OBS scene (with the OBS Link plugin)
+# --------------------------------------------------------------------------
+
+# In a scene the clip can play in another box, or not be shown at all. {scene name: {"box"?: {x, y, w, h},
+# "hidden"?: true}} in config/clips_scenes.json; a scene without a box of its own uses the shared one
+# (settings()["box"]). An overlay plays in the place of the scene that is live in OBS; one opened with
+# ?scene=Name always uses that scene's. A hidden scene shows nothing of the clip and turns its sound
+# down; the clip itself plays on, so it is there again, at the right moment, when the scene changes back.
+SCENES_PATH = CONFIG_DIR / "clips_scenes.json"
+SCENE_KEYS = ("box", "hidden")
+MAX_SCENES = 100
+LIVE_SCENE = ""                                      # the scene that is live in OBS, as OBS Link last said
+
+
+def clean_scenes(raw: Any) -> dict:
+    out: dict[str, dict] = {}
+    for name, over in (raw.items() if isinstance(raw, dict) else ()):
+        name = str(name)[:200]
+        if not name or not isinstance(over, dict) or len(out) >= MAX_SCENES:
+            continue
+        keep: dict[str, Any] = {}
+        box = clean_box(over.get("box"))
+        if box:
+            keep["box"] = box
+        if over.get("hidden"):
+            keep["hidden"] = True
+        if keep:
+            out[name] = keep
+    return out
+
+
+def load_scenes() -> dict:
+    try:
+        return clean_scenes(json.loads(SCENES_PATH.read_text(encoding="utf-8")))
+    except Exception:
+        return {}
+
+
+def save_scenes(scenes: Any) -> dict:
+    clean = clean_scenes(scenes)
+    if clean or SCENES_PATH.exists():
+        SCENES_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+    return clean
+
+
+SCENES = load_scenes()
+
+
+def config_for(scene: str | None) -> dict:
+    """The settings as an overlay in `scene` uses them (None or "": the shared ones): its box, and
+    hidden: true when the scene does not show clips."""
+    own = SCENES.get(scene or "") or {}
+    return {**settings(), "box": own.get("box") or settings()["box"], "hidden": bool(own.get("hidden"))}
+
+
+def _obs_scene() -> str:
+    """The scene that is live in OBS, when the OBS Link plugin is running and connected."""
+    try:
+        from hexcast_core import running_plugin
+        link = running_plugin("obs_link")
+        return str(link.scene() or "") if link and hasattr(link, "scene") else ""
+    except Exception:
+        return ""
+
+
+async def scene_changed(scene: str) -> None:
+    """OBS switched scene (the OBS Link plugin says so): the clip moves to that scene's place."""
+    global LIVE_SCENE
+    scene = str(scene or "")
+    if scene == LIVE_SCENE:
+        return
+    before, LIVE_SCENE = config_for(LIVE_SCENE), scene
+    if config_for(scene) != before:
+        await HUB.broadcast_config()
 
 
 # --------------------------------------------------------------------------
@@ -287,6 +396,10 @@ class Hub:
     def __init__(self) -> None:
         self.overlay: set[WebSocket] = set()
         self.panel: set[WebSocket] = set()
+        self.fixed: dict[WebSocket, str] = {}     # overlays opened with ?scene=: they do not follow OBS
+
+    def overlay_config(self, ws: WebSocket) -> dict:
+        return {"type": "config", "config": config_for(self.fixed.get(ws, LIVE_SCENE))}
 
     async def _send(self, group: set[WebSocket], payload: dict) -> None:
         dead = []
@@ -310,9 +423,13 @@ class Hub:
         await self._send(self.panel, payload)
 
     async def broadcast_config(self) -> None:
-        payload = {"type": "config", "config": settings()}
-        await self.to_overlay(payload)
-        await self.to_panel(payload)
+        """Every overlay gets the settings of its scene; the panels get the shared ones and the scenes'."""
+        for ws in list(self.overlay):
+            try:
+                await ws_send(ws, json.dumps(self.overlay_config(ws)))
+            except Exception:
+                self.overlay.discard(ws)
+        await self.to_panel({"type": "config", "config": settings(), "scenes": SCENES, "scene": LIVE_SCENE})
 
     async def broadcast_queue(self) -> None:
         await self.to_panel({"type": "queue",
@@ -1557,10 +1674,40 @@ async def api_get_config():
     return settings()
 
 
+@router.get("/api/scenes")
+async def api_scenes():
+    """The place per OBS scene: {scene: {box?, hidden?}}, and the scene that is live."""
+    return {"ok": True, "scenes": SCENES, "scene_keys": list(SCENE_KEYS), "scene": LIVE_SCENE}
+
+
 @router.post("/api/config")
 async def api_set_config(request: Request):
+    global SCENES
     incoming = await request.json()
-    STORE["settings"] = _deep_merge(settings(), incoming)
+    if not isinstance(incoming, dict):
+        return JSONResponse({"ok": False, "error": "send the settings as a JSON object"}, status_code=400)
+    if incoming.get("scene"):
+        # one scene's own place: {"scene": "Gaming", "box": {"x": 60, "y": 5, "w": 35, "h": 35}, "hidden": true}.
+        # A key sent as null goes back to the shared place; "reset": true gives the scene the shared place back.
+        # A box may give only some of x, y, w, h: the rest are the scene's as they are now.
+        scene = str(incoming["scene"])[:200]
+        if isinstance(incoming.get("box"), dict):
+            incoming["box"] = clean_box({**config_for(scene)["box"], **incoming["box"]})
+            if not incoming["box"]:
+                return JSONResponse({"ok": False, "error": "box is {x, y, w, h} in % of the screen"}, status_code=400)
+        elif incoming.get("box") is not None:
+            return JSONResponse({"ok": False, "error": "box is {x, y, w, h} in % of the screen"}, status_code=400)
+        own = {} if incoming.get("reset") else {**SCENES.get(scene, {}), **{k: incoming[k] for k in SCENE_KEYS if k in incoming}}
+        SCENES = save_scenes({**{k: v for k, v in SCENES.items() if k != scene},
+                              scene: {k: v for k, v in own.items() if v is not None}})
+        await HUB.broadcast_config()
+        return {"ok": True, "scene": scene, "own": SCENES.get(scene, {}), "place": config_for(scene)["box"],
+                "hidden": config_for(scene)["hidden"], "scenes": SCENES}
+    incoming.pop("hidden", None)                 # only a scene can hide clips
+    merged = _deep_merge(settings(), incoming)   # a box may give only some of x, y, w, h
+    if "box" in incoming and not clean_box(merged.get("box")):
+        return JSONResponse({"ok": False, "error": "box is {x, y, w, h} in % of the screen"}, status_code=400)
+    STORE["settings"] = clean_settings(merged)
     save_store()
     await HUB.broadcast_config()
     return {"ok": True, "config": settings()}
@@ -1570,9 +1717,11 @@ async def api_set_config(request: Request):
 async def ws_overlay(ws: WebSocket):
     await ws.accept()
     HUB.overlay.add(ws)
+    if "scene" in ws.query_params:                # ?scene=Name: that scene's place, whatever is live in OBS
+        HUB.fixed[ws] = ws.query_params["scene"]
     await ensure_started()
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": settings()}))
+        await ws.send_text(json.dumps(HUB.overlay_config(ws)))
         # A reloaded OBS source rejoins mid-clip instead of sitting blank.
         if PLAYER["state"] in ("playing", "paused") and PLAYER["item_id"]:
             asyncio.create_task(_resume_overlay(ws))
@@ -1587,6 +1736,7 @@ async def ws_overlay(ws: WebSocket):
         pass
     finally:
         HUB.overlay.discard(ws)
+        HUB.fixed.pop(ws, None)
         GAVE_UP.discard(ws)
 
 
@@ -1616,7 +1766,7 @@ async def ws_panel(ws: WebSocket):
     HUB.panel.add(ws)
     await ensure_started()
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": settings()}))
+        await ws.send_text(json.dumps({"type": "config", "config": settings(), "scenes": SCENES, "scene": LIVE_SCENE}))
         await ws.send_text(json.dumps({"type": "queue",
                                        "queue": [public_entry(e) for e in STORE["queue"]]}))
         await ws.send_text(json.dumps({"type": "player", "player": player_snapshot()}))
@@ -1651,6 +1801,8 @@ def attach_clips(app, port: int = 4747) -> None:
     first panel or overlay request. Call start_clips()/stop_clips() from that
     lifespan to start at boot instead.
     """
+    global LIVE_SCENE
+    LIVE_SCENE = _obs_scene()
     app.include_router(router)
     print(f"  Clips panel:         http://localhost:{port}/clips", flush=True)
     print(f"  Clips overlay:       http://localhost:{port}/clips/overlay", flush=True)

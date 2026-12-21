@@ -1,7 +1,7 @@
 {
   "id": "obs_link",
   "name": "OBS Link",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "api": 1,
   "description": "One connection from Hexcast to OBS (obs-websocket), shared by every plugin that needs it. Adds an Add to OBS button next to every plugin's OBS address (the Browser source is made for you), lets the overlays keep a different place in every scene, and shows every overlay piece on one picture of a scene to drag into place. Set the OBS address and password once here.",
   "icon": "🔗",

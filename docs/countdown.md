@@ -98,6 +98,22 @@ anchor, and a number of seconds remaining:
 The **On** switch on each row arms or disarms that cue without deleting it;
 the **✕** removes the row. All cues share the one master timer.
 
+**Hide countdown timer while it plays.** Tick it on a row and the countdown's
+numbers and words (the digits, the caption and the text at zero) fade off the
+overlay when that cue's clip starts, and come back when the clip has played its
+length, so a video runs without the timer over it. The length is the one the
+soundboard plays (its trimmed length). The background panel stays. Details:
+
+- Two hiding cues that overlap keep the timer hidden until the later one is over.
+- Pausing the countdown leaves it hidden (the clip plays on); **Reset**, or
+  **Start** again, shows it at once.
+- A clip that does not play (not in the library any more, or still in its
+  cooldown) hides nothing. A clip whose length cannot be read keeps the timer
+  hidden until Reset or the next Start.
+- The countdown cannot tell when a clip is stopped early from the soundboard: it
+  shows again after the clip's full length.
+- The Timer card says **hidden while a clip plays** meanwhile.
+
 Details worth knowing:
 
 - Cues fire through the soundboard's own play path, so each clip's saved
@@ -137,13 +153,16 @@ else, as a `media_cues` array. Each entry is an object:
 {
   "media_cues": [
     {"enabled": true, "kind": "audio", "name": "intro", "anchor": "end",   "offset": 0},
-    {"enabled": true, "kind": "video", "name": "sting",  "anchor": "start", "offset": 30}
+    {"enabled": true, "kind": "video", "name": "sting",  "anchor": "start", "offset": 30, "hide": true}
   ]
 }
 ```
 
 `anchor` is `"end"` (clip finishes at `offset` seconds remaining) or
 `"start"` (clip fires when the countdown reaches `offset` seconds remaining).
+`hide` (default `false`) hides the countdown's numbers and words while that
+clip plays. The timer snapshot (`/countdown/api/status`, the `timer` messages)
+has `"cue_hidden": true` while they are hidden.
 Posting `media_cues` replaces the whole list. The legacy single-cue keys
 (`media_enabled` / `media_kind` / `media_name` / `media_end_offset`) are still
 read once and migrated into a one-element `media_cues` list automatically.

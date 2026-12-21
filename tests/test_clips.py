@@ -28,6 +28,7 @@ def world(real_world):
     # clips.json is a legacy config: left in the shared test config folder it would make a later test's
     # Hexcast (test_core_app's "fresh download") install Clips on its own
     (real_world.config / "clips.json").unlink(missing_ok=True)
+    (real_world.config / "clips_scenes.json").unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -59,7 +60,8 @@ def queued(api):
 
 def test_the_manifest_version_was_bumped():
     manifest = json.loads((ROOT / "catalog" / "clips" / "plugin.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == "1.2.2"
+    assert manifest["version"] == "1.3.0"
+    assert manifest["recommends"] == ["obs_link"]
 
 
 def test_a_rename_is_what_the_queue_and_the_player_show(api, clips, entry):
@@ -514,6 +516,158 @@ def test_the_settings_tab_has_the_shoutout_settings_of_the_twitch_plugin():
 def test_the_page_lists_the_shoutouts():
     html = (STATIC / "clips_panel.html").read_text(encoding="utf-8")
     assert 'id="solist"' in html and "m.type==='shoutouts'" in html and "/clips/api/shoutouts/clear" in html
+
+
+# ---------------------------------------------------------------- where the clip plays (a box, per OBS scene with OBS Link)
+
+FULL = {"x": 0.0, "y": 0.0, "w": 100.0, "h": 100.0}
+
+
+def test_a_clip_plays_full_screen_until_a_box_is_placed(api, clips):
+    assert api.get("/clips/api/config").json()["box"] == FULL
+    with api.websocket_connect("/clips/ws/overlay") as ws:
+        m = ws.receive_json()
+        assert m["type"] == "config" and m["config"]["box"] == FULL and m["config"]["hidden"] is False
+
+
+def test_the_box_is_kept_on_the_screen(api, clips):
+    assert clips.clean_box({"x": 90, "y": -5, "w": 30, "h": 2}) == {"x": 70.0, "y": 0.0, "w": 30.0, "h": 5.0}
+    assert clips.clean_box({"x": "1", "y": 2.345, "w": 500, "h": 50}) == {"x": 0.0, "y": 2.35, "w": 100.0, "h": 50.0}
+    assert clips.clean_box({"x": 1, "y": 2, "w": 3}) is None and clips.clean_box("big") is None
+    assert clips.clean_box({"x": float("nan"), "y": 0, "w": 50, "h": 50}) is None
+    r = api.post("/clips/api/config", json={"box": {"x": 60, "y": 5, "w": 35, "h": 35}}).json()
+    assert r["config"]["box"] == {"x": 60.0, "y": 5.0, "w": 35.0, "h": 35.0}
+    r = api.post("/clips/api/config", json={"box": {"w": 50}}).json()                  # only the width: the rest stay
+    assert r["config"]["box"] == {"x": 50.0, "y": 5.0, "w": 50.0, "h": 35.0}
+    assert api.post("/clips/api/config", json={"box": "big"}).status_code == 400
+    assert api.post("/clips/api/config", json={"box": {"x": "left"}}).status_code == 400
+    r = api.post("/clips/api/config", json={"hidden": True, "volume": 0.5}).json()      # only a scene hides clips
+    assert "hidden" not in r["config"] and r["config"]["volume"] == 0.5
+    assert json.loads(clips.STORE_PATH.read_text(encoding="utf-8"))["settings"]["box"]["w"] == 50.0
+    assert clips.load_store()["settings"]["box"] == {"x": 50.0, "y": 5.0, "w": 50.0, "h": 35.0}
+
+
+def test_settings_from_before_the_box_play_full_screen(clips):
+    clips.STORE_PATH.write_text(json.dumps({"settings": {"volume": 0.4, "credit": {"enabled": True}}}), encoding="utf-8")
+    st = clips.load_store()["settings"]
+    assert st["box"] == FULL and st["volume"] == 0.4 and st["credit"]["enabled"] and st["credit"]["x"] == 50.0
+    clips.STORE_PATH.write_text(json.dumps({"settings": {"box": {"x": "?"}}}), encoding="utf-8")
+    assert clips.load_store()["settings"]["box"] == FULL                                # a broken box: full screen
+
+
+def test_a_scene_can_have_its_own_box_or_hide_clips(api, clips):
+    api.post("/clips/api/config", json={"box": {"x": 10, "y": 10, "w": 50, "h": 50}})
+    r = api.post("/clips/api/config", json={"scene": "Gaming", "box": {"x": 60, "y": 5, "w": 35, "h": 35}}).json()
+    assert r["own"] == {"box": {"x": 60.0, "y": 5.0, "w": 35.0, "h": 35.0}} and r["hidden"] is False
+    assert api.get("/clips/api/config").json()["box"]["x"] == 10.0                     # every other scene is as it was
+    assert clips.config_for("Gaming")["box"]["x"] == 60.0 and clips.config_for("Talk")["box"]["x"] == 10.0
+    r = api.post("/clips/api/config", json={"scene": "Gaming", "box": {"y": 50}}).json()  # a scene's box can be nudged too
+    assert r["place"] == {"x": 60.0, "y": 50.0, "w": 35.0, "h": 35.0}
+    r = api.post("/clips/api/config", json={"scene": "Talk", "box": {"w": 20}}).json()   # ... starting from the shared one
+    assert r["place"] == {"x": 10.0, "y": 10.0, "w": 20.0, "h": 50.0}
+    assert api.post("/clips/api/config", json={"scene": "Talk", "box": "big"}).status_code == 400
+    r = api.post("/clips/api/config", json={"scene": "Start", "hidden": True}).json()
+    assert r["own"] == {"hidden": True} and r["hidden"] is True and r["place"]["x"] == 10.0
+    sc = api.get("/clips/api/scenes").json()
+    assert set(sc["scenes"]) == {"Gaming", "Talk", "Start"} and sc["scene_keys"] == ["box", "hidden"]
+    assert clips.load_scenes() == sc["scenes"]                                          # kept in config/clips_scenes.json
+    assert api.post("/clips/api/config", json={"scene": "Start", "hidden": None}).json()["own"] == {}
+    api.post("/clips/api/config", json={"scene": "Gaming", "reset": True})
+    assert set(clips.load_scenes()) == {"Talk"}
+    with api.websocket_connect("/clips/ws/panel") as ws:                                # the tab gets the scenes with the settings
+        m = ws.receive_json()
+        assert m["type"] == "config" and m["scenes"] == {"Talk": {"box": {"x": 10.0, "y": 10.0, "w": 20.0, "h": 50.0}}}
+
+
+def test_the_overlay_plays_in_the_place_of_the_live_scene(api, clips, monkeypatch):
+    api.post("/clips/api/config", json={"scene": "Gaming", "box": {"x": 60, "y": 5, "w": 35, "h": 35}})
+    api.post("/clips/api/config", json={"scene": "Start", "hidden": True})
+    monkeypatch.setattr(clips, "LIVE_SCENE", "Gaming")
+    with api.websocket_connect("/clips/ws/overlay") as ws, api.websocket_connect("/clips/ws/overlay?scene=Start") as start, \
+            api.websocket_connect("/clips/ws/overlay?scene=") as shared:
+        assert ws.receive_json()["config"]["box"]["x"] == 60.0
+        m = start.receive_json()["config"]                                              # opened for one scene: always that one's
+        assert m["hidden"] is True and m["box"] == FULL
+        assert shared.receive_json()["config"]["box"] == FULL
+        api.post("/clips/api/config", json={"scene": "Gaming", "box": {"w": 40}})       # a change reaches each overlay as its scene has it
+        assert ws.receive_json()["config"]["box"]["w"] == 40.0
+        assert start.receive_json()["config"]["hidden"] is True and shared.receive_json()["config"]["box"] == FULL
+
+
+def test_a_scene_change_moves_the_clip(clips, monkeypatch):
+    sent = []
+
+    async def broadcast():
+        sent.append(clips.LIVE_SCENE)
+
+    monkeypatch.setattr(clips.HUB, "broadcast_config", broadcast)
+    monkeypatch.setattr(clips, "LIVE_SCENE", "")
+    clips.SCENES = {"Gaming": {"box": {"x": 60.0, "y": 5.0, "w": 35.0, "h": 35.0}}}
+    try:
+        plugin = importlib.import_module("hexcast_plugins.clips.plugin")
+        asyncio.run(plugin.scene_changed("Talk"))                                       # Talk uses the shared box: nothing to send
+        asyncio.run(plugin.scene_changed("Gaming"))
+        asyncio.run(plugin.scene_changed("Gaming"))                                     # the same scene again: nothing
+        asyncio.run(plugin.scene_changed("Talk"))
+        assert sent == ["Gaming", "Talk"] and clips.LIVE_SCENE == "Talk"
+    finally:
+        clips.SCENES = {}
+
+
+def test_the_page_overlay_and_scene_layout_have_the_box():
+    html = (STATIC / "clips_panel.html").read_text(encoding="utf-8")
+    assert 'id="pl-stage"' in html and "HexObs.sceneTabs($('scene-tabs')" in html and "{scene:PL_SCENE, box:box}" in html
+    ov = (STATIC / "clips_overlay.html").read_text(encoding="utf-8")
+    assert '<div id="box">' in ov and "place(m.config && m.config.box, m.config && m.config.hidden)" in ov
+    assert "'/clips/ws/overlay' + (scene ? '?scene='" in ov
+    js = (STATIC / "scene_layout.js").read_text(encoding="utf-8")
+    assert "L.clips = {" in js and 'kind: "box"' in js
+
+
+def test_the_scene_layout_adapter_reads_and_saves_through_the_clips_api(api, clips):
+    """Runs scene_layout.js with node, its fetch answered by the real Clips routes."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    api.post("/clips/api/config", json={"scene": "Gaming", "box": {"x": 60, "y": 5, "w": 35, "h": 35}})
+    api.post("/clips/api/config", json={"scene": "Start", "hidden": True})
+    script = """
+      const fs = require('fs'), vm = require('vm'), calls = [];   // node -e: argv[1] and [2] are ours
+      const answers = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+      const sb = { window: {}, JSON, Object, Promise, encodeURIComponent,
+        fetch: (u, o) => { calls.push([u, o && o.body ? JSON.parse(o.body) : null]); return Promise.resolve({ json: () => Promise.resolve(answers[u] || {ok: true}) }); } };
+      vm.createContext(sb); vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sb);
+      const L = sb.window.HexLayout.clips;
+      (async () => {
+        const out = { all: await L.load(''), gaming: await L.load('Gaming'), start: await L.load('Start'), talk: await L.load('Talk') };
+        calls.length = 0;
+        await L.move('Gaming', 'clip', {x: 1, y: 2, w: 30, h: 40}); await L.move('', 'clip', {x: 5, y: 6, w: 50, h: 50});
+        await L.hide('Talk', 'clip', true); await L.hide('Talk', 'clip', false); await L.reset('Gaming');
+        out.calls = calls; console.log(JSON.stringify(out));
+      })();
+    """
+    answers = {"/clips/api/config": api.get("/clips/api/config").json(), "/clips/api/scenes": api.get("/clips/api/scenes").json()}
+    tmp = clips.CONFIG_DIR / "clips_layout_answers.json"
+    tmp.write_text(json.dumps(answers), encoding="utf-8")
+    try:
+        r = subprocess.run([node, "-e", script, str(tmp), str(STATIC / "scene_layout.js")], capture_output=True, encoding="utf-8", timeout=60)
+    finally:
+        tmp.unlink(missing_ok=True)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    (a,), (g,), (st,), (t,) = (got[k]["items"] for k in ("all", "gaming", "start", "talk"))
+    assert (a["kind"], a["x"], a["w"], a["own"], a["canHide"]) == ("box", 0, 100, False, False)
+    assert (g["x"], g["w"], g["own"], g["hidden"]) == (60, 35, True, False)
+    assert (st["x"], st["own"], st["hidden"], st["canHide"]) == (0, True, True, True)
+    assert (t["own"], t["hidden"]) == (False, False)
+    # what it sends is what the Clips API takes
+    for url, body in got["calls"]:
+        assert url == "/clips/api/config"
+        assert api.post(url, json=body).json()["ok"], body
+    assert [b for _, b in got["calls"]] == [
+        {"scene": "Gaming", "box": {"x": 1, "y": 2, "w": 30, "h": 40}}, {"box": {"x": 5, "y": 6, "w": 50, "h": 50}},
+        {"scene": "Talk", "hidden": True}, {"scene": "Talk", "hidden": None}, {"scene": "Gaming", "reset": True}]
+    assert clips.config_for("Gaming")["box"] == clips.config_for("")["box"] == {"x": 5.0, "y": 6.0, "w": 50.0, "h": 50.0}
 
 
 # ---------------------------------------------------------------- the browser scripts (checked with node when it is installed)

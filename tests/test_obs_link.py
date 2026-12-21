@@ -364,7 +364,7 @@ def test_the_other_plugins_are_told_when_the_scene_changes(world):
     asyncio.run(main())
 
 
-LAYOUT_PLUGINS = ("captions", "chips", "countdown", "giveaways", "music", "net_dive", "pictures", "ticker", "twitch")
+LAYOUT_PLUGINS = ("captions", "chips", "clips", "countdown", "giveaways", "music", "net_dive", "pictures", "ticker", "twitch")
 
 
 def test_the_scene_layout_lists_the_running_plugins_that_can_be_placed(world):

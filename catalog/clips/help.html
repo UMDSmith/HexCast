@@ -6,6 +6,10 @@
     pre-download is enabled. <code>{ref}</code> is a <b>#number</b>, item id, exact clip slug,
     or <code>next</code> (first still-queued item). All endpoints return
     <code>{"ok": true/false, ...}</code>.</p>
+  <p class="hint"><b>Where clips play</b> (Settings tab): the OBS source covers the whole canvas and the
+    clip plays in a box you drag and resize on a picture of the screen (full screen to start with). With
+    the <b>OBS Link</b> plugin each OBS scene can have its own box, or hide clips; the OBS Link tab's
+    Scene layout moves the same box. The channel credit sits on the box and moves with it.</p>
   <p class="hint"><b>Auto-level clip volume</b> (Settings tab) measures each clip's loudness on the
     server with ffmpeg (nothing downloaded) and turns louder clips down so clips and <code>!so</code>
     shoutouts arrive at a consistent volume (target default <code>-16</code> LUFS). It normalises toward
@@ -18,6 +22,8 @@
     <tr><td>GET /clips/api/status</td><td>player state, current item, queue counts</td></tr>
     <tr><td>GET /clips/api/remove/{ref}</td><td>remove an item (also DELETE /clips/api/queue/{ref})</td></tr>
     <tr><td>POST /clips/api/title</td><td>rename an item: <code>{"ref": "7", "title": "My title"}</code>; an empty title restores the original</td></tr>
+    <tr><td>POST /clips/api/config</td><td>settings; <code>{"box": {"x": 60, "y": 5, "w": 35, "h": 35}}</code> places the clip (% of the screen), <code>{"scene": "Gaming", "box": {...}}</code>, <code>{"scene": "Starting", "hidden": true}</code> or <code>{"scene": "Gaming", "reset": true}</code> one OBS scene's place</td></tr>
+    <tr><td>GET /clips/api/scenes</td><td>each OBS scene's own place and the scene that is live</td></tr>
     <tr><td>POST /clips/api/reset_numbers</td><td>renumber the queue 1..N and restart the counter</td></tr>
     <tr><td>GET /clips/api/shoutout/{channel}?count=2</td><td>play random clips from a Twitch channel back to back, ephemerally (never put in the clip queue or saved). A shoutout asked for while another is on screen waits its turn (the answer then has <code>"queued": true</code>); the same channel is not lined up twice; Stop, or playing a queue item by hand, clears the ones waiting</td></tr>
     <tr><td>GET /clips/api/shoutouts</td><td>the shoutouts since Hexcast started (<code>waiting</code>, <code>playing</code>, <code>played</code>, <code>skipped</code>) and <code>counts</code>: how many times each channel has been shouted out, all-time</td></tr>

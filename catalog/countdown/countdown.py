@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import json
+import math
 import os
 import time
 import urllib.parse
@@ -80,7 +81,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     #                     server reads the clip's playable length and works
     #                     backwards so (e.g.) intro music finishes exactly at 0:00.
     # Each cue: {"enabled": bool, "kind": "audio"|"video", "name": str,
-    #            "anchor": "start"|"end", "offset": int}  (offset = seconds remaining)
+    #            "anchor": "start"|"end", "offset": int,  (offset = seconds remaining)
+    #            "hide": bool}  (hide the countdown's numbers and words while the clip plays)
     "media_cues": [],
 
     # --- text / format ---
@@ -156,6 +158,7 @@ def _norm_cue(c: dict) -> dict:
         "name": str(c.get("name", "") or "").strip(),
         "anchor": anchor,
         "offset": off,
+        "hide": bool(c.get("hide", False)),
     }
 
 
@@ -286,6 +289,53 @@ _APP = None                               # FastAPI app, set by attach_countdown
 MEDIA_TASKS: list[asyncio.Task] = []     # one pending "trigger at start_epoch" task per armed cue
 MEDIA_FIRED: dict[int, bool] = {}        # cue index -> fired this run (so a cue fires once)
 
+# A cue with "hide" on hides the countdown's numbers and words (the digits, the caption, the text at zero) from
+# the moment its clip is fired until the clip has played its length - the soundboard clip's trimmed length - so
+# a video runs without the timer over it. The background panel stays. Several hiding cues overlap: the timer
+# shows again when the last of them is over. A clip whose length cannot be read keeps the timer hidden until
+# the countdown is started again or reset. Pausing the countdown does not end it: the clip plays on.
+CUE_HIDE: dict[str, float] = {"until": 0.0}     # epoch when the timer shows again (inf: until start/reset)
+_CUE_HIDE_TASK: asyncio.Task | None = None
+
+
+def cue_hidden() -> bool:
+    return CUE_HIDE["until"] > time.time()
+
+
+async def _hide_timer_for(seconds: float | None) -> None:
+    """Hide the numbers and words for `seconds` from now (None: until the countdown is started again or reset)."""
+    global _CUE_HIDE_TASK
+    until = math.inf if seconds is None else time.time() + max(0.0, float(seconds))
+    if until <= CUE_HIDE["until"]:
+        return                                   # already hidden for at least that long
+    was = cue_hidden()
+    CUE_HIDE["until"] = until
+    if _CUE_HIDE_TASK is not None and not _CUE_HIDE_TASK.done():
+        _CUE_HIDE_TASK.cancel()
+    _CUE_HIDE_TASK = asyncio.create_task(_show_timer_at(until)) if until != math.inf else None
+    print(f"[countdown cue] timer hidden {'until start/reset' if seconds is None else f'for {seconds:.1f}s'}", flush=True)
+    if not was:
+        await HUB.broadcast_timer()
+
+
+async def _show_timer_at(until: float) -> None:
+    try:
+        await asyncio.sleep(max(0.0, until - time.time()))
+        if CUE_HIDE["until"] == until:
+            CUE_HIDE["until"] = 0.0
+            await HUB.broadcast_timer()
+    except asyncio.CancelledError:
+        pass
+
+
+def show_timer() -> None:
+    """The numbers and words show again (a new run, or a reset). The caller sends the timer round."""
+    global _CUE_HIDE_TASK
+    CUE_HIDE["until"] = 0.0
+    if _CUE_HIDE_TASK is not None and not _CUE_HIDE_TASK.done():
+        _CUE_HIDE_TASK.cancel()
+    _CUE_HIDE_TASK = None
+
 
 def _client() -> httpx.AsyncClient:
     if _APP is not None:
@@ -322,22 +372,39 @@ async def _clip_play_seconds(kind: str, name: str) -> float | None:
     return None
 
 
-async def _fire_media_clip(kind: str, name: str) -> None:
-    """Trigger one soundboard clip via its public /api/play endpoint."""
+async def _fire_media_clip(kind: str, name: str) -> tuple[bool, float | None]:
+    """Trigger one soundboard clip via its public /api/play endpoint. Answers whether the soundboard played it,
+    and how long it plays when the soundboard says (its trimmed length)."""
     name = (name or "").strip()
     if not name:
-        return
+        return False, None
     url = f"/api/play/{kind}/{urllib.parse.quote(name)}"
     try:
         async with _client() as c:
             r = await c.get(url)
             print(f"[countdown cue] /api/play {kind}/{name!r} -> {r.status_code} {r.text[:200]}", flush=True)
+            if r.status_code != 200:
+                return False, None
+            try:
+                body = r.json()
+            except ValueError:
+                return True, None
+            if not isinstance(body, dict):
+                return True, None
+            # a clip still in its cooldown is answered "suppressed": nothing plays
+            if body.get("ok") is False or body.get("suppressed"):
+                return False, None
+            length = body.get("length")
+            return True, (float(length) if isinstance(length, (int, float)) and length > 0 else None)
     except Exception as exc:
         print(f"[countdown cue] /api/play failed: {exc}", flush=True)
+        return False, None
 
 
-async def _cue_runner(idx: int, kind: str, name: str, delay: float) -> None:
-    """Sleep until the computed start moment, then fire this cue's clip once."""
+async def _cue_runner(idx: int, kind: str, name: str, delay: float,
+                      hide: bool = False, length: float | None = None) -> None:
+    """Sleep until the computed start moment, then fire this cue's clip once (and hide the timer while it
+    plays when the cue says so; `length` is the clip's playable length when it is already known)."""
     try:
         if delay > 0:
             await asyncio.sleep(delay)
@@ -349,7 +416,11 @@ async def _cue_runner(idx: int, kind: str, name: str, delay: float) -> None:
             return
         MEDIA_FIRED[idx] = True
         print(f"[countdown cue] FIRING #{idx} {kind}/{name!r}", flush=True)
-        await _fire_media_clip(kind, name)
+        played, playing_for = await _fire_media_clip(kind, name)
+        if hide and played:
+            if playing_for is None:
+                playing_for = length if length is not None else await _clip_play_seconds(kind, name)
+            await _hide_timer_for(playing_for)
     except asyncio.CancelledError:
         pass
 
@@ -376,6 +447,7 @@ async def _schedule_media_cues(reset_fired: bool = True) -> None:
     _cancel_media_cues()
     if reset_fired:
         MEDIA_FIRED = {}
+        show_timer()                    # a new run: the numbers show until one of its cues hides them
     if not TIMER["running"] or TIMER["ends_at"] is None:
         print("[countdown cue] skip: timer not running", flush=True)
         return
@@ -390,6 +462,7 @@ async def _schedule_media_cues(reset_fired: bool = True) -> None:
         kind = str(cue.get("kind", "audio"))
         offset = float(cue.get("offset", 0) or 0)
         anchor = str(cue.get("anchor", "end"))
+        clip_len = None
         if anchor == "start":
             start_epoch = ends_at - offset
             detail = "start-at"
@@ -404,7 +477,7 @@ async def _schedule_media_cues(reset_fired: bool = True) -> None:
         delay = start_epoch - now
         print(f"[countdown cue] armed #{idx}: {kind}/{name!r} {detail} "
               f"offset={offset:.0f}s -> fires in {delay:.2f}s", flush=True)
-        MEDIA_TASKS.append(asyncio.create_task(_cue_runner(idx, kind, name, delay)))
+        MEDIA_TASKS.append(asyncio.create_task(_cue_runner(idx, kind, name, delay, bool(cue.get("hide")), clip_len)))
 
 
 def _target_epoch(hhmmss: str) -> float:
@@ -431,13 +504,13 @@ def _initial_remaining() -> float:
 
 
 def timer_snapshot() -> dict:
-    """Current remaining time + running flag for the overlay/panel."""
+    """Current remaining time + running flag for the overlay/panel, and whether a cue's clip hides the numbers."""
     if TIMER["running"] and TIMER["ends_at"] is not None:
-        return {"running": True, "remaining": max(0.0, TIMER["ends_at"] - time.time())}
+        return {"running": True, "remaining": max(0.0, TIMER["ends_at"] - time.time()), "cue_hidden": cue_hidden()}
     rem = TIMER["remaining"]
     if rem is None:
         rem = _initial_remaining()
-    return {"running": False, "remaining": float(rem)}
+    return {"running": False, "remaining": float(rem), "cue_hidden": cue_hidden()}
 
 
 def _apply_action(action: str, body: dict) -> None:
@@ -589,13 +662,16 @@ async def api_timer(request: Request):
         return JSONResponse({"error": "unknown action"}, status_code=400)
     _apply_action(action, body)
     # Arm the media cue on a fresh start, re-arm (without re-firing) on resume,
-    # and tear it down on pause/reset.
+    # and tear it down on pause/reset. A reset shows the numbers again; a pause leaves
+    # them hidden while a cue's clip plays on.
     if action == "start":
         await _schedule_media_cues(reset_fired=True)
     elif action == "resume":
         await _schedule_media_cues(reset_fired=False)
     else:  # pause | reset
         _cancel_media_cues()
+        if action == "reset":
+            show_timer()
     await HUB.broadcast_timer()
     return {"ok": True, "timer": timer_snapshot()}
 
