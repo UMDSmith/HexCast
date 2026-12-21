@@ -79,6 +79,12 @@
 <div id="hexbar" data-section="Countdown" data-key="countdown"></div>
 
 <main>
+  <div class="card" id="stale" hidden style="border-color:var(--warn)">
+    <h2>Countdown was updated</h2>
+    <p class="hint">This page is from before the update and does not know every setting: reload it before you press Save or Start, or what it does not know is saved the old way.</p>
+    <button class="act" id="stale-reload">Reload this page</button>
+  </div>
+
   <div class="card">
     <h2>OBS browser source</h2>
     <p class="hint">Add this as a Browser source in OBS (1920×1080). It scales to whatever size you give it.</p>
@@ -119,7 +125,7 @@
 
   <div class="card">
     <h2>Media cues</h2>
-    <p class="hint">Auto-fire soundboard clips against this master timer — add as many as you like. Each clip is anchored to a countdown threshold (seconds remaining): <b>Start at</b> fires the clip when the countdown hits that point; <b>End at</b> makes the clip <i>finish</i> at that point (the server reads the clip's trimmed length and counts back to start it on time — e.g. intro music finishing exactly at 0:00). Armed when you press <b>Start</b> (or on autostart). <b>Hide countdown timer while it plays</b> takes the numbers and words off the overlay from when that clip starts until it has played its (trimmed) length, so a video runs without the timer over it; the background panel stays. A reset, or starting again, shows them at once.</p>
+    <p class="hint">Auto-fire soundboard clips against this master timer — add as many as you like. Each clip is anchored to a countdown threshold (seconds remaining): <b>Start at</b> fires the clip when the countdown hits that point; <b>End at</b> makes the clip <i>finish</i> at that point (the server reads the clip's trimmed length and counts back to start it on time — e.g. intro music finishing exactly at 0:00). Armed when you press <b>Start</b> (or on autostart); saved while the countdown runs, they count for that run (one that already played does not play again). <b>Hide countdown timer while it plays</b> takes the numbers and words off the overlay from when that clip starts until it has played its (trimmed) length, so a video runs without the timer over it; the background panel stays. A reset, or starting again, shows them at once.</p>
     <div id="cue-list"></div>
     <div class="row"><button type="button" class="sec" id="cue-add">+ Add clip</button></div>
   </div>
@@ -621,12 +627,17 @@ function tick(){
 setInterval(tick, 200);
 function onTimer(m){ T.running=!!m.running; T.remaining=+m.remaining||0; T.anchor=performance.now(); T.cueHidden=!!m.cue_hidden; tick(); }
 
+var PAGE_VERSION = '__COUNTDOWN_VERSION__';     // which Countdown served this page
+$('stale-reload').addEventListener('click', function(){ location.reload(); });
 function connect(){
   var proto = location.protocol === 'https:' ? 'wss' : 'ws';
   var ws = new WebSocket(proto + '://' + location.host + '/countdown/ws/panel');
   ws.onmessage = function(e){
     var m; try{ m=JSON.parse(e.data); }catch(err){ return; }
-    if(m.type === 'config'){ if(!CFG) loadConfig(m.config); }   // load once; don't clobber edits
+    if(m.type === 'config'){
+      if(m.version && m.version !== PAGE_VERSION) $('stale').hidden = false;   // Countdown was updated since this page opened
+      if(!CFG) loadConfig(m.config);   // load once; don't clobber edits
+    }
     else if(m.type === 'timer') onTimer(m);
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };

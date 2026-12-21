@@ -22,8 +22,9 @@
     <code>offset</code> (seconds remaining at the threshold; <code>0</code> = at zero),
     <code>hide</code> (bool: <b>Hide countdown timer while it plays</b> — the numbers and words leave the
     overlay from when the clip starts until it has played its trimmed length; the background stays; a reset
-    or a new start shows them at once). Read when
-    the timer starts — pause cancels pending cues, resume re-arms them. The legacy single-cue keys
+    or a new start shows them at once; a cue sent without <code>hide</code> keeps the one it has). Read when
+    the timer starts, and again when cues are saved while it runs (a cue that already played does not play
+    again) — pause cancels pending cues, resume re-arms them. The legacy single-cue keys
     (<code>media_enabled</code>/<code>media_kind</code>/<code>media_name</code>/<code>media_end_offset</code>)
     are still migrated automatically.</p>
   <pre>curl -X POST http://localhost:4747/countdown/api/timer -H "Content-Type: application/json" -d "{\"action\":\"start\",\"seconds\":90}"

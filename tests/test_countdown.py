@@ -61,7 +61,7 @@ def test_the_manifest_version_was_bumped():
     import json
     from pathlib import Path
     manifest = json.loads((Path(__file__).resolve().parent.parent / "catalog" / "countdown" / "plugin.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == "1.2.0"
+    assert manifest["version"] == "1.2.1"
 
 
 def test_a_cue_keeps_its_hide_tick_box(world, cd):
@@ -222,3 +222,66 @@ def test_an_end_at_zero_cue_hides_the_numbers_until_zero(cd, played):
         cd.CONFIG["media_cues"] = old
         cd.TIMER.update(running=False, ends_at=None)
     assert played["sent"] == [True, False]
+
+
+def test_saving_the_cues_while_the_countdown_runs_takes_effect_in_that_run(world, cd, played):
+    """The tick box (or any cue change) saved while a countdown is already running counts for that run: the cues
+    are armed again. One that already played does not play again, and a new one whose moment is gone is not
+    played the moment Save is pressed."""
+    import time
+    import httpx
+
+    def cue(name, hide, offset=0, anchor="end"):
+        return {"enabled": True, "kind": "audio", "name": name, "anchor": anchor, "offset": offset, "hide": hide}
+
+    async def main():
+        c = httpx.AsyncClient(transport=httpx.ASGITransport(app=world.app), base_url="http://hexcast.test")
+        await c.post("/countdown/api/config", json={"media_cues": [cue("intro", False)]})
+        played["length"] = 0.3
+        cd.TIMER.update(running=True, ends_at=time.time() + 0.6)                  # it plays in 0.3 s, without hiding
+        await cd._schedule_media_cues(reset_fired=True)
+        await asyncio.sleep(0.05)
+        r = await c.post("/countdown/api/config", json={"media_cues": [cue("intro", True)]})    # the tick, mid-run
+        assert r.json()["config"]["media_cues"][0]["hide"] is True
+        await asyncio.sleep(0.35)
+        assert played["played"] == [("audio", "intro")] and cd.cue_hidden()
+        # saved again after it played: it does not play twice; a cue added for 5 s left (gone by) is not played now
+        await c.post("/countdown/api/config", json={"media_cues": [cue("late", True, offset=5, anchor="start"), cue("intro", True)]})
+        await asyncio.sleep(0.1)
+        assert played["played"] == [("audio", "intro")]
+        await c.aclose()
+
+    cd.MEDIA_FIRED.clear()
+    try:
+        asyncio.run(main())
+    finally:
+        cd._cancel_media_cues()
+        cd.TIMER.update(running=False, ends_at=None)
+
+
+def test_a_page_from_before_an_update_is_noticed_and_cannot_undo_the_tick(world, cd):
+    """An OBS overlay (or the tab) opened before Countdown was updated keeps running the old page. The pages carry
+    their version and are told the running one when they connect: the overlay loads itself again, the tab says to
+    reload. And an old page's Save or Start, which sends the cues without the tick box, leaves the tick as saved."""
+    c = TestClient(world.app)
+    assert cd.VERSION == "1.2.1"
+    for path in ("/countdown/overlay", "/countdown"):
+        page = c.get(path).text
+        assert "PAGE_VERSION = '1.2.1'" in page and "__COUNTDOWN_VERSION__" not in page
+    assert "if(outdated(m.version)) return;" in c.get("/countdown/overlay").text
+    assert 'id="stale"' in c.get("/countdown").text
+    with c.websocket_connect("/countdown/ws/overlay") as ov:
+        assert ov.receive_json()["version"] == "1.2.1"
+    with c.websocket_connect("/countdown/ws/panel") as pn:
+        assert pn.receive_json()["version"] == "1.2.1"
+
+    c.post("/countdown/api/config", json={"media_cues": [{"kind": "video", "name": "Intro", "anchor": "end", "offset": 0, "hide": True},
+                                                          {"kind": "audio", "name": "beep", "anchor": "start", "offset": 10, "hide": False}]})
+    old_page = [{"enabled": True, "kind": "audio", "name": "beep", "anchor": "start", "offset": 10},        # (reordered)
+                {"enabled": True, "kind": "video", "name": "intro", "anchor": "end", "offset": "0"},
+                {"enabled": True, "kind": "video", "name": "outro", "anchor": "end", "offset": 0}]      # new: no tick
+    r = c.post("/countdown/api/config", json={"media_cues": old_page}).json()
+    assert [(q["name"], q["hide"]) for q in r["config"]["media_cues"]] == [("beep", False), ("intro", True), ("outro", False)]
+    # a page that knows the tick box can still take it off
+    r = c.post("/countdown/api/config", json={"media_cues": [{"kind": "video", "name": "intro", "anchor": "end", "offset": 0, "hide": False}]}).json()
+    assert r["config"]["media_cues"][0]["hide"] is False

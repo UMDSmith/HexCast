@@ -52,6 +52,19 @@ CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = CONFIG_DIR / "countdown.json"
 
 
+def _version() -> str:
+    try:
+        return str(json.loads((BASE_DIR / "plugin.json").read_text(encoding="utf-8")).get("version", ""))
+    except Exception:
+        return ""
+
+
+# Which Countdown this is. Its pages carry it, and are told it again when they connect: after an update Hexcast
+# closes their sockets, they connect to the new one, and a page from before loads itself again (an OBS browser
+# source otherwise keeps running the old page until someone refreshes it).
+VERSION = _version()
+
+
 def _read_static(name: str) -> str:
     path = STATIC_DIR / name
     if not path.exists():
@@ -181,6 +194,19 @@ def _migrate_cues(cfg: dict) -> dict:
     return cfg
 
 
+def _keep_unsent_cue_settings(new: list, old: list) -> list:
+    """A page from before an update does not know a cue's newer settings (the hide tick box) and sends the cues
+    without them: what it leaves out stays as it was saved, for the same cue (same clip and moment)."""
+    new = [c for c in new if isinstance(c, dict)]
+    saved = dict(zip(_cue_keys(old), old))
+    out = []
+    for c, key in zip(new, _cue_keys([_norm_cue(c) for c in new])):
+        if "hide" not in c and key in saved:
+            c = {**c, "hide": bool(saved[key].get("hide"))}
+        out.append(c)
+    return out
+
+
 def load_config() -> dict:
     raw = {}
     if CONFIG_PATH.exists():
@@ -287,7 +313,21 @@ TIMER: dict[str, Any] = {"running": False, "ends_at": None, "remaining": None}
 _PORT: int = 4747
 _APP = None                               # FastAPI app, set by attach_countdown()
 MEDIA_TASKS: list[asyncio.Task] = []     # one pending "trigger at start_epoch" task per armed cue
-MEDIA_FIRED: dict[int, bool] = {}        # cue index -> fired this run (so a cue fires once)
+MEDIA_FIRED: dict[tuple, bool] = {}      # cue (see _cue_keys) -> fired this run (so a cue fires once)
+
+
+def _cue_keys(cues: list) -> list[tuple]:
+    """Which cue is which, for "has it played this run": its clip and its moment, not its tick boxes. So the cues
+    saved again while the countdown runs (a tick box changed, another cue added, the order changed) do not play
+    one twice. Two cues alike are told apart by their count."""
+    seen: dict[tuple, int] = {}
+    out = []
+    for cue in cues:
+        k = (str(cue.get("kind", "audio")), str(cue.get("name", "")).strip().lower(),
+             str(cue.get("anchor", "end")), float(cue.get("offset", 0) or 0))
+        seen[k] = seen.get(k, 0) + 1
+        out.append(k + (seen[k],))
+    return out
 
 # A cue with "hide" on hides the countdown's numbers and words (the digits, the caption, the text at zero) from
 # the moment its clip is fired until the clip has played its length - the soundboard clip's trimmed length - so
@@ -401,7 +441,7 @@ async def _fire_media_clip(kind: str, name: str) -> tuple[bool, float | None]:
         return False, None
 
 
-async def _cue_runner(idx: int, kind: str, name: str, delay: float,
+async def _cue_runner(key, kind: str, name: str, delay: float,
                       hide: bool = False, length: float | None = None) -> None:
     """Sleep until the computed start moment, then fire this cue's clip once (and hide the timer while it
     plays when the cue says so; `length` is the clip's playable length when it is already known)."""
@@ -410,12 +450,12 @@ async def _cue_runner(idx: int, kind: str, name: str, delay: float,
             await asyncio.sleep(delay)
         # The world may have changed while we slept: only fire if the timer is
         # still running and this cue hasn't already fired this run.
-        if MEDIA_FIRED.get(idx) or not TIMER["running"]:
-            print(f"[countdown cue] not firing #{idx}: fired={MEDIA_FIRED.get(idx)} "
+        if MEDIA_FIRED.get(key) or not TIMER["running"]:
+            print(f"[countdown cue] not firing {kind}/{name!r}: fired={MEDIA_FIRED.get(key)} "
                   f"running={TIMER['running']}", flush=True)
             return
-        MEDIA_FIRED[idx] = True
-        print(f"[countdown cue] FIRING #{idx} {kind}/{name!r}", flush=True)
+        MEDIA_FIRED[key] = True
+        print(f"[countdown cue] FIRING {kind}/{name!r}" + (" (hides the timer)" if hide else ""), flush=True)
         played, playing_for = await _fire_media_clip(kind, name)
         if hide and played:
             if playing_for is None:
@@ -433,7 +473,7 @@ def _cancel_media_cues() -> None:
     MEDIA_TASKS = []
 
 
-async def _schedule_media_cues(reset_fired: bool = True) -> None:
+async def _schedule_media_cues(reset_fired: bool = True, late: bool = True) -> None:
     """Arm (or re-arm) every enabled media cue against the current running timer.
 
     A cue is anchored to a countdown threshold (`offset` = seconds remaining):
@@ -442,7 +482,9 @@ async def _schedule_media_cues(reset_fired: bool = True) -> None:
       * anchor "end"   -> the clip should END at `offset`, so start it its own
                           length earlier: start_epoch = ends_at - offset - clip_len.
     If a start moment is already past, the runner fires immediately as a best
-    effort. Cancels any previously pending cues first."""
+    effort - unless `late` is False (the cues were saved while the countdown runs:
+    a cue whose moment went by is not played the moment Save is pressed).
+    Cancels any previously pending cues first."""
     global MEDIA_TASKS, MEDIA_FIRED
     _cancel_media_cues()
     if reset_fired:
@@ -453,11 +495,12 @@ async def _schedule_media_cues(reset_fired: bool = True) -> None:
         return
     ends_at = float(TIMER["ends_at"])
     now = time.time()
-    for idx, cue in enumerate(CONFIG.get("media_cues") or []):
+    cues = CONFIG.get("media_cues") or []
+    for idx, (cue, key) in enumerate(zip(cues, _cue_keys(cues))):
         name = str(cue.get("name", "")).strip()
         if not cue.get("enabled") or not name:
             continue
-        if MEDIA_FIRED.get(idx):   # already fired this run (e.g. on resume)
+        if MEDIA_FIRED.get(key):   # already fired this run (e.g. on resume, or the cues saved again)
             continue
         kind = str(cue.get("kind", "audio"))
         offset = float(cue.get("offset", 0) or 0)
@@ -475,9 +518,13 @@ async def _schedule_media_cues(reset_fired: bool = True) -> None:
             start_epoch = ends_at - offset - clip_len
             detail = f"end-at (len={clip_len:.2f}s)"
         delay = start_epoch - now
+        if not late and delay < -1.0:
+            print(f"[countdown cue] skip #{idx}: {kind}/{name!r} was due {-delay:.1f}s ago (saved mid-run)", flush=True)
+            continue
+        hide = bool(cue.get("hide"))
         print(f"[countdown cue] armed #{idx}: {kind}/{name!r} {detail} "
-              f"offset={offset:.0f}s -> fires in {delay:.2f}s", flush=True)
-        MEDIA_TASKS.append(asyncio.create_task(_cue_runner(idx, kind, name, delay, bool(cue.get("hide")), clip_len)))
+              f"offset={offset:.0f}s -> fires in {delay:.2f}s" + (" (hides the timer)" if hide else ""), flush=True)
+        MEDIA_TASKS.append(asyncio.create_task(_cue_runner(key, kind, name, delay, hide, clip_len)))
 
 
 def _target_epoch(hhmmss: str) -> float:
@@ -591,15 +638,20 @@ router = APIRouter(prefix="/countdown", tags=["countdown"])
 _NOCACHE = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
 
 
+def _page(name: str) -> str:
+    """A page, with the version of this Countdown in it (see VERSION)."""
+    return _read_static(name).replace("__COUNTDOWN_VERSION__", VERSION)
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
 async def panel():
-    return HTMLResponse(_read_static("countdown_panel.html"), headers=_NOCACHE)
+    return HTMLResponse(_page("countdown_panel.html"), headers=_NOCACHE)
 
 
 @router.get("/overlay", response_class=HTMLResponse)
 async def overlay():
-    return HTMLResponse(_read_static("countdown_overlay.html"), headers=_NOCACHE)
+    return HTMLResponse(_page("countdown_overlay.html"), headers=_NOCACHE)
 
 
 @router.get("/api/status")
@@ -642,9 +694,15 @@ async def api_set_config(request: Request):
         return {"ok": True, "scene": scene, "config": config_for(scene), "own": SCENES.get(scene, {})}
     scenes = incoming.pop("scenes", None)            # every scene's place at once (the panel's Save)
     incoming.pop("hidden", None)                     # hiding is a scene's, never the shared setting
+    cues_before = CONFIG.get("media_cues")
+    if isinstance(incoming.get("media_cues"), list):
+        incoming["media_cues"] = _keep_unsent_cue_settings(incoming["media_cues"], cues_before or [])
     CONFIG = save_config(_deep_merge(CONFIG, incoming))
     if isinstance(scenes, dict):
         SCENES = save_scenes(scenes)
+    if TIMER["running"] and CONFIG.get("media_cues") != cues_before:
+        # the cues changed while the countdown runs: they count for this run (one already played stays played)
+        await _schedule_media_cues(reset_fired=False, late=False)
     await HUB.broadcast_config()
     # An idle timer's displayed remaining follows the config (duration/target),
     # so refresh it too - but never disturb a running countdown.
@@ -683,7 +741,7 @@ async def ws_overlay(ws: WebSocket):
     if "scene" in ws.query_params:                   # ?scene=Name: that scene's place, whatever is live in OBS
         HUB.fixed[ws] = ws.query_params["scene"]
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE))}))
+        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE)), "version": VERSION}))
         # Optionally kick off the countdown the moment the overlay appears.
         if CONFIG.get("autostart") and not TIMER["running"]:
             _apply_action("start", {})
@@ -703,7 +761,7 @@ async def ws_panel(ws: WebSocket):
     await ws.accept()
     HUB.panel.add(ws)
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": panel_config()}))
+        await ws.send_text(json.dumps({"type": "config", "config": panel_config(), "version": VERSION}))
         await ws.send_text(json.dumps({"type": "timer", **timer_snapshot()}))
         while True:
             await ws.receive_text()

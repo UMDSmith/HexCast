@@ -5,12 +5,59 @@
   html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
   #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;
          font-family:'Segoe UI',system-ui,-apple-system,sans-serif}
-  .part{position:absolute;box-sizing:border-box;opacity:0;transition:opacity .25s ease;pointer-events:none}
+  /* A part hangs from its spot by --tx / --ty (percent of itself), so an entrance or exit can move it and still
+     end where it hangs. It comes up with in-<name> (the settings' *_anim) and goes with leaving out-<name>. */
+  .part{position:absolute;box-sizing:border-box;opacity:0;pointer-events:none;--tx:0%;--ty:0%;transform:translate(var(--tx),var(--ty))}
   .part.show{opacity:1}
+  .part.in-fade  {animation:cpFade   var(--in-dur,.25s) ease backwards}
+  .part.in-pop   {animation:cpPop    var(--in-dur,.25s) cubic-bezier(.2,.9,.3,1.2) backwards}
+  .part.in-zoom  {animation:cpZoom   var(--in-dur,.25s) cubic-bezier(.2,.8,.3,1) backwards}
+  .part.in-rise  {animation:cpRise   var(--in-dur,.25s) cubic-bezier(.2,.8,.3,1) backwards}
+  .part.in-drop  {animation:cpDrop   var(--in-dur,.25s) cubic-bezier(.2,.8,.3,1) backwards}
+  .part.in-right {animation:cpRight  var(--in-dur,.25s) cubic-bezier(.2,.8,.3,1) backwards}
+  .part.in-slide {animation:cpSlide  var(--in-dur,.25s) cubic-bezier(.2,.8,.3,1) backwards}
+  .part.in-bounce{animation:cpBounce var(--in-dur,.25s) cubic-bezier(.3,1.4,.5,1) backwards}
+  .part.in-blur  {animation:cpBlur   var(--in-dur,.25s) ease backwards}
+  .part.in-flip  {animation:cpFlip   var(--in-dur,.25s) cubic-bezier(.2,.8,.3,1) backwards;transform-origin:50% 100%}
+  @keyframes cpFade  {from{opacity:0} to{opacity:1}}
+  @keyframes cpPop   {0%{opacity:0;transform:translate(var(--tx),var(--ty)) scale(.86)} 60%{transform:translate(var(--tx),var(--ty)) scale(1.03)} 100%{opacity:1;transform:translate(var(--tx),var(--ty))}}
+  @keyframes cpZoom  {from{opacity:0;transform:translate(var(--tx),var(--ty)) scale(.45)} to{opacity:1;transform:translate(var(--tx),var(--ty))}}
+  @keyframes cpRise  {from{opacity:0;transform:translate(var(--tx),calc(var(--ty) + 26px))} to{opacity:1;transform:translate(var(--tx),var(--ty))}}
+  @keyframes cpDrop  {from{opacity:0;transform:translate(var(--tx),calc(var(--ty) - 26px))} to{opacity:1;transform:translate(var(--tx),var(--ty))}}
+  @keyframes cpRight {from{opacity:0;transform:translate(calc(var(--tx) + 26px),var(--ty))} to{opacity:1;transform:translate(var(--tx),var(--ty))}}
+  @keyframes cpSlide {from{opacity:0;transform:translate(calc(var(--tx) - 14px),var(--ty))} to{opacity:1;transform:translate(var(--tx),var(--ty))}}
+  @keyframes cpBounce{0%{opacity:0;transform:translate(var(--tx),calc(var(--ty) + 34px)) scale(.9)} 55%{opacity:1;transform:translate(var(--tx),calc(var(--ty) - 8px))} 80%{transform:translate(var(--tx),calc(var(--ty) + 3px))} 100%{transform:translate(var(--tx),var(--ty))}}
+  @keyframes cpBlur  {from{opacity:0;filter:blur(10px)} to{opacity:1;filter:blur(0)}}
+  @keyframes cpFlip  {from{opacity:0;transform:translate(var(--tx),var(--ty)) perspective(500px) rotateX(-70deg)} to{opacity:1;transform:translate(var(--tx),var(--ty))}}
+  .part.leaving{transition:opacity var(--out-dur,.25s) ease,transform var(--out-dur,.25s) ease}
+  .part.leaving.out-zoom{transform:translate(var(--tx),var(--ty)) scale(.8)}
+  .part.leaving.out-up  {transform:translate(var(--tx),calc(var(--ty) - 24px))}
+  .part.leaving.out-down{transform:translate(var(--tx),calc(var(--ty) + 24px))}
+
+  /* The box of a part, in the background styles of the Twitch chat: the page sets each part's --bg-* and gives it
+     "bgs bgs-<style>". A picture (and the moving gradient) is a layer of its own behind the words. */
+  .bgs{isolation:isolate;background:var(--bg-color,transparent);filter:var(--bg-filter,none)}
+  .bgs-gradient{background:linear-gradient(var(--bg-angle,135deg),var(--bg-color),var(--bg-color2))}
+  .bgs-animated{background:transparent}
+  .bgs-animated::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
+    background:linear-gradient(var(--bg-angle,135deg),var(--bg-color),var(--bg-color2),var(--bg-color));
+    background-size:250% 250%;animation:cpBgShift 9s ease-in-out infinite}
+  @keyframes cpBgShift{0%{background-position:0% 50%} 50%{background-position:100% 50%} 100%{background-position:0% 50%}}
+  .bgs-glass{backdrop-filter:blur(var(--bg-blur,8px)) saturate(1.35);-webkit-backdrop-filter:blur(var(--bg-blur,8px)) saturate(1.35);
+    border:1px solid rgba(255,255,255,.14)}
+  .bgs-frame{border:var(--bg-border-w,2px) solid var(--bg-border,#a78bfa)}
+  .bgs-glow{border:1px solid var(--bg-border,#a78bfa);box-shadow:0 0 16px var(--bg-border,#a78bfa),inset 0 0 12px rgba(0,0,0,.35)}
+  .bgs-image::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
+    background:linear-gradient(rgba(0,0,0,var(--bg-dim,0)),rgba(0,0,0,var(--bg-dim,0))),
+               var(--bg-image,none) var(--bg-pos,center)/var(--bg-size,cover) var(--bg-repeat,no-repeat);
+    opacity:var(--bg-img-opacity,1)}
+  .bgs-slice{border-style:solid;border-width:var(--bg-slice-w,24px);border-image-source:var(--bg-image,none);
+    border-image-slice:var(--bg-slice,32) fill;border-image-width:var(--bg-slice-w,24px);border-image-repeat:var(--bg-slice-repeat,stretch)}
+  @media (prefers-reduced-motion: reduce){ .part,.bgs-animated::before{animation:none !important} }
 
   /* captions: hang from the point of the box the settings say (out of the box its bottom middle, so more lines grow
      upwards). The words are in .in, so a box taller than they are can hold them at its top, middle or bottom. */
-  .capbox{transform:translate(-50%,-100%);padding:.28em .6em;border-radius:.3em;line-height:1.28;font-weight:600;
+  .capbox{--tx:-50%;--ty:-100%;padding:.28em .6em;border-radius:.3em;line-height:1.28;font-weight:600;
        overflow-wrap:break-word;width:max-content;display:flex;flex-direction:column}
   .capbox .spk{font-weight:800;margin-right:.35em;opacity:.85}
   .capbox .spk.above{display:block;margin-right:0}
@@ -20,14 +67,14 @@
   #measure{visibility:hidden !important;opacity:0 !important;transition:none}
 
   /* the prompt that is playing: hangs from its top middle */
-  #now{transform:translate(-50%,0);padding:.5em .8em .55em;border-radius:.4em;border-left:.22em solid #a78bfa;line-height:1.25}
+  #now{--tx:-50%;--ty:0%;padding:.5em .8em .55em;border-radius:.4em;border-left:.22em solid #a78bfa;line-height:1.25}
   #now .lbl{margin-bottom:.13em;display:flex;gap:.364em;align-items:baseline;line-height:1.25}
   #now .what{font-size:.52em;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
   #now .usr{font-size:.52em;letter-spacing:.02em;font-weight:700;opacity:.9}
   #now .txt{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;overflow-wrap:break-word}
 
   /* the queue counter: sits on its middle */
-  #queue{transform:translate(-50%,-50%);padding:.3em .8em;border-radius:99em;font-weight:700;white-space:nowrap}
+  #queue{--tx:-50%;--ty:-50%;padding:.3em .8em;border-radius:99em;font-weight:700;white-space:nowrap}
 
   /* the tab's preview: every part is drawn (with a sample when it has nothing to show), the one being placed is marked */
   body.preview .part{opacity:1}
@@ -116,24 +163,87 @@ function edge(c, p){
       sh.push((Math.cos(a) * w).toFixed(2) + 'px ' + (Math.sin(a) * w).toFixed(2) + 'px 0 ' + col);
     }
   }
-  if(c[p + '_shadow']) sh.push('0 .07em .14em rgba(0,0,0,.7)');
+  if(c[p + '_shadow']) sh.push(num(c[p + '_shadow_x'], 0) + 'px ' + num(c[p + '_shadow_y'], 3) + 'px ' + num(c[p + '_shadow_blur'], 6) + 'px '
+                              + rgba(c[p + '_shadow_color'] || '#000000', num(c[p + '_shadow_opacity'], .7)));
   return sh.length ? sh.join(',') : 'none';
 }
+function num(v, d){ v = parseFloat(v); return isNaN(v) ? d : v; }
+var TRANSFORMS = ['none', 'uppercase', 'lowercase', 'capitalize'];
+function caps(v){ return TRANSFORMS.indexOf(v) >= 0 ? v : 'none'; }
 function type(c, p){
-  return 'font-weight:' + c[p + '_weight'] + ';font-style:' + (c[p + '_italic'] ? 'italic' : 'normal') + ';text-transform:' + (c[p + '_upper'] ? 'uppercase' : 'none')
-    + ';letter-spacing:' + c[p + '_spacing'] + 'em;border-radius:' + c[p + '_radius'] + 'px;text-shadow:' + edge(c, p)
-    + (c[p + '_line'] ? ';line-height:' + c[p + '_line'] : '');
+  return 'font-weight:' + c[p + '_weight'] + ';font-style:' + (c[p + '_italic'] ? 'italic' : 'normal') + ';text-transform:' + caps(c[p + '_transform'])
+    + ';letter-spacing:' + c[p + '_spacing'] + 'em;border-radius:' + (bgStyle(c, p) === 'slice' ? 0 : c[p + '_radius']) + 'px;text-shadow:' + edge(c, p)
+    + (c[p + '_line'] ? ';line-height:' + c[p + '_line'] : '') + ';' + bgVars(c, p) + motion(c, p);
+}
+/* the box of a part (the background styles of the Twitch chat): its style, and the --bg-* it is drawn with */
+var BG_STYLES = ['solid', 'gradient', 'animated', 'glass', 'frame', 'glow', 'image', 'slice'];
+var BG_FITS = {cover: ['cover', 'no-repeat'], contain: ['contain', 'no-repeat'], stretch: ['100% 100%', 'no-repeat'], tile: ['auto', 'repeat'], center: ['auto', 'no-repeat']};
+var BG_POSITIONS = ['center', 'top', 'bottom', 'left', 'right'];
+function bgStyle(c, p){                // (a picture frame with no picture would be a thick empty border: solid until one is picked)
+  var st = BG_STYLES.indexOf(c[p + '_bg_style']) >= 0 ? c[p + '_bg_style'] : 'solid';
+  return st === 'slice' && !c[p + '_bg_image'] ? 'solid' : st;
+}
+function picture(c, p){ var st = bgStyle(c, p); return st === 'image' || st === 'slice'; }
+function cssUrl(u){ return u ? 'url("' + String(u).replace(/["\\\n\r]/g, '') + '")' : 'none'; }
+function bgVars(c, p){
+  var op = num(c[p + '_bg_opacity'], 1), fit = BG_FITS[c[p + '_bg_fit']] || BG_FITS.cover, sh = num(c[p + '_bg_shadow'], 0);
+  return '--bg-color:' + rgba(c[p + '_bg'], op) + ';--bg-color2:' + rgba(c[p + '_bg_color2'] || c[p + '_bg'], op)
+    + ';--bg-angle:' + num(c[p + '_bg_angle'], 135) + 'deg;--bg-image:' + cssUrl(c[p + '_bg_image']) + ';--bg-size:' + fit[0] + ';--bg-repeat:' + fit[1]
+    + ';--bg-pos:' + (BG_POSITIONS.indexOf(c[p + '_bg_position']) >= 0 ? c[p + '_bg_position'] : 'center')
+    + ';--bg-img-opacity:' + num(c[p + '_bg_image_opacity'], 1) + ';--bg-dim:' + num(c[p + '_bg_image_dim'], 0) + ';--bg-blur:' + num(c[p + '_bg_blur'], 0) + 'px'
+    + ';--bg-border:' + (c[p + '_bg_border_color'] || '#a78bfa') + ';--bg-border-w:' + num(c[p + '_bg_border_width'], 2) + 'px'
+    + ';--bg-slice:' + num(c[p + '_bg_slice'], 32) + ';--bg-slice-w:' + num(c[p + '_bg_slice_width'], 24) + 'px;--bg-slice-repeat:' + (c[p + '_bg_slice_repeat'] || 'stretch')
+    + ';--bg-filter:' + (sh > 0 ? 'drop-shadow(0 ' + Math.round(sh / 2) + 'px ' + sh + 'px rgba(0,0,0,.55))' : 'none');
+}
+function setBg(el, c, p){
+  var st = bgStyle(c, p);
+  el.classList.add('bgs');
+  BG_STYLES.forEach(function(s){ el.classList.remove('bgs-' + s); });
+  el.classList.add('bgs-' + st);
+}
+/* how a part comes up and goes: in-<name> while it comes up, leaving out-<name> while it goes */
+var ANIMS = ['fade', 'pop', 'zoom', 'rise', 'drop', 'right', 'slide', 'bounce', 'blur', 'flip'], OUTS = ['zoom', 'up', 'down'];
+function motion(c, p){
+  return '--in-dur:' + num(c[p + '_anim_time'], .25) + 's;--out-dur:' + (c[p + '_out'] === 'none' ? 0 : num(c[p + '_out_time'], .25)) + 's';
+}
+function showPart(el, p, on){
+  if(el.classList.contains('show') === !!on) return;
+  ANIMS.forEach(function(a){ el.classList.remove('in-' + a); });
+  OUTS.forEach(function(a){ el.classList.remove('out-' + a); });
+  if(on){
+    el.classList.remove('leaving');
+    void el.offsetWidth;                                     // (so the same entrance runs again)
+    el.classList.add('show');
+    if(ANIMS.indexOf(CFG[p + '_anim']) >= 0) el.classList.add('in-' + CFG[p + '_anim']);
+  } else {
+    el.classList.remove('show'); el.classList.add('leaving');
+    if(OUTS.indexOf(CFG[p + '_out']) >= 0) el.classList.add('out-' + CFG[p + '_out']);
+  }
 }
 /* the captions box: which of its points sits on the spot (percent of the box), and where its words sit in it */
 var AX = {left: 0, center: 50, right: 100}, AY = {top: 0, middle: 50, bottom: 100}, VA = {top: 'flex-start', middle: 'center', bottom: 'flex-end'};
 function anchor(c){ return [c.cap_anchor_x in AX ? AX[c.cap_anchor_x] : 50, c.cap_anchor_y in AY ? AY[c.cap_anchor_y] : 100]; }
 function capBox(c){
-  var a = anchor(c);
-  return 'transform:translate(' + -a[0] + '%,' + -a[1] + '%);padding:' + (+c.cap_pad_y || 0) + 'px ' + (+c.cap_pad_x || 0) + 'px;justify-content:' + (VA[c.cap_valign] || 'flex-start');
+  var a = anchor(c), more = picture(c, 'cap') ? num(c.cap_bg_pad, 0) : 0;      // (a picture: more space inside it)
+  return '--tx:' + -a[0] + '%;--ty:' + -a[1] + '%;padding:' + ((+c.cap_pad_y || 0) + more) + 'px ' + ((+c.cap_pad_x || 0) + more) + 'px;justify-content:' + (VA[c.cap_valign] || 'flex-start');
 }
-function head(c, k, upper){        // a heading: its own font (or the part's), size, weight
+function head(c, k){               // a heading: its own font (or the part's), size, weight, capitals and letter spacing
   return (c[k + '_font'] ? 'font-family:' + font(c[k + '_font']) + ';' : '') + 'font-size:' + c[k + '_size'] / 100 + 'em;font-weight:' + c[k + '_weight']
-    + ';text-transform:' + (upper ? 'uppercase' : 'none');
+    + ';text-transform:' + caps(c[k + '_transform']) + ';letter-spacing:' + num(c[k + '_spacing'], 0) + 'em';
+}
+function nowEdge(c){               // the colored edge down the left of the prompt is its left border
+  var st = bgStyle(c, 'now');
+  if(st === 'slice') return ';border-left-width:var(--bg-slice-w)';       // (a picture frame is drawn all round)
+  if(c.now_edge) return ';border-left-color:' + c.now_accent;
+  if(st === 'frame') return ';border-left-width:var(--bg-border-w);border-left-color:var(--bg-border)';   // (no edge: the box's own border)
+  if(st === 'glow') return ';border-left-width:1px;border-left-color:var(--bg-border)';
+  if(st === 'glass') return ';border-left-width:1px;border-left-color:rgba(255,255,255,.14)';
+  return ';border-left-width:0';
+}
+function padMore(c, p, base){      // the space inside a part's box (em), and more inside a picture
+  if(!picture(c, p)) return '';
+  var more = num(c[p + '_bg_pad'], 0) + 'px';
+  return ';padding:' + base.map(function(v){ return 'calc(' + v + 'em + ' + more + ')'; }).join(' ');
 }
 
 /* ---- the settings -> the three boxes */
@@ -143,24 +253,26 @@ function style(){
     el.classList.toggle('outline', !!c.cap_outline);
     el.classList.toggle('spk-above', !!c.cap_spk_above);
     el.style.cssText = 'left:' + c.cap_x + '%;top:' + c.cap_y + '%;' + (c.cap_fixed_w ? 'width:' : 'max-width:') + c.cap_width + 'px;font-size:' + c.cap_size + 'px;color:' + c.cap_color
-      + ';background:' + rgba(c.cap_bg, c.cap_bg_opacity) + ';font-family:' + font(c.cap_font) + ';text-align:' + c.cap_align;
+      + ';font-family:' + font(c.cap_font) + ';text-align:' + c.cap_align;
+    setBg(el, c, 'cap');
   });
+  setBg(nowEl, c, 'now'); setBg(queEl, c, 'q');
   nowEl.style.cssText = 'left:' + c.now_x + '%;top:' + c.now_y + '%;max-width:' + c.now_width + 'px;width:max-content;font-size:' + c.now_size + 'px;color:' + c.now_color
-    + ';background:' + rgba(c.now_bg, c.now_bg_opacity) + ';font-family:' + font(c.now_font) + ';border-left-color:' + c.now_accent;
+    + ';font-family:' + font(c.now_font);
   nowEl.querySelector('.lbl').style.color = c.now_accent;
   nowEl.querySelector('.lbl').style.justifyContent = c.now_align === 'center' ? 'center' : c.now_align === 'right' ? 'flex-end' : '';
   nowEl.querySelector('.txt').style.webkitLineClamp = c.now_lines;
   queEl.style.cssText = 'left:' + c.q_x + '%;top:' + c.q_y + '%;font-size:' + c.q_size + 'px;color:' + c.q_color
-    + ';background:' + rgba(c.q_bg, c.q_bg_opacity) + ';font-family:' + font(c.q_font);
+    + ';font-family:' + font(c.q_font);
   // the type: in a sheet of its own, ahead of the Custom CSS (which so has the last word)
   ['cap_font', 'cap_spk_font', 'now_font', 'now_label_font', 'now_user_font', 'q_font'].forEach(function(k){ useFont(c[k]); });
   document.getElementById('gen').textContent =
     '#cap,#measure{' + type(c, 'cap') + ';' + capBox(c) + '}\n'
-    + '#cap .spk,#measure .spk{' + head(c, 'cap_spk', c.cap_spk_upper) + (c.cap_spk_color ? ';color:' + c.cap_spk_color + ';opacity:1' : '') + '}\n'
-    + '#now{' + type(c, 'now') + ';text-align:' + c.now_align + (c.now_edge ? '' : ';border-left-width:0') + '}\n'
-    + '#now .what{' + head(c, 'now_label', c.now_label_upper) + ';font-style:normal;letter-spacing:' + c.now_label_spacing + 'em}\n'
-    + '#now .usr{' + head(c, 'now_user', c.now_user_upper) + ';font-style:normal' + (c.now_user_color ? ';color:' + c.now_user_color + ';opacity:1' : '') + '}\n'
-    + '#queue{' + type(c, 'q') + '}\n';
+    + '#cap .spk,#measure .spk{' + head(c, 'cap_spk') + (c.cap_spk_color ? ';color:' + c.cap_spk_color + ';opacity:1' : '') + '}\n'
+    + '#now{' + type(c, 'now') + ';text-align:' + c.now_align + padMore(c, 'now', [.5, .8, .55]) + nowEdge(c) + '}\n'
+    + '#now .what{' + head(c, 'now_label') + ';font-style:normal}\n'
+    + '#now .usr{' + head(c, 'now_user') + ';font-style:normal' + (c.now_user_color ? ';color:' + c.now_user_color + ';opacity:1' : '') + '}\n'
+    + '#queue{' + type(c, 'q') + padMore(c, 'q', [.3, .8]) + '}\n';
   document.getElementById('custom').textContent = c.css || '';
   drawNow(); drawQueue(); drawCap();
 }
@@ -170,7 +282,7 @@ function drawNow(){
   var c = CFG; if(!c) return;
   var live = NOW && c.now_on ? NOW : null, sample = !live && PREVIEW;
   var n = live || (sample ? { text: 'Tell me a bedtime story about a dragon who is afraid of marshmallows', user: 'SomeViewer', label: c.now_label } : null);
-  nowEl.classList.toggle('show', !!live);
+  showPart(nowEl, 'now', !!live);
   nowEl.classList.toggle('sample', sample); nowEl.classList.toggle('off', PREVIEW && !c.now_on); nowEl.classList.toggle('pick', PICK === 'now');
   if(!n) return;
   nowEl.querySelector('.what').textContent = n.label || '';
@@ -190,7 +302,7 @@ function queueText(n){
 function drawQueue(){
   var c = CFG; if(!c) return;
   var t = c.q_on ? queueText(QUEUE) : '', sample = !t && PREVIEW;
-  queEl.classList.toggle('show', !!t);
+  showPart(queEl, 'q', !!t);
   queEl.classList.toggle('sample', sample); queEl.classList.toggle('off', PREVIEW && !c.q_on); queEl.classList.toggle('pick', PICK === 'queue');
   if(t || sample) queEl.textContent = t || queueText(3) || '3 in queue';
 }
@@ -255,7 +367,7 @@ function fullHeight(){
 function drawCap(){
   var c = CFG; if(!c) return;
   var live = cur && c.cap_on, sample = !live && PREVIEW;
-  capEl.classList.toggle('show', !!live);
+  showPart(capEl, 'cap', !!live);
   capEl.classList.toggle('sample', sample); capEl.classList.toggle('off', PREVIEW && !c.cap_on); capEl.classList.toggle('pick', PICK === 'cap');
   if(live){ capIn.innerHTML = pageHtml(cur); revealWords(); }
   else if(sample) capIn.innerHTML = speaker(c.cap_sample_speaker) + 'This is what a caption looks like while I am talking.';
@@ -299,14 +411,25 @@ function captionEnd(m){
   }
 }
 
-/* ---- the socket */
+/* ---- the socket. The page knows which Captions served it: when it connects (again, after an update) to a newer one,
+   it loads itself again, so OBS never keeps running a page that does not know the new settings. (Once per version.) */
+var PAGE_VERSION = '__CAPTIONS_VERSION__';
+function outdated(v){
+  if(!v || v === PAGE_VERSION) return false;
+  try {
+    if(sessionStorage.getItem('captions-reloaded-for') === v) return false;
+    sessionStorage.setItem('captions-reloaded-for', v);
+  } catch(err){}
+  location.reload();
+  return true;
+}
 var ws = null, backoff = 500;
 function connect(){
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/captions/ws/overlay' + (function(){ var p = []; if(PREVIEW) p.push('preview=1'); if(q.has('scene')) p.push('scene=' + encodeURIComponent(q.get('scene'))); return p.length ? '?' + p.join('&') : ''; })());
   ws.onopen = function(){ backoff = 500; };
   ws.onmessage = function(e){
     var m; try { m = JSON.parse(e.data); } catch(err){ return; }
-    if(m.type === 'config'){ CFG = m.config; style(); }
+    if(m.type === 'config'){ if(outdated(m.version)) return; CFG = m.config; style(); }
     else if(m.type === 'caption') caption(m);
     else if(m.type === 'caption_end') captionEnd(m);
     else if(m.type === 'now'){ SKEW = m.time - Date.now() / 1000; NOW = m.now; drawNow(); }

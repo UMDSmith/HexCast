@@ -356,9 +356,9 @@ def test_the_overlay_shows_the_words_one_by_one_in_step(mod):
     # the captions box (1.4): always 900 px wide and a 3-line page tall, its top left on the spot, the words at its bottom
     b = got["box"]
     assert "width:900px" in b["fixed"]["css"] and "max-width" not in b["fixed"]["css"] and b["fixed"]["minHeight"]
-    assert "transform:translate(0%,0%);padding:9px 30px;justify-content:flex-end" in b["fixed"]["gen"]
+    assert "--tx:0%;--ty:0%;padding:9px 30px;justify-content:flex-end" in b["fixed"]["gen"]
     assert "max-width:1300px" in b["fit"]["css"] and b["fit"]["minHeight"] == ""                     # out of the box: as before
-    assert "transform:translate(-50%,-100%);padding:12px 26px;justify-content:flex-start" in b["fit"]["gen"]
-    assert "transform:translate(-50%,-100%);padding:9px 30px;justify-content:flex-start" in b["odd"]["gen"]  # (unknown: the usual)
+    assert "--tx:-50%;--ty:-100%;padding:12px 26px;justify-content:flex-start" in b["fit"]["gen"]
+    assert "--tx:-50%;--ty:-100%;padding:9px 30px;justify-content:flex-start" in b["odd"]["gen"]  # (unknown: the usual)
     assert b["fixed"]["reach"] == "" and b["previewOther"]["reach"] == ""                             # only the tab, placing captions
     assert b["preview"]["reach"].startswith("left:50%;top:93%;width:900px;height:") and "--ax:0%;--ay:0%" in b["preview"]["reach"]

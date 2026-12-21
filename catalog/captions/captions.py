@@ -46,6 +46,19 @@ STATIC_DIR = BASE_DIR / "static"
 CONFIG_DIR = paths.CONFIG_DIR
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = CONFIG_DIR / "captions.json"
+
+
+def _version() -> str:
+    try:
+        return str(json.loads((BASE_DIR / "plugin.json").read_text(encoding="utf-8")).get("version", ""))
+    except Exception:
+        return ""
+
+
+# Which Captions this is. The overlay page carries it and is told it again when it connects: after an update Hexcast
+# closes its socket, it connects to the new Captions, and a page from before loads itself again (an OBS browser
+# source otherwise keeps running the old page, which does not know the new settings, until someone refreshes it).
+VERSION = _version()
 SCENES_PATH = CONFIG_DIR / "captions_scenes.json"
 
 # Fonts the streamer uploads (a font that is not on Google Fonts, or that must work with no internet). The folder
@@ -63,6 +76,14 @@ ALIGN = ("center", "left", "right")
 REVEAL = ("page", "word")                            # how a page of a caption comes up: all at once, or word by word
 UPDOWN = ("bottom", "top", "middle")                 # the point of the captions box on its spot, up and down
 VALIGN = ("top", "middle", "bottom")                 # where the words sit in a box taller than they are
+TRANSFORM = ("none", "uppercase", "lowercase", "capitalize")
+BG_STYLE = ("solid", "gradient", "animated", "glass", "frame", "glow", "image", "slice")
+BG_FIT = ("cover", "contain", "stretch", "tile", "center")
+BG_POSITION = ("center", "top", "bottom", "left", "right")
+BG_REPEAT = ("stretch", "round", "repeat")
+ANIM_IN = ("fade", "pop", "zoom", "rise", "drop", "right", "slide", "bounce", "blur", "flip", "none")
+ANIM_OUT = ("fade", "zoom", "up", "down", "none")
+PARTS = ("cap", "now", "q")
 
 # One flat settings file. cap_* = the captions, now_* = the prompt that is playing, q_* = the queue counter.
 # x, y: percent of the 1920x1080 stage. The captions hang from the point of their box the settings say (out of the
@@ -89,19 +110,21 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     # 1.2: the type of each part. weight 100-900, spacing in em, line = line height, radius = the box's corners (px),
     # outline = an edge around the letters (width px), shadow = a soft drop shadow under them.
-    "cap_weight": 600, "cap_italic": False, "cap_upper": False, "cap_spacing": 0.0, "cap_line": 1.28,
+    "cap_weight": 600, "cap_italic": False, "cap_transform": "none", "cap_spacing": 0.0, "cap_line": 1.28,
     "cap_outline_width": 2.0, "cap_outline_color": "#000000", "cap_shadow": False, "cap_radius": 13,
-    "now_weight": 600, "now_italic": False, "now_upper": False, "now_spacing": 0.0, "now_line": 1.25, "now_align": "left",
+    "now_weight": 600, "now_italic": False, "now_transform": "none", "now_spacing": 0.0, "now_line": 1.25, "now_align": "left",
     "now_outline": False, "now_outline_width": 2.0, "now_outline_color": "#000000", "now_shadow": False, "now_radius": 14,
-    "q_weight": 700, "q_italic": False, "q_upper": False, "q_spacing": 0.0,
+    "q_weight": 700, "q_italic": False, "q_transform": "none", "q_spacing": 0.0,
     "q_outline": False, "q_outline_width": 2.0, "q_outline_color": "#000000", "q_shadow": False, "q_radius": 99,
     # The headings, each with a look of its own. A font of "" is the part's font, a color of "" the color it had
     # (the caption's for the speaker, the heading's for who asked). *_size: percent of the part's text size.
     "cap_spk_above": False,     # the speaker on a line of its own, above the caption
-    "cap_spk_font": "", "cap_spk_size": 100, "cap_spk_weight": 800, "cap_spk_color": "", "cap_spk_upper": False,
-    "now_label_font": "", "now_label_size": 52, "now_label_weight": 800, "now_label_upper": True, "now_label_spacing": 0.14,
+    "cap_spk_font": "", "cap_spk_size": 100, "cap_spk_weight": 800, "cap_spk_color": "", "cap_spk_transform": "none",
+    "cap_spk_spacing": 0.0,
+    "now_label_font": "", "now_label_size": 52, "now_label_weight": 800, "now_label_transform": "uppercase", "now_label_spacing": 0.14,
     "now_edge": True,           # the colored edge down the left of the prompt
-    "now_user_font": "", "now_user_size": 52, "now_user_weight": 700, "now_user_color": "", "now_user_upper": False,
+    "now_user_font": "", "now_user_size": 52, "now_user_weight": 700, "now_user_color": "", "now_user_transform": "none",
+    "now_user_spacing": 0.02,
 
     # 1.4: the captions box. Its spot (cap_x, cap_y) is the point of the box cap_anchor_x (left | center | right) and
     # cap_anchor_y (bottom | top | middle) say: with the left edge on the spot the words always start at the same
@@ -111,6 +134,27 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "cap_anchor_x": "center", "cap_anchor_y": "bottom", "cap_fixed_w": False, "cap_fixed_h": False,
     "cap_valign": "top", "cap_pad_x": 26, "cap_pad_y": 12,
 }
+
+# 1.5: the options of the Twitch chat editor, for each part, so the three can look like the chat (and the names are
+# the chat's with the part in front). *_transform: none | uppercase | lowercase | capitalize (was *_upper).
+# The drop shadow (with *_shadow on): its color, strength (0-1), blur and offset in px. The box: *_bg_style in *_bg at
+# *_bg_opacity: solid | gradient | animated (a second color and an angle) | glass (blur) | frame | glow (a border) |
+# image (a picture filling the box, with its fit, anchor, opacity and darkening) | slice (a picture frame: corners
+# kept, edges stretched). *_bg_image: a link to a picture (the shared library at /api/backgrounds); *_bg_pad: more
+# space inside a picture; *_bg_shadow: a soft shadow under the box (px). Motion: *_anim (how the part comes up) in
+# *_anim_time s, *_out (how it goes) in *_out_time s. Out of the box each part looks and moves as before 1.5.
+_OLD_SHADOW = {"cap": (3.1, 6.2), "now": (2.4, 4.8), "q": (2.1, 4.2)}     # (down, blur): .07em / .14em at the old sizes
+for _p in PARTS:
+    DEFAULT_CONFIG.update({
+        f"{_p}_shadow_color": "#000000", f"{_p}_shadow_opacity": 0.7, f"{_p}_shadow_blur": _OLD_SHADOW[_p][1],
+        f"{_p}_shadow_x": 0.0, f"{_p}_shadow_y": _OLD_SHADOW[_p][0],
+        f"{_p}_bg_style": "solid", f"{_p}_bg_color2": "#5b2a86", f"{_p}_bg_angle": 135, f"{_p}_bg_blur": 12,
+        f"{_p}_bg_border_color": "#a78bfa", f"{_p}_bg_border_width": 2.0,
+        f"{_p}_bg_image": "", f"{_p}_bg_fit": "cover", f"{_p}_bg_position": "center", f"{_p}_bg_image_opacity": 1.0,
+        f"{_p}_bg_image_dim": 0.0, f"{_p}_bg_slice": 32, f"{_p}_bg_slice_width": 24, f"{_p}_bg_slice_repeat": "stretch",
+        f"{_p}_bg_pad": 16, f"{_p}_bg_shadow": 0,
+        f"{_p}_anim": "fade", f"{_p}_anim_time": 0.25, f"{_p}_out": "fade", f"{_p}_out_time": 0.25,
+    })
 _RANGES = {"cap_x": (0, 100), "cap_y": (0, 100), "cap_width": (200, 1920), "cap_size": (12, 160), "cap_lines": (1, 6),
            "cap_bg_opacity": (0, 1), "cap_speed": (4, 60), "cap_linger": (0, 20),
            "now_x": (0, 100), "now_y": (0, 100), "now_width": (200, 1920), "now_size": (12, 160), "now_lines": (1, 12),
@@ -123,10 +167,22 @@ for _p in ("cap", "now", "q"):
     _RANGES.update({f"{_p}_weight": (100, 900), f"{_p}_spacing": (-0.1, 1), f"{_p}_outline_width": (0.5, 12),
                     f"{_p}_radius": (0, 99)})
 _RANGES.update({k: (100, 900) for k in ("cap_spk_weight", "now_label_weight", "now_user_weight")})
+_RANGES.update({"cap_spk_spacing": (-0.1, 1), "now_user_spacing": (-0.1, 1)})
 _CHOICES = {"cap_align": ALIGN, "now_align": ALIGN, "cap_reveal": REVEAL,
-            "cap_anchor_x": ALIGN, "cap_anchor_y": UPDOWN, "cap_valign": VALIGN}
+            "cap_anchor_x": ALIGN, "cap_anchor_y": UPDOWN, "cap_valign": VALIGN,
+            "cap_spk_transform": TRANSFORM, "now_label_transform": TRANSFORM, "now_user_transform": TRANSFORM}
+for _p in PARTS:
+    _RANGES.update({f"{_p}_shadow_opacity": (0, 1), f"{_p}_shadow_blur": (0, 40), f"{_p}_shadow_x": (-30, 30),
+                    f"{_p}_shadow_y": (-30, 30), f"{_p}_bg_angle": (0, 360), f"{_p}_bg_blur": (0, 40),
+                    f"{_p}_bg_border_width": (0, 14), f"{_p}_bg_image_opacity": (0, 1), f"{_p}_bg_image_dim": (0, 1),
+                    f"{_p}_bg_slice": (0, 300), f"{_p}_bg_slice_width": (0, 200), f"{_p}_bg_pad": (0, 120),
+                    f"{_p}_bg_shadow": (0, 60), f"{_p}_anim_time": (0.05, 2), f"{_p}_out_time": (0, 3)})
+    _CHOICES.update({f"{_p}_transform": TRANSFORM, f"{_p}_bg_style": BG_STYLE, f"{_p}_bg_fit": BG_FIT,
+                     f"{_p}_bg_position": BG_POSITION, f"{_p}_bg_slice_repeat": BG_REPEAT,
+                     f"{_p}_anim": ANIM_IN, f"{_p}_out": ANIM_OUT})
 _LENGTHS = {"css": 20000}
 _COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
+_PICTURE = re.compile(r"^(?:https?://|/)[^\s\"'\\<>()]{0,500}$")      # a link to a picture: no quotes, spaces or brackets
 _FONT = re.compile(r"^[\w \-.']{0,80}$")
 
 
@@ -162,9 +218,13 @@ def clean_config(cfg: Any) -> dict:
                 v = int(round(v / 100.0)) * 100
         elif k == "css":
             v = str(v if v is not None else "")[:_LENGTHS[k]]
+        elif k.endswith("_bg_image"):
+            v = str(v if v is not None else "").strip()
+            if not _PICTURE.match(v):
+                v = ""
         else:
             v = str(v if v is not None else "").strip()[:120]
-            if k.endswith(("_color", "_bg", "_accent")) and not _COLOUR.match(v):
+            if k.endswith(("_color", "_bg", "_accent", "_color2")) and not _COLOUR.match(v):
                 v = dv
             if k.endswith("_font") and not _FONT.match(v):
                 v = dv
@@ -182,13 +242,37 @@ def load_config() -> dict:
     return clean_config(_upgrade(raw))
 
 
+# Up to 1.4 a part or a heading was ALL CAPITALS or not (*_upper); 1.5 has the four ways of the chat (*_transform).
+# A bot or a page that still sends *_upper is understood.
+_UPPER = ("cap", "now", "q", "cap_spk", "now_label", "now_user")
+
+
+def _legacy_keys(raw: dict) -> dict:
+    raw = dict(raw)
+    for k in _UPPER:
+        if f"{k}_upper" in raw:
+            up = raw.pop(f"{k}_upper")
+            if f"{k}_transform" not in raw:
+                raw[f"{k}_transform"] = "uppercase" if _flag(up) else "none"
+    return raw
+
+
 def _upgrade(raw: Any) -> Any:
     """Settings saved by 1.0 / 1.1 look the same in 1.2: the corners of the boxes went with the text size, and the
     dark edge around the captions came with a shadow. Up to 1.3 the space inside the captions box went with the
-    text size too (.6em at the sides, .28em above and below)."""
+    text size too (.6em at the sides, .28em above and below). Up to 1.4 the shadow under the letters went with the
+    text size (.07em down, .14em blur), and the name in front of a caption had the letter spacing of the caption."""
     if not isinstance(raw, dict) or not raw:
         return raw
-    raw = dict(raw)
+    raw = _legacy_keys(raw)
+    if "cap_shadow_y" not in raw:                    # (written by 1.5 and later)
+        for p in PARTS:
+            size = _num(raw.get(f"{p}_size"), 12, 160, DEFAULT_CONFIG[f"{p}_size"])
+            raw.setdefault(f"{p}_shadow_y", round(size * 0.07, 1))
+            raw.setdefault(f"{p}_shadow_blur", round(size * 0.14, 1))
+        if "cap_spacing" in raw:
+            spk = _num(raw.get("cap_spk_size"), 30, 300, DEFAULT_CONFIG["cap_spk_size"])
+            raw.setdefault("cap_spk_spacing", round(_num(raw["cap_spacing"], -0.1, 1, 0) * 100 / spk, 3))
     for p, part in (("cap", 0.3), ("now", 0.4)):
         if f"{p}_radius" not in raw and f"{p}_size" in raw:
             raw[f"{p}_radius"] = round(_num(raw[f"{p}_size"], 12, 160, DEFAULT_CONFIG[f"{p}_size"]) * part)
@@ -585,7 +669,8 @@ async def panel():
 
 @router.get("/overlay", response_class=HTMLResponse)
 async def overlay():
-    return HTMLResponse((STATIC_DIR / "captions_overlay.html").read_text(encoding="utf-8"), headers=_NOCACHE)
+    return HTMLResponse((STATIC_DIR / "captions_overlay.html").read_text(encoding="utf-8").replace("__CAPTIONS_VERSION__", VERSION),
+                        headers=_NOCACHE)
 
 
 @router.get("/api")
@@ -625,6 +710,7 @@ async def api_set_config(request: Request):
     if _flag(body.get("reset")):
         body = dict(DEFAULT_CONFIG)
         SCENES = save_scenes({})
+    body = _legacy_keys(body)
     CONFIG = save_config({**CONFIG, **{k: v for k, v in body.items() if k in DEFAULT_CONFIG}})
     sync_follow()
     await send_config()
@@ -722,7 +808,7 @@ async def ws_overlay(ws: WebSocket):
     if "scene" in ws.query_params:
         HUB.fixed[ws] = ws.query_params["scene"]
     try:
-        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE))}))
+        await ws.send_text(json.dumps({"type": "config", "config": config_for(HUB.fixed.get(ws, LIVE_SCENE)), "version": VERSION}))
         await ws.send_text(json.dumps({"type": "queue", "count": QUEUE}))
         await ws.send_text(json.dumps(now_msg()))
         await tell_panels()

@@ -120,12 +120,20 @@ Details worth knowing:
   position, scale, volume, trim and cooldown all apply. Clips play on the
   **soundboard overlay** (`/overlay`), not the countdown overlay — both
   browser sources need to be in the scene.
-- Cues are read when you press Start; adding, removing or editing them
-  mid-countdown takes effect on the next Start.
+- Cues are armed when you press Start. Saved while the countdown runs (a tick
+  box changed, a cue added, removed or moved), they count for that run: a cue
+  that already played does not play again, and a new one whose moment has gone
+  by is not played the moment you press Save.
 - Pause cancels the pending cues; Resume re-arms them against the new end
   time (a clip that already fired won't fire twice in the same run).
 - For an **End at** cue whose clip is longer than the time remaining, it
   fires immediately as a best effort.
+- After Countdown is updated, an open countdown overlay loads itself again (it
+  notices when it reconnects), so OBS does not keep running the page from before.
+  An open Countdown tab shows **Countdown was updated** instead: reload it before
+  you press Save or Start. (A page from before Countdown 1.2.1 cannot notice:
+  refresh its browser source once.) Cues saved from an older page keep their
+  **Hide** tick as it was.
 
 ---
 

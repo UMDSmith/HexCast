@@ -86,6 +86,32 @@
   .checks{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0 0 12px}
   .checks.end{margin:14px 0 0}
   .grp.bare .checks{margin:0}
+  /* a part's settings come in pages, like the Twitch chat editor's: Text / Box / Motion */
+  .subtabs{display:flex;gap:4px;margin:16px 0 0;border-bottom:1px solid var(--line)}
+  .subtabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);padding:8px 16px;margin-bottom:-1px;
+                  font:700 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;cursor:pointer}
+  .subtabs button:hover{color:var(--ink)}
+  .subtabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+  .sub[hidden],.grp[hidden]{display:none}
+  /* start from a look */
+  .looks{display:flex;flex-wrap:wrap;gap:8px}
+  .look{border:1px solid var(--line);border-radius:9px;padding:8px 14px;font-size:16px;cursor:pointer;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+  .look:hover{border-color:var(--accent)}
+  .grp .row{margin-top:12px}
+  /* pictures: the library the Twitch chat, alerts and the countdown use too */
+  .bgp{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;text-transform:none;letter-spacing:0}
+  .bgp-t{position:relative;aspect-ratio:16/10;border:2px solid var(--line);border-radius:9px;cursor:pointer;padding:0;
+         overflow:hidden;background:repeating-conic-gradient(#23232c 0 25%,#16161d 0 50%) 0 0/14px 14px;color:var(--dim);
+         font:600 11px var(--mono);display:flex;align-items:center;justify-content:center;text-align:center}
+  .bgp-t:hover{border-color:#44445a}
+  .bgp-t.sel{border-color:var(--accent)}
+  .bgp-t .im{position:absolute;inset:0;background:center/contain no-repeat}
+  .bgp-t .x{position:absolute;top:3px;right:3px;background:rgba(10,10,14,.85);color:var(--ink);border-radius:6px;padding:1px 6px;
+            font:700 12px var(--mono);display:none}
+  .bgp-t:hover .x,.bgp-t .x.arm{display:block}
+  .bgp-t .x.arm{background:var(--warn);color:#000}
+  .bgp-t.up,.bgp-t.none{background:#0c0c11;border-style:dashed}
+  .f.wide{grid-column:1/-1}
   .oc{display:flex;gap:10px;align-items:center}
   .oc input[type=color]{width:64px;flex:none}
   .oc label.sw{font-size:13px;color:var(--dim)}
@@ -157,7 +183,7 @@
 
   <div class="card">
     <h2>Where they sit and how they look</h2>
-    <p class="hint">Pick a part, then click or drag in the picture to move it (it is marked in yellow). The captions are a box: the yellow dot is its spot, and the squares on its edges size it. Below the picture are its text, its headings, the edge around the letters and its box. A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
+    <p class="hint">Pick a part, then click or drag in the picture to move it (it is marked in yellow). The captions are a box: the yellow dot is its spot, and the squares on its edges size it. Below the picture are its settings, in three pages like the Twitch chat's: <b>Text</b> (fonts, capitals, the edge and shadow of the letters, and a look to start from), <b>Box</b> (its size and background) and <b>Motion</b> (how it comes up and goes). A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
     <div class="tabs" id="tabs">
       <button data-part="cap" class="on">Captions</button><button data-part="now">The prompt</button><button data-part="queue">The queue</button>
     </div>
@@ -243,44 +269,92 @@ $('b-sub').onclick = function(){ api('POST', 'queue', {sub: 1}).then(said); };
 $('b-zero').onclick = function(){ api('POST', 'queue', {count: 0}); };
 $('b-reset').onclick = function(){ api('POST', 'reset'); };
 
-/* ---- the settings of each part, in groups. A row: [key, label, kind, min, max, step, unit / choices / what an
-   empty one says, title] */
+/* ---- the settings of each part, in groups, on three pages (a group's tab: text | box | motion; one without is above
+   them). A row: [key, label, kind, min, max, step, unit / choices / what an empty one says, title, when(settings)];
+   a row (or group) with a `when` is shown only while it makes a difference. The options are the Twitch chat's. */
 var WEIGHTS = [[300, 'Light'], [400, 'Normal'], [500, 'Medium'], [600, 'Semi-bold'], [700, 'Bold'], [800, 'Extra bold'], [900, 'Black']];
 var ALIGNS = [['left', 'left-aligned'], ['center', 'centered'], ['right', 'right-aligned']];
+var TRANSFORMS = [['none', 'As typed'], ['uppercase', 'UPPERCASE'], ['lowercase', 'lowercase'], ['capitalize', 'Capitalised']];
+var BG_STYLES = [['solid', 'Solid'], ['gradient', 'Gradient'], ['animated', 'Animated gradient'], ['glass', 'Glass / frosted'],
+                 ['frame', 'Outlined frame'], ['glow', 'Neon glow'], ['image', 'Picture (fills the box)'], ['slice', 'Picture frame (9-slice)']];
+var ANIMS = [['fade', 'Fade'], ['pop', 'Pop'], ['zoom', 'Zoom in'], ['rise', 'Rise'], ['drop', 'Drop'], ['right', 'From the right'],
+             ['slide', 'From the left'], ['bounce', 'Bounce'], ['blur', 'Blur in'], ['flip', 'Flip up'], ['none', 'None']];
+var EXITS = [['fade', 'Fade'], ['zoom', 'Shrink'], ['up', 'Float up'], ['down', 'Sink'], ['none', 'Vanish']];
+var SUBS = [['text', 'Text'], ['box', 'Box'], ['motion', 'Motion']];
+function when(row, fn){ row[8] = fn; return row; }
+function styleIs(p){ var a = [].slice.call(arguments, 1); return function(c){ return a.indexOf(c[p + '_bg_style']) >= 0; }; }
 function type(p, o){                                          // the type of a part's own text
   o = o || {};
   var rows = [[p + '_font', 'Font', 'font', 0, 0, 0, 'The usual one'],
               [p + '_size', 'Size', 'range', 12, 160, 1, 'px'],
               [p + '_weight', 'Weight', 'weight', 0, 0, 0, '', 'How bold. A font that does not come in that weight uses its nearest.'],
               [p + '_color', 'Color', 'color'],
-              [p + '_spacing', 'Space between letters', 'range', -0.05, 0.5, 0.01, ' em']];
+              [p + '_spacing', 'Space between letters', 'range', -0.05, 0.5, 0.01, ' em'],
+              [p + '_transform', 'Capitals', 'select', 0, 0, 0, TRANSFORMS]];
   if(o.line) rows.push([p + '_line', 'Space between lines', 'range', 0.9, 2.2, 0.01, '']);
   if(o.align) rows.push([p + '_align', 'Lines are', 'select', 0, 0, 0, ALIGNS]);
-  return rows.concat(o.more || [], [[p + '_italic', 'Italic', 'check'], [p + '_upper', 'ALL CAPITALS', 'check']]);
+  return rows.concat(o.more || [], [[p + '_italic', 'Italic', 'check']]);
 }
 function heading(k, same){                                    // a heading: a font, size and weight of its own
   return [[k + '_font', 'Font', 'font', 0, 0, 0, same],
           [k + '_size', 'Size', 'range', 30, 250, 1, '%', 'Percent of the size of the text it sits with: it grows and shrinks with it.'],
-          [k + '_weight', 'Weight', 'weight']];
+          [k + '_weight', 'Weight', 'weight'],
+          [k + '_spacing', 'Space between letters', 'range', -0.05, 0.5, 0.01, ' em'],
+          [k + '_transform', 'Capitals', 'select', 0, 0, 0, TRANSFORMS]];
 }
 function edges(p){
-  return {t: 'Edge and shadow', note: 'Keeps the letters readable with little or no box behind them.', rows: [
-    [p + '_outline', 'An edge around the letters', 'check'], [p + '_shadow', 'A soft shadow under the letters', 'check'],
-    [p + '_outline_width', 'Edge: how thick', 'range', 0.5, 10, 0.5, 'px'], [p + '_outline_color', 'Edge color', 'color']]};
+  var ol = function(c){ return c[p + '_outline']; }, sh = function(c){ return c[p + '_shadow']; };
+  return {t: 'Edge and shadow', tab: 'text', note: 'Keeps the letters readable with little or no box behind them.', rows: [
+    [p + '_outline', 'An edge around the letters', 'check'], [p + '_shadow', 'A drop shadow under the letters', 'check'],
+    when([p + '_outline_width', 'Edge: how thick', 'range', 0.5, 10, 0.5, 'px'], ol), when([p + '_outline_color', 'Edge color', 'color'], ol),
+    when([p + '_shadow_color', 'Shadow color', 'color'], sh),
+    when([p + '_shadow_opacity', 'Shadow strength', 'range', 0, 1, 0.05, 'x100'], sh),
+    when([p + '_shadow_blur', 'Shadow blur', 'range', 0, 30, 0.5, 'px'], sh),
+    when([p + '_shadow_x', 'Shadow across', 'range', -20, 20, 0.5, 'px'], sh),
+    when([p + '_shadow_y', 'Shadow down', 'range', -20, 20, 0.5, 'px'], sh)]};
 }
-function box(p, more){
-  return {t: 'Box', rows: [[p + '_bg', 'Color', 'color'], [p + '_bg_opacity', 'How solid', 'range', 0, 1, 0.02, 'x100', '0 = no box at all'],
-                           [p + '_radius', 'Round corners', 'range', 0, 99, 1, 'px']].concat(more || [])};
+function background(p){                                       // the box: the background styles of the Twitch chat
+  return [{t: 'Background', tab: 'box', rows: [
+      [p + '_bg_style', 'Style', 'select', 0, 0, 0, BG_STYLES],
+      [p + '_bg', 'Color', 'color'],
+      [p + '_bg_opacity', 'How solid', 'range', 0, 1, 0.02, 'x100', '0 = no box at all'],
+      when([p + '_radius', 'Round corners', 'range', 0, 99, 1, 'px'], function(c){ return c[p + '_bg_style'] !== 'slice'; }),
+      [p + '_bg_shadow', 'Soft shadow under the box', 'range', 0, 60, 1, 'px', '0 = none'],
+      when([p + '_bg_color2', 'Second color', 'color'], styleIs(p, 'gradient', 'animated')),
+      when([p + '_bg_angle', 'Gradient angle', 'range', 0, 360, 1, '\u00b0'], styleIs(p, 'gradient', 'animated')),
+      when([p + '_bg_blur', 'Blur', 'range', 0, 40, 1, 'px', 'Blurs what is behind the box. In OBS a browser source sees only its own page, so there it mostly shows the color.'], styleIs(p, 'glass')),
+      when([p + '_bg_border_color', 'Border / glow color', 'color'], styleIs(p, 'frame', 'glow')),
+      when([p + '_bg_border_width', 'Border width', 'range', 0, 14, 0.5, 'px'], styleIs(p, 'frame'))]},
+    {t: 'Picture', tab: 'box', when: styleIs(p, 'image', 'slice'), rows: [
+      [p + '_bg_image', 'Pick from your library', 'picture', 0, 0, 0, '', 'PNG, JPG, GIF, WebP or APNG, up to 25 MB: the same pictures as the Twitch chat, the alerts and the countdown. Animated GIFs work in the picture style.'],
+      when([p + '_bg_fit', 'Fit', 'select', 0, 0, 0, [['cover', 'Fill the box (crop the edges)'], ['contain', 'Show all of it'], ['stretch', 'Stretch to the box'], ['tile', 'Repeat as tiles'], ['center', 'Actual size, centred']]], styleIs(p, 'image')),
+      when([p + '_bg_position', 'Anchor', 'select', 0, 0, 0, [['center', 'Centre'], ['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right']]], styleIs(p, 'image')),
+      when([p + '_bg_image_opacity', 'Picture opacity', 'range', 0, 1, 0.05, 'x100'], styleIs(p, 'image')),
+      when([p + '_bg_image_dim', 'Darken the picture', 'range', 0, 1, 0.05, 'x100'], styleIs(p, 'image')),
+      when([p + '_bg_slice', 'Corner size in the file', 'range', 0, 300, 1, 'px', 'How far in from each edge of the picture the fixed corner ends.'], styleIs(p, 'slice')),
+      when([p + '_bg_slice_width', 'Corner size on screen', 'range', 0, 200, 1, 'px'], styleIs(p, 'slice')),
+      when([p + '_bg_slice_repeat', 'Edges', 'select', 0, 0, 0, [['stretch', 'Stretch'], ['round', 'Round (tile)'], ['repeat', 'Repeat']]], styleIs(p, 'slice')),
+      [p + '_bg_pad', 'Space inside the picture', 'range', 0, 120, 1, 'px', 'More room between the edge of the picture and the words.']]}];
+}
+function motion(p, more){                                     // how it comes up and goes away
+  return [{t: 'Coming up', tab: 'motion', rows: [[p + '_anim', 'Entrance', 'select', 0, 0, 0, ANIMS],
+            when([p + '_anim_time', 'Entrance time', 'range', 0.05, 2, 0.05, ' s'], function(c){ return c[p + '_anim'] !== 'none'; })]},
+          {t: 'Going away', tab: 'motion', rows: [[p + '_out', 'Exit', 'select', 0, 0, 0, EXITS],
+            when([p + '_out_time', 'Exit time', 'range', 0, 3, 0.05, ' s'], function(c){ return c[p + '_out'] !== 'none'; })]}].concat(more || []);
+}
+function looks(p){
+  return {t: 'Start from a look', tab: 'text', looks: p, rows: [],
+          note: 'Fills in the font, colors, edge, shadow, background and motion of this part. Its size, place and wording stay. The looks are the Twitch chat\'s.'};
 }
 var SCHEMA = {
   cap: [{rows: [['cap_on', 'Show captions', 'check']]},
-        {t: 'Text', rows: type('cap', {line: 1, align: 1})},
-        {t: 'Who is talking', note: 'The name in front of a caption, when the bot sends one (speaker=...).',
+        looks('cap'),
+        {t: 'Text', tab: 'text', rows: type('cap', {line: 1, align: 1})},
+        {t: 'Who is talking', tab: 'text', note: 'The name in front of a caption, when the bot sends one (speaker=...).',
          rows: [['cap_speaker', 'Show who is talking', 'check'], ['cap_spk_above', 'On a line of its own, above the caption', 'check']]
-           .concat(heading('cap_spk', 'Same as the caption'),
-                   [['cap_spk_color', 'Color', 'ocolor', 0, 0, 0, 'same as the caption'], ['cap_spk_upper', 'ALL CAPITALS', 'check']])},
+           .concat(heading('cap_spk', 'Same as the caption'), [['cap_spk_color', 'Color', 'ocolor', 0, 0, 0, 'same as the caption']])},
         edges('cap'),
-        {t: 'Box', note: 'The box the captions sit in. In the picture the yellow dot is its spot and the squares on its edges size it. For words that always start at the same place: left-aligned (under Text) in a box that is always this wide, or with its spot on its left edge.',
+        {t: 'Box', tab: 'box', note: 'The box the captions sit in. In the picture the yellow dot is its spot and the squares on its edges size it. For words that always start at the same place: left-aligned (under Text) in a box that is always this wide, or with its spot on its left edge.',
          rows: [['cap_fixed_w', 'Always this wide', 'check', 0, 0, 0, '', 'Off: the box is only as wide as the words, up to the width below.'],
                 ['cap_fixed_h', 'Always as tall as the lines at a time', 'check', 0, 0, 0, '', 'Off: the box is only as tall as the words.'],
                 ['cap_width', 'Width', 'range', 200, 1920, 10, 'px', 'How wide the box is (or may get, when it is not always this wide).'],
@@ -291,35 +365,35 @@ var SCHEMA = {
                 ['cap_valign', 'The words sit at its', 'select', 0, 0, 0, [['top', 'top'], ['middle', 'middle'], ['bottom', 'bottom']],
                  'In a box that is taller than its words (always as tall as the lines at a time).'],
                 ['cap_pad_x', 'Space inside: sides', 'range', 0, 120, 1, 'px', 'Between the edge of the box and the words.'],
-                ['cap_pad_y', 'Space inside: top, bottom', 'range', 0, 80, 1, 'px'],
-                ['cap_bg', 'Color', 'color'], ['cap_bg_opacity', 'How solid', 'range', 0, 1, 0.02, 'x100', '0 = no box at all'],
-                ['cap_radius', 'Round corners', 'range', 0, 99, 1, 'px']]},
-        {t: 'Timing', rows: [['cap_reveal', 'The words come up', 'select', 0, 0, 0, [['page', 'all lines together'], ['word', 'one by one, as they are said']],
+                ['cap_pad_y', 'Space inside: top, bottom', 'range', 0, 80, 1, 'px']]}]
+        .concat(background('cap'), motion('cap', [{t: 'Timing', tab: 'motion', rows: [
+          ['cap_reveal', 'The words come up', 'select', 0, 0, 0, [['page', 'all lines together'], ['word', 'one by one, as they are said']],
            'One by one: each word comes up when it is said, worked out from the length of the speech. It keeps step with the voice when the bot sends duration (or with an avatar).'],
           ['cap_speed', 'Reading speed', 'range', 6, 40, 1, ' letters/s', 'Used when the bot does not say how long the speech is. With the length (or from an avatar) the lines keep step with the audio.'],
-          ['cap_linger', 'The last lines stay for', 'range', 0, 8, 0.1, ' s']]}],
+          ['cap_linger', 'The last lines stay for', 'range', 0, 8, 0.1, ' s']]}])),
   now: [{rows: [['now_on', 'Show the prompt that is playing', 'check']]},
-        {t: 'Heading', note: 'The line above the prompt.',
+        looks('now'),
+        {t: 'Heading', tab: 'text', note: 'The line above the prompt.',
          rows: [['now_label', 'What it says', 'text', 0, 0, 0, '', 'Empty: no heading. The bot can send its own with label=...']]
            .concat(heading('now_label', 'Same as the prompt'),
                    [['now_accent', 'Color (and of the edge)', 'color'],
-                    ['now_label_spacing', 'Space between letters', 'range', -0.05, 0.5, 0.01, ' em'],
-                    ['now_label_upper', 'ALL CAPITALS', 'check'], ['now_edge', 'A colored edge down the left of the box', 'check']])},
-        {t: 'Who asked', note: 'The name beside the heading, when the bot sends one (user=...).',
+                    ['now_edge', 'A colored edge down the left of the box (not with a picture frame)', 'check']])},
+        {t: 'Who asked', tab: 'text', note: 'The name beside the heading, when the bot sends one (user=...).',
          rows: [['now_user', 'Show who asked', 'check']]
-           .concat(heading('now_user', 'Same as the prompt'),
-                   [['now_user_color', 'Color', 'ocolor', 0, 0, 0, 'same as the heading'], ['now_user_upper', 'ALL CAPITALS', 'check']])},
-        {t: 'The prompt', rows: type('now', {line: 1, align: 1, more: [['now_lines', 'At most this many lines', 'range', 1, 10, 1, '', 'A longer prompt is cut off with ...']]})},
+           .concat(heading('now_user', 'Same as the prompt'), [['now_user_color', 'Color', 'ocolor', 0, 0, 0, 'same as the heading']])},
+        {t: 'The prompt', tab: 'text', rows: type('now', {line: 1, align: 1, more: [['now_lines', 'At most this many lines', 'range', 1, 10, 1, '', 'A longer prompt is cut off with ...']]})},
         edges('now'),
-        box('now', [['now_width', 'Widest', 'range', 300, 1900, 10, 'px']]),
-        {t: 'Timing', rows: [['now_timeout', 'Take it off by itself after', 'range', 0, 900, 5, ' s', 'In case the bot never says it is done. 0 = it stays until the bot says so.']]}],
+        {t: 'Size', tab: 'box', rows: [['now_width', 'Widest', 'range', 300, 1900, 10, 'px']]}]
+        .concat(background('now'), motion('now', [{t: 'Timing', tab: 'motion', rows: [
+          ['now_timeout', 'Take it off by itself after', 'range', 0, 900, 5, ' s', 'In case the bot never says it is done. 0 = it stays until the bot says so.']]}])),
   queue: [{rows: [['q_on', 'Show the queue', 'check']]},
-          {t: 'What it says', rows: [['q_text', 'With 2 or more', 'text', 0, 0, 0, '', '{count} becomes the number'],
+          looks('q'),
+          {t: 'What it says', tab: 'text', rows: [['q_text', 'With 2 or more', 'text', 0, 0, 0, '', '{count} becomes the number'],
             ['q_one', 'With exactly 1', 'text', 0, 0, 0, '', 'Empty: the same as with more'],
             ['q_empty', 'With none', 'text', 0, 0, 0, '', 'Empty: nothing is shown while the queue is empty']]},
-          {t: 'Text', rows: type('q')},
-          edges('q'),
-          box('q')]
+          {t: 'Text', tab: 'text', rows: type('q')},
+          edges('q')]
+          .concat(background('q'), motion('q'))
 };
 var ROWS = {};                                                // every row of a part, whatever its group
 Object.keys(SCHEMA).forEach(function(part){ ROWS[part] = [].concat.apply([], SCHEMA[part].map(function(g){ return g.rows; })); });
@@ -335,26 +409,42 @@ function paintFont(r){
   nm.style.fontFamily = v ? '"' + cleanFont(v) + '"' : '';
   if(v) fpLoad([v]);
 }
+var SUB = 'text';                                            // the page of settings on show (the same for every part)
+function rowHtml(r){
+  var k = r[0], t = r[7] ? ' title="' + esc(r[7]) + '"' : '', d = ' data-k="' + k + '"';
+  if(r[2] === 'check') return '<label class="f sw"' + d + t + '><input type="checkbox" id="' + k + '"> ' + esc(r[1]) + '</label>';
+  if(r[2] === 'range') return '<label class="f"' + d + t + '><span>' + esc(r[1]) + '<span class="val" id="v-' + k + '"></span></span><input type="range" id="' + k + '" min="' + r[3] + '" max="' + r[4] + '" step="' + r[5] + '"></label>';
+  if(r[2] === 'color') return '<label class="f"' + d + '>' + esc(r[1]) + '<input type="color" id="' + k + '"></label>';
+  if(r[2] === 'ocolor') return '<div class="f"' + d + '>' + esc(r[1]) + '<div class="oc"><input type="color" id="' + k + '"><label class="f sw"><input type="checkbox" id="' + k + '-same"> ' + esc(r[6]) + '</label></div></div>';
+  if(r[2] === 'select' || r[2] === 'weight') return '<label class="f"' + d + t + '>' + esc(r[1]) + '<select id="' + k + '">' + (r[2] === 'weight' ? WEIGHTS : r[6]).map(function(o){ return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
+  if(r[2] === 'font') return '<div class="f"' + d + '>' + esc(r[1]) + '<button type="button" class="fp-btn" id="' + k + '"><span class="fp-name"></span><span class="fp-car">&#9662;</span></button></div>';
+  if(r[2] === 'picture') return '<div class="f wide"' + d + t + '>' + esc(r[1]) + '<div class="bgp" id="' + k + '"></div></div>';
+  return '<label class="f"' + d + t + '>' + esc(r[1]) + '<input id="' + k + '" maxlength="110"></label>';
+}
+function groupHtml(part, g, i){
+  var top = '', end = '', grid = '';
+  g.rows = g.rows || [];
+  g.rows.forEach(function(r){
+    var h = rowHtml(r);
+    if(r[2] === 'check'){ if(grid) end += h; else top += h; }      // (switches before the first setting sit above it, the rest below)
+    else grid += h;
+  });
+  if(g.looks) grid = '<div class="looks" id="looks-' + g.looks + '"></div><div class="row">'
+    + '<button class="sec" type="button" id="tw-' + g.looks + '" hidden title="Your Twitch chat\'s font, colors, edge, shadow, background and motion, as saved on the Twitch tab">Copy the look of your Twitch chat</button>'
+    + '<button class="sec" type="button" id="share-' + g.looks + '" title="Font, colors, edge, shadow, background and motion; sizes, places and wording stay">Give the other two parts this look</button></div>';
+  return '<div class="grp' + (g.t ? '' : ' bare') + '" id="g-' + part + '-' + i + '">' + (g.t ? '<h3>' + esc(g.t) + '</h3>' : '') + (g.note ? '<p class="note">' + esc(g.note) + '</p>' : '')
+    + (top ? '<div class="checks">' + top + '</div>' : '') + (grid ? (g.looks ? grid : '<div class="grid">' + grid + '</div>') : '') + (end ? '<div class="checks end">' + end + '</div>' : '') + '</div>';
+}
 function build(){
   Object.keys(SCHEMA).forEach(function(part){
-    $('pane-' + part).innerHTML = SCHEMA[part].map(function(g){
-      var top = '', end = '', grid = '';
-      g.rows.forEach(function(r){
-        var k = r[0], t = r[7] ? ' title="' + esc(r[7]) + '"' : '';
-        if(r[2] === 'check'){
-          var c = '<label class="f sw"' + t + '><input type="checkbox" id="' + k + '"> ' + esc(r[1]) + '</label>';
-          if(grid) end += c; else top += c;                   // (switches before the first setting sit above it, the rest below)
-        }
-        else if(r[2] === 'range') grid += '<label class="f"' + t + '><span>' + esc(r[1]) + '<span class="val" id="v-' + k + '"></span></span><input type="range" id="' + k + '" min="' + r[3] + '" max="' + r[4] + '" step="' + r[5] + '"></label>';
-        else if(r[2] === 'color') grid += '<label class="f">' + esc(r[1]) + '<input type="color" id="' + k + '"></label>';
-        else if(r[2] === 'ocolor') grid += '<div class="f">' + esc(r[1]) + '<div class="oc"><input type="color" id="' + k + '"><label class="f sw"><input type="checkbox" id="' + k + '-same"> ' + esc(r[6]) + '</label></div></div>';
-        else if(r[2] === 'select' || r[2] === 'weight') grid += '<label class="f"' + t + '>' + esc(r[1]) + '<select id="' + k + '">' + (r[2] === 'weight' ? WEIGHTS : r[6]).map(function(o){ return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
-        else if(r[2] === 'font') grid += '<div class="f">' + esc(r[1]) + '<button type="button" class="fp-btn" id="' + k + '"><span class="fp-name"></span><span class="fp-car">&#9662;</span></button></div>';
-        else grid += '<label class="f"' + t + '>' + esc(r[1]) + '<input id="' + k + '" maxlength="110"></label>';
-      });
-      return '<div class="grp' + (g.t ? '' : ' bare') + '">' + (g.t ? '<h3>' + esc(g.t) + '</h3>' : '') + (g.note ? '<p class="note">' + esc(g.note) + '</p>' : '')
-        + (top ? '<div class="checks">' + top + '</div>' : '') + (grid ? '<div class="grid">' + grid + '</div>' : '') + (end ? '<div class="checks end">' + end + '</div>' : '') + '</div>';
-    }).join('');
+    var above = '', pages = {};
+    SCHEMA[part].forEach(function(g, i){
+      var h = groupHtml(part, g, i);
+      if(g.tab) pages[g.tab] = (pages[g.tab] || '') + h; else above += h;
+    });
+    $('pane-' + part).innerHTML = above
+      + '<div class="subtabs">' + SUBS.map(function(t){ return '<button type="button" data-sub="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>'
+      + SUBS.map(function(t){ return '<div class="sub" data-sub="' + t[0] + '">' + (pages[t[0]] || '') + '</div>'; }).join('');
     ROWS[part].forEach(function(r){
       var k = r[0], el = $(k);
       if(r[2] === 'check') el.onchange = function(){ save(k, el.checked); };
@@ -369,9 +459,186 @@ function build(){
       else if(r[2] === 'font') el.onclick = function(){
         fpOpen(el, {value: CFG && CFG[k] || '', same: r[6], set: function(v){ save(k, v); paintFont(r); }});
       };
+      else if(r[2] === 'picture') return;
+      else if(r[2] === 'select') el.onchange = function(){ save(k, el.value); };
       else el.onchange = el.oninput = function(){ save(k, el.value); };
     });
   });
+  Array.prototype.forEach.call(document.querySelectorAll('.subtabs button'), function(b){ b.onclick = function(){ showSub(b.dataset.sub); }; });
+  showSub(SUB);
+  buildLooks();
+}
+function showSub(sub){
+  SUB = sub;
+  Array.prototype.forEach.call(document.querySelectorAll('.subtabs button'), function(b){ b.classList.toggle('on', b.dataset.sub === sub); });
+  Array.prototype.forEach.call(document.querySelectorAll('.sub'), function(d){ d.hidden = d.dataset.sub !== sub; });
+}
+// a row (or group) that makes no difference with the settings as they are is not shown
+function refreshWhen(){
+  if(!CFG) return;
+  Object.keys(SCHEMA).forEach(function(part){
+    SCHEMA[part].forEach(function(g, i){
+      if(g.when) $('g-' + part + '-' + i).hidden = !g.when(CFG);
+      g.rows.forEach(function(r){ if(r[8]){ var w = document.querySelector('[data-k="' + r[0] + '"]'); if(w) w.hidden = !r[8](CFG); } });
+    });
+  });
+}
+
+/* ---- pictures: the library Hexcast keeps for every overlay (/api/backgrounds, media/overlays), as thumbnails */
+var BG_LIST = [];
+function cssUrl(u){ return u ? 'url("' + String(u).replace(/["\\\n\r]/g, '') + '")' : 'none'; }
+function pictureKeys(){ var out = []; Object.keys(ROWS).forEach(function(p){ ROWS[p].forEach(function(r){ if(r[2] === 'picture') out.push(r[0]); }); }); return out; }
+function loadPictures(){
+  return fetch('/api/backgrounds').then(function(r){ return r.json(); }).then(function(d){ BG_LIST = d.backgrounds || []; paintPictures(); }, function(){});
+}
+function paintPictures(){ pictureKeys().forEach(paintPicture); }
+function paintPicture(key){
+  var grid = $(key); if(!grid || !CFG) return;
+  var cur = CFG[key] || '', found = false;
+  grid.innerHTML = '';
+  function tile(o){
+    var b = document.createElement('button'); b.type = 'button';
+    b.className = 'bgp-t' + (o.cls ? ' ' + o.cls : '') + (o.sel ? ' sel' : '');
+    if(o.title) b.title = o.title;
+    if(o.url){ var im = document.createElement('span'); im.className = 'im'; im.style.backgroundImage = cssUrl(o.url); b.appendChild(im); }
+    else b.textContent = o.label;
+    if(o.del){
+      var x = document.createElement('span'); x.className = 'x'; x.textContent = '\u00d7'; x.title = 'Delete this picture';
+      x.onclick = function(e){
+        e.stopPropagation();
+        if(!x.classList.contains('arm')){                     // the first click asks, the second deletes
+          x.classList.add('arm'); x.textContent = 'Delete?';
+          setTimeout(function(){ x.classList.remove('arm'); x.textContent = '\u00d7'; }, 3000);
+          return;
+        }
+        deletePicture(o.url);
+      };
+      b.appendChild(x);
+    }
+    b.onclick = o.click;
+    grid.appendChild(b);
+  }
+  function pick(url){ save(key, url); paintPicture(key); }
+  tile({cls: 'none', label: 'None', sel: !cur, click: function(){ pick(''); }});
+  BG_LIST.forEach(function(b){
+    if(b.url === cur) found = true;
+    tile({url: b.url, title: b.name, sel: b.url === cur, del: true, click: function(){ pick(b.url); }});
+  });
+  if(cur && !found) tile({url: cur, title: cur, sel: true, click: function(){}});      // a link from elsewhere
+  tile({cls: 'up', label: '+ Upload', click: function(){ uploadPicture(pick); }});
+}
+function uploadPicture(done){
+  var inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.png,.jpg,.jpeg,.gif,.webp,.apng,image/png,image/jpeg,image/gif,image/webp';
+  inp.onchange = function(){
+    var f = inp.files && inp.files[0]; if(!f) return;
+    var fd = new FormData(); fd.append('file', f);
+    toast('Uploading...');
+    fetch('/api/backgrounds', {method: 'POST', body: fd}).then(function(r){ return r.json().then(function(d){ return [r, d]; }); }).then(function(x){
+      if(!x[0].ok){ toast(x[1].error || 'Upload failed'); return; }
+      BG_LIST = x[1].backgrounds || [];
+      if(x[1].url) done(x[1].url);
+      paintPictures();
+      toast('Uploaded ' + x[1].name);
+    }, function(){ toast('Upload failed'); });
+  };
+  inp.click();
+}
+function deletePicture(url){
+  var name = url.split('/').pop();
+  fetch('/api/backgrounds/delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: name})})
+    .then(function(r){ return r.json(); }).then(function(d){
+      BG_LIST = d.backgrounds || [];
+      pictureKeys().forEach(function(k){ if(CFG[k] === url) save(k, ''); });   // a part that used it goes without
+      paintPictures();
+      toast('Deleted ' + name);
+    }, function(){ toast('Delete failed'); });
+}
+
+/* ---- looks: the Twitch chat's, to start from; the chat's own look, copied; one part's look given to the others.
+   A look has the Twitch chat's names: they are put on the part's (font_family -> cap_font, bubble_color -> cap_bg...). */
+var LOOKS = [
+  {name: 'Clean dark', v: {font_family: 'Inter', text_color: '#f2f2f7', bg_style: 'solid', bubble_color: '#0b0b10', bubble_opacity: 0.72, bubble_radius: 14, bg_shadow: 0, bg_image_dim: 0, bg_image_opacity: 1, outline: true, outline_color: '#000000', outline_width: 2, shadow: true, accent: '#ff3b30'}},
+  {name: 'Frosted glass', v: {font_family: 'Poppins', text_color: '#ffffff', bg_style: 'glass', bubble_color: '#ffffff', bubble_opacity: 0.14, bubble_radius: 22, bg_blur: 14, bg_shadow: 18, outline: false, shadow: true, accent: '#7ad7ff'}},
+  {name: 'Neon arcade', v: {font_family: 'Orbitron', text_color: '#e8fbff', bg_style: 'glow', bubble_color: '#07010f', bubble_opacity: 0.88, bubble_radius: 10, bg_border_color: '#00f0ff', bg_shadow: 0, outline: false, shadow: false, accent: '#ff2bd6', name_color: '#ff2bd6'}},
+  {name: 'Retro terminal', v: {font_family: 'VT323', text_color: '#39ff14', bg_style: 'frame', bubble_color: '#020a02', bubble_opacity: 0.92, bubble_radius: 0, bg_border_color: '#39ff14', bg_border_width: 2, bg_shadow: 0, outline: false, shadow: false, accent: '#39ff14', name_color: '#b6ff9e'}},
+  {name: 'Storybook', v: {font_family: 'Playfair Display', text_color: '#3b2a1a', bg_style: 'frame', bubble_color: '#f3e5c8', bubble_opacity: 0.96, bubble_radius: 10, bg_border_color: '#8a5a2b', bg_border_width: 3, bg_shadow: 12, outline: false, shadow: false, accent: '#8a3b12', name_color: '#8a3b12'}},
+  {name: 'Candy pop', v: {font_family: 'Fredoka', text_color: '#ffffff', bg_style: 'gradient', bubble_color: '#ff7ac6', bg_color2: '#7a5cff', bg_gradient_angle: 135, bubble_opacity: 0.95, bubble_radius: 28, bg_shadow: 10, outline: true, outline_color: '#3a1a6e', outline_width: 2, shadow: true, accent: '#ffe14d'}},
+  {name: 'Midnight', v: {font_family: 'Sora', text_color: '#eef0ff', bg_style: 'animated', bubble_color: '#0d1b4c', bg_color2: '#5b2a86', bubble_opacity: 0.9, bubble_radius: 18, bg_shadow: 0, outline: false, shadow: true, accent: '#9d8cff'}},
+  {name: 'Bare text', v: {font_family: 'Inter', text_color: '#ffffff', bg_style: 'solid', bubble_opacity: 0, bg_shadow: 0, outline: true, outline_color: '#000000', outline_width: 3, shadow: true, accent: '#ff3b30'}}
+];
+var FROM_CHAT = {font_family: '_font', text_color: '_color', font_weight: '_weight', line_height: '_line', text_transform: '_transform',
+  bg_style: '_bg_style', bubble_color: '_bg', bubble_opacity: '_bg_opacity', bubble_radius: '_radius', bg_shadow: '_bg_shadow',
+  bg_color2: '_bg_color2', bg_gradient_angle: '_bg_angle', bg_blur: '_bg_blur', bg_border_color: '_bg_border_color',
+  bg_border_width: '_bg_border_width', bg_image_url: '_bg_image', bg_fit: '_bg_fit', bg_position: '_bg_position',
+  bg_image_opacity: '_bg_image_opacity', bg_image_dim: '_bg_image_dim', bg_slice: '_bg_slice', bg_slice_width: '_bg_slice_width',
+  bg_slice_repeat: '_bg_slice_repeat', bg_pad: '_bg_pad', outline: '_outline', outline_color: '_outline_color', outline_width: '_outline_width',
+  shadow: '_shadow', shadow_color: '_shadow_color', shadow_opacity: '_shadow_opacity', shadow_blur: '_shadow_blur',
+  shadow_x: '_shadow_x', shadow_y: '_shadow_y', animation: '_anim', anim_duration: '_anim_time', animation_out: '_out', fade_duration: '_out_time'};
+var NAME_OF = {cap: 'cap_spk', now: 'now_user'};             // the heading that is like the chat's username
+// the settings of part p from Twitch chat settings (a look, or the chat's own): {key: value}
+function fromChat(v, p){
+  var out = {}, k, nm = NAME_OF[p];
+  for(k in FROM_CHAT) if(k in v) out[p + FROM_CHAT[k]] = v[k];
+  if(v.bubble === false) out[p + '_bg_opacity'] = 0;          // (chat without a bubble: no box)
+  if(+v.font_size > 0 && 'letter_spacing' in v) out[p + '_spacing'] = Math.round(v.letter_spacing / v.font_size * 1000) / 1000;   // px -> em
+  if(p === 'now' && (v.accent || v.highlight_color)) out.now_accent = v.accent || v.highlight_color;
+  if(nm){
+    if('name_font_family' in v) out[nm + '_font'] = v.name_font_family;
+    if('name_weight' in v) out[nm + '_weight'] = v.name_weight;
+    if('name_transform' in v) out[nm + '_transform'] = v.name_transform;
+    if(+v.font_size > 0 && +v.name_size > 0) out[nm + '_size'] = Math.round(v.name_size / v.font_size * 100);
+    if(+v.name_size > 0 && 'name_letter_spacing' in v) out[nm + '_spacing'] = Math.round(v.name_letter_spacing / v.name_size * 1000) / 1000;
+    if(v.name_color && v.name_color_mode !== 'twitch') out[nm + '_color'] = v.name_color;
+    else if('name_color_mode' in v || 'name_color' in v) out[nm + '_color'] = '';
+  }
+  return out;
+}
+function putAll(vals, what){
+  var n = 0;
+  for(var k in vals) if(k in CFG && vals[k] !== undefined && vals[k] !== null){ save(k, vals[k]); n++; }
+  showConfig();
+  if(n) toast(what);
+}
+var LOOK_ENDS = ['_font', '_color', '_weight', '_italic', '_transform', '_spacing', '_line', '_outline', '_outline_width', '_outline_color',
+  '_shadow', '_shadow_color', '_shadow_opacity', '_shadow_blur', '_shadow_x', '_shadow_y', '_bg', '_bg_opacity', '_radius', '_bg_style',
+  '_bg_color2', '_bg_angle', '_bg_blur', '_bg_border_color', '_bg_border_width', '_bg_image', '_bg_fit', '_bg_position', '_bg_image_opacity',
+  '_bg_image_dim', '_bg_slice', '_bg_slice_width', '_bg_slice_repeat', '_bg_pad', '_bg_shadow', '_anim', '_anim_time', '_out', '_out_time'];
+function shareLook(p){
+  var vals = {};
+  ['cap', 'now', 'q'].forEach(function(o){ if(o !== p) LOOK_ENDS.forEach(function(e){ if((p + e) in CFG) vals[o + e] = CFG[p + e]; }); });
+  putAll(vals, 'The other two parts have this look now');
+}
+function lookBg(l){                                           // a chip: the look's color at its own opacity over a dark card
+  var v = l.v;
+  if(!v.bubble_opacity) return '#23232c';
+  var a = rgbaOf(v.bubble_color, v.bubble_opacity), b = (v.bg_style === 'gradient' || v.bg_style === 'animated') ? rgbaOf(v.bg_color2, v.bubble_opacity) : a;
+  return 'linear-gradient(135deg,' + a + ',' + b + '), #23232c';
+}
+function rgbaOf(hex, a){ var n = parseInt(String(hex || '#000000').slice(1), 16) || 0; return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a + ')'; }
+var TWITCH_CHAT = null;                                       // the Twitch chat's settings, when the Twitch plugin is running
+function buildLooks(){
+  fpLoad(LOOKS.map(function(l){ return l.v.font_family; }));
+  ['cap', 'now', 'q'].forEach(function(p){
+    var box = $('looks-' + p); if(!box) return;
+    box.innerHTML = '';
+    LOOKS.forEach(function(l){
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'look';
+      b.textContent = l.name; b.style.fontFamily = '"' + cleanFont(l.v.font_family) + '"';
+      b.style.color = l.v.text_color; b.style.background = lookBg(l);
+      b.onclick = function(){ putAll(fromChat(l.v, p), l.name + ': saved'); };
+      box.appendChild(b);
+    });
+    $('share-' + p).onclick = function(){ shareLook(p); };
+    $('tw-' + p).onclick = function(){
+      if(TWITCH_CHAT) putAll(fromChat(TWITCH_CHAT, p), 'The look of your Twitch chat: saved');
+    };
+  });
+  fetch('/twitch/api/config').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+    TWITCH_CHAT = d && d.chat && typeof d.chat === 'object' ? d.chat : null;
+    ['cap', 'now', 'q'].forEach(function(p){ if($('tw-' + p)) $('tw-' + p).hidden = !TWITCH_CHAT; });
+  }, function(){});
 }
 
 /* ---- fonts: a picker that shows every font in its own face. A name is a font file uploaded to this Hexcast, a
@@ -571,6 +838,7 @@ function save(k, v){
   if(tgt !== _pendScene){ flush(); _pendScene = tgt; }
   CFG[k] = v; _pending[k] = v;
   if(tgt){ SC[tgt] = SC[tgt] || {}; SC[tgt][k] = v; } else if(BASE) BASE[k] = v;
+  refreshWhen();
   clearTimeout(_saveT);
   _saveT = setTimeout(flush, 140);
 }
@@ -596,10 +864,12 @@ function showConfig(){
       var k = r[0], el = $(k); if(!el || document.activeElement === el) return;
       if(r[2] === 'check') el.checked = !!CFG[k];
       else if(r[2] === 'font') paintFont(r);
+      else if(r[2] === 'picture') paintPicture(k);
       else if(r[2] === 'ocolor'){ $(k + '-same').checked = !CFG[k]; if(CFG[k]) el.value = CFG[k]; el.style.opacity = CFG[k] ? 1 : .35; }
       else { el.value = CFG[k]; if(r[2] === 'range') $('v-' + k).textContent = fmt(r, CFG[k]); }
     });
   });
+  refreshWhen();
   $('follow_avatars').checked = !!CFG.follow_avatars;
   if(document.activeElement !== $('t-spk')) $('t-spk').value = CFG.cap_sample_speaker || '';
   if(document.activeElement !== $('css')) $('css').value = CFG.css || '';
@@ -708,7 +978,7 @@ $('api').textContent =
   ORIGIN + '/captions/api/reset                                    everything off\n\n' +
   'POST ' + ORIGIN + '/captions/api/say   {"text": "...", "duration": 6.2, "speaker": "Hex", "color": "#ffd166"}   (color: of these words only)';
 
-build(); fpWire(); loadFonts();
+build(); fpWire(); loadFonts(); loadPictures();
 $('scene-reset').onclick = function(){
   if(!SCENE) return;
   flush();

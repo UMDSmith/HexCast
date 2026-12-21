@@ -218,6 +218,20 @@ function onTimer(m){
 // Tick a few times a second: cheap, and keeps the seconds crisp.
 setInterval(render, 100);
 
+/* The page knows which Countdown served it. After an update Hexcast closes the socket and the page connects to the
+   new Countdown, which says its version: a page from before then loads itself again, so OBS never keeps running
+   an old page that does not know the new settings. (Once per version, should a page keep coming back old.) */
+var PAGE_VERSION = '__COUNTDOWN_VERSION__';
+function outdated(v){
+  if(!v || v === PAGE_VERSION) return false;
+  try {
+    if(sessionStorage.getItem('countdown-reloaded-for') === v) return false;
+    sessionStorage.setItem('countdown-reloaded-for', v);
+  } catch(err){}
+  location.reload();
+  return true;
+}
+
 function connect(){
   var proto = location.protocol === 'https:' ? 'wss' : 'ws';
   // ?scene=Name shows that OBS scene's place, whatever is live in OBS (the place per scene needs the OBS Link plugin)
@@ -225,7 +239,7 @@ function connect(){
   var ws = new WebSocket(proto + '://' + location.host + '/countdown/ws/overlay' + (qs.has('scene') ? '?scene=' + encodeURIComponent(qs.get('scene')) : ''));
   ws.onmessage = function(e){
     var m; try { m = JSON.parse(e.data); } catch(err){ return; }
-    if(m.type === 'config') applyConfig(m.config);
+    if(m.type === 'config'){ if(outdated(m.version)) return; applyConfig(m.config); }
     else if(m.type === 'timer') onTimer(m);
   };
   ws.onclose = function(){ setTimeout(connect, 1500); };
