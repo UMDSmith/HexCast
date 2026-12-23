@@ -42,6 +42,13 @@
   .alert.img-bottom{ flex-direction:column-reverse; }
   .alert.img-left{ flex-direction:row; }
   .alert.img-right{ flex-direction:row-reverse; }
+  /* Where the words sit in the alert (text_align, text_valign). `start` and `end` are the sides of the box itself,
+     whichever way the picture and the text are stacked. */
+  .alert.ta-left{ text-align:left; align-items:start; } .alert.ta-right{ text-align:right; align-items:end; }
+  .alert.va-top{ justify-content:start; } .alert.va-bottom{ justify-content:end; }
+  .alert.img-left,.alert.img-right{ align-items:center; justify-content:center; }
+  .alert.ta-left.img-left,.alert.ta-left.img-right{ justify-content:start; } .alert.ta-right.img-left,.alert.ta-right.img-right{ justify-content:end; }
+  .alert.va-top.img-left,.alert.va-top.img-right{ align-items:start; } .alert.va-bottom.img-left,.alert.va-bottom.img-right{ align-items:end; }
   .pic{ flex:none; height:var(--pic-size,120px); width:auto; max-width:100%; object-fit:contain; }
   .txt{ min-width:0; }
   /* The coloured edge: on the alert in the classic mode, on the background box in placement mode. */
@@ -160,6 +167,8 @@ function show(ev, still){                    // `still`: the preview redrawing a
   var el = document.createElement('div');
   el.className = 'alert kind-' + String(ev.kind || '').replace(/[^a-z0-9_-]/gi, '') +
                  (anim && anim !== 'none' && !still ? ' anim-' + anim : '');
+  if(e.text_align === 'left' || e.text_align === 'right') el.className += ' ta-' + e.text_align;
+  if(e.box_enabled && (e.text_valign === 'top' || e.text_valign === 'bottom')) el.className += ' va-' + e.text_valign;
   el.style.setProperty('--anim-dur', fadeIn + 's');
   el.style.setProperty('--accent', accent);
   var pos = ['top', 'bottom', 'left', 'right'].indexOf(rule.image_pos) >= 0 ? rule.image_pos : 'top';

@@ -167,7 +167,7 @@
      scene is '' for "All scenes". Nothing is drawn while OBS cannot be reached. Returns { scene(), redraw() }. */
   function sceneTabs(box, opt) {
     opt = opt || {};
-    var cur = '', scenes = [], live = '', sig = '';
+    var cur = opt.scene || '', scenes = [], live = '', sig = '';
     box.classList.add('hexobs-tabs');
     function draw() {
       box.textContent = '';

@@ -60,7 +60,9 @@ The **Scene layout** card on the OBS Link tab shows every Hexcast overlay piece 
 - **A dashed box** is a Twitch chat or alert that still uses its classic position; drag it and it is placed by its box from then on.
 - **Chips with no spot yet** (stacked at the landing spot) are not drawn; place them once on the Chips tab.
 
-The picture is the scene as OBS shows it, so sources already in the scene are in it. **Refresh the picture** takes a new one. Avatars are not here: each avatar overlay is its own OBS source that you place in OBS.
+**Line things up on the full screen** opens the same pieces as big as your monitor, with a grid, snapping and align buttons ([how it works](captions.md#lining-things-up-on-the-full-screen)).
+
+**Show the scene from OBS** puts the scene as OBS shows it behind the pieces, so sources already in the scene are in it. **Refresh the picture** takes a new one. Avatars are not here: each avatar overlay is its own OBS source that you place in OBS.
 
 Nothing needs this view. Every plugin keeps its own placement settings on its own tab, with or without OBS Link.
 
@@ -132,7 +134,9 @@ A plugin's pieces show on the **Scene layout** card when it ships `static/scene_
 };
 ```
 
-An item is a `box` (x, y, w, h; `resize: false` for one that only moves, `angle` in degrees, `off: true` drawn dashed), a `point` (x, y), or a `preset` with `fields` (`{key, label, value, options | type: "number"}`), saved through `set(scene, id, key, value)`. `own` says the scene has a place of its own, `note` is shown beside the name. Each call answers a promise. `GET /obs-link/api/layouts` lists the running plugins that have one.
+An item is a `box` (x, y, w, h; `resize: false` for one that only moves, `"x"` or `"y"` for one that is sized one way only, `min_w` / `max_w`, `angle` in degrees, `off: true` drawn dashed), a `point` (x, y), or a `preset` with `fields` (`{key, label, value, options | type: "number"}`), saved through `set(scene, id, key, value)`. `own` says the scene has a place of its own, `note` is shown beside the name. Each call answers a promise. `GET /obs-link/api/layouts` lists the running plugins that have one.
+
+The full-screen editor (`static/layout_editor.js` in Hexcast itself, 2.7.5 and later) uses the same adapters, and more when they are there: on an item `ax` / `ay` (0, 0.5 or 1: the point it grows from), `text` (how far in its words start, %), `free: true` (may hang over the edge of the screen) and `tied: "id"` (moves along with that item); on the adapter `preview(scene)` (addresses of overlay pages to show behind the boxes), `ready(windows, scene)` (they are loaded), `draw(windows, scene, id, box)` (show a piece there, not saved yet) and `sync(windows, scene)` (the settings changed).
 
 ## Troubleshooting
 

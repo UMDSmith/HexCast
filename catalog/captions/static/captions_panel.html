@@ -183,12 +183,15 @@
 
   <div class="card">
     <h2>Where they sit and how they look</h2>
-    <p class="hint">Pick a part, then click or drag in the picture to move it (it is marked in yellow). The captions are a box: the yellow dot is its spot, and the squares on its edges size it. Below the picture are its settings, in three pages like the Twitch chat's: <b>Text</b> (fonts, capitals, the edge and shadow of the letters, and a look to start from), <b>Box</b> (its size and background) and <b>Motion</b> (how it comes up and goes). A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
+    <p class="hint">Pick a part, then drag it in the picture (it is marked in yellow); a click beside it puts it there. The captions are a box: it grows from the yellow dot, and the squares on its edges size it. Below the picture are its settings, in three pages like the Twitch chat's: <b>Text</b> (fonts, capitals, the edge and shadow of the letters, and a look to start from), <b>Box</b> (its size and background) and <b>Motion</b> (how it comes up and goes). A part with nothing to show is drawn with a sample here; on stream it is not there. Saved as you change it.</p>
     <div class="tabs" id="tabs">
       <button data-part="cap" class="on">Captions</button><button data-part="now">The prompt</button><button data-part="queue">The queue</button>
     </div>
     <div id="scene-tabs" style="display:none"></div>
     <p class="hint" id="scene-note" hidden>These are the place, size and on/off of the parts while <b id="scene-name"></b> is live in OBS. Colors, fonts and wording are the same in every scene. <button class="sec sm" id="scene-reset">Same as all scenes</button></p>
+    <div class="row" style="margin:0 0 10px"><button class="act" id="b-layout" hidden title="Captions, prompt, queue, Twitch chat and alerts together, as big as your monitor">Line things up on the full screen</button>
+      <span style="color:var(--dim);font-size:13px">A grid, snapping and align buttons, with the Twitch chat and alerts in the same picture.</span>
+      <label class="f sw" id="sc-pic-l" hidden style="margin-left:auto;font-size:13px"><input type="checkbox" id="sc-pic"> Show the scene from OBS</label></div>
     <div id="pl-stage"><iframe id="pl-frame" title="Captions preview"></iframe>
       <div class="hd" data-e="l" title="Drag: how wide the captions box is"></div><div class="hd" data-e="r" title="Drag: how wide the captions box is"></div>
       <div class="hd" data-e="t" title="Drag: how many lines the captions box holds"></div><div class="hd" data-e="b" title="Drag: how many lines the captions box holds"></div></div>
@@ -236,6 +239,8 @@
 </div>
 
 <script src="/static/hexbar.js?v=2"></script>
+<script src="/static/layout_editor.js" async></script>
+<script src="/plugins/captions/static/chat_look.js"></script>
 <script>
 var $ = function(id){ return document.getElementById(id); };
 var CFG = null, STATUS = null, ORIGIN = location.origin, PART = 'cap', _pending = {}, _saveT = 0;
@@ -274,6 +279,8 @@ $('b-reset').onclick = function(){ api('POST', 'reset'); };
    a row (or group) with a `when` is shown only while it makes a difference. The options are the Twitch chat's. */
 var WEIGHTS = [[300, 'Light'], [400, 'Normal'], [500, 'Medium'], [600, 'Semi-bold'], [700, 'Bold'], [800, 'Extra bold'], [900, 'Black']];
 var ALIGNS = [['left', 'left-aligned'], ['center', 'centered'], ['right', 'right-aligned']];
+var GROW_X = [['left', 'to the right (its left side stays)'], ['center', 'both ways (its middle stays)'], ['right', 'to the left (its right side stays)']];
+var GROW_Y = [['bottom', 'upwards (its bottom stays)'], ['middle', 'both ways (its middle stays)'], ['top', 'downwards (its top stays)']];
 var TRANSFORMS = [['none', 'As typed'], ['uppercase', 'UPPERCASE'], ['lowercase', 'lowercase'], ['capitalize', 'Capitalised']];
 var BG_STYLES = [['solid', 'Solid'], ['gradient', 'Gradient'], ['animated', 'Animated gradient'], ['glass', 'Glass / frosted'],
                  ['frame', 'Outlined frame'], ['glow', 'Neon glow'], ['image', 'Picture (fills the box)'], ['slice', 'Picture frame (9-slice)']];
@@ -344,7 +351,7 @@ function motion(p, more){                                     // how it comes up
 }
 function looks(p){
   return {t: 'Start from a look', tab: 'text', looks: p, rows: [],
-          note: 'Fills in the font, colors, edge, shadow, background and motion of this part. Its size, place and wording stay. The looks are the Twitch chat\'s.'};
+          note: 'Fills in the font, colors, edge, shadow, background and motion of this part. Its size, place and wording stay. The looks are the Twitch chat\'s, and the look of your chat itself can be copied here, or this one to the chat.'};
 }
 var SCHEMA = {
   cap: [{rows: [['cap_on', 'Show captions', 'check']]},
@@ -354,14 +361,13 @@ var SCHEMA = {
          rows: [['cap_speaker', 'Show who is talking', 'check'], ['cap_spk_above', 'On a line of its own, above the caption', 'check']]
            .concat(heading('cap_spk', 'Same as the caption'), [['cap_spk_color', 'Color', 'ocolor', 0, 0, 0, 'same as the caption']])},
         edges('cap'),
-        {t: 'Box', tab: 'box', note: 'The box the captions sit in. In the picture the yellow dot is its spot and the squares on its edges size it. For words that always start at the same place: left-aligned (under Text) in a box that is always this wide, or with its spot on its left edge.',
+        {t: 'Box', tab: 'box', note: 'The box the captions sit in. In the picture the yellow dot is the point it grows from and the squares on its edges size it. Left-aligned captions (under Text) grow to the right from their left side, unless you pick another way here.',
          rows: [['cap_fixed_w', 'Always this wide', 'check', 0, 0, 0, '', 'Off: the box is only as wide as the words, up to the width below.'],
                 ['cap_fixed_h', 'Always as tall as the lines at a time', 'check', 0, 0, 0, '', 'Off: the box is only as tall as the words.'],
                 ['cap_width', 'Width', 'range', 200, 1920, 10, 'px', 'How wide the box is (or may get, when it is not always this wide).'],
                 ['cap_lines', 'Lines at a time', 'range', 1, 6, 1, '', 'How many lines of a caption are up at once; a longer one goes by a page at a time.'],
-                ['cap_anchor_x', 'Its spot (dot) is at its', 'select', 0, 0, 0, [['left', 'left edge'], ['center', 'middle'], ['right', 'right edge']],
-                 'Which point of the box sits where you click in the picture. Left edge: the box grows to the right from there.'],
-                ['cap_anchor_y', 'and at its', 'select', 0, 0, 0, [['bottom', 'bottom (it grows upwards)'], ['middle', 'middle'], ['top', 'top (it grows downwards)']]],
+                ['cap_anchor_x', 'It grows', 'select', 0, 0, 0, GROW_X, 'Which side stays put when there are more or fewer words. Changing it does not move the box.'],
+                ['cap_anchor_y', 'and', 'select', 0, 0, 0, GROW_Y],
                 ['cap_valign', 'The words sit at its', 'select', 0, 0, 0, [['top', 'top'], ['middle', 'middle'], ['bottom', 'bottom']],
                  'In a box that is taller than its words (always as tall as the lines at a time).'],
                 ['cap_pad_x', 'Space inside: sides', 'range', 0, 120, 1, 'px', 'Between the edge of the box and the words.'],
@@ -383,7 +389,10 @@ var SCHEMA = {
            .concat(heading('now_user', 'Same as the prompt'), [['now_user_color', 'Color', 'ocolor', 0, 0, 0, 'same as the heading']])},
         {t: 'The prompt', tab: 'text', rows: type('now', {line: 1, align: 1, more: [['now_lines', 'At most this many lines', 'range', 1, 10, 1, '', 'A longer prompt is cut off with ...']]})},
         edges('now'),
-        {t: 'Size', tab: 'box', rows: [['now_width', 'Widest', 'range', 300, 1900, 10, 'px']]}]
+        {t: 'Size', tab: 'box', rows: [['now_fixed_w', 'Always this wide', 'check', 0, 0, 0, '', 'Off: the box is only as wide as the prompt, up to the width below.'],
+                ['now_width', 'Width', 'range', 200, 1900, 10, 'px', 'How wide the box is (or may get, when it is not always this wide).'],
+                ['now_anchor_x', 'It grows', 'select', 0, 0, 0, GROW_X, 'Which side stays put when there are more or fewer words. Changing it does not move the box.'],
+                ['now_anchor_y', 'and', 'select', 0, 0, 0, GROW_Y]]}]
         .concat(background('now'), motion('now', [{t: 'Timing', tab: 'motion', rows: [
           ['now_timeout', 'Take it off by itself after', 'range', 0, 900, 5, ' s', 'In case the bot never says it is done. 0 = it stays until the bot says so.']]}])),
   queue: [{rows: [['q_on', 'Show the queue', 'check']]},
@@ -392,7 +401,9 @@ var SCHEMA = {
             ['q_one', 'With exactly 1', 'text', 0, 0, 0, '', 'Empty: the same as with more'],
             ['q_empty', 'With none', 'text', 0, 0, 0, '', 'Empty: nothing is shown while the queue is empty']]},
           {t: 'Text', tab: 'text', rows: type('q')},
-          edges('q')]
+          edges('q'),
+          {t: 'Size', tab: 'box', rows: [['q_anchor_x', 'It grows', 'select', 0, 0, 0, GROW_X, 'Which side stays put when there are more or fewer words. Changing it does not move the box.'],
+                ['q_anchor_y', 'and', 'select', 0, 0, 0, GROW_Y]]}]
           .concat(background('q'), motion('q'))
 };
 var ROWS = {};                                                // every row of a part, whatever its group
@@ -431,7 +442,10 @@ function groupHtml(part, g, i){
   });
   if(g.looks) grid = '<div class="looks" id="looks-' + g.looks + '"></div><div class="row">'
     + '<button class="sec" type="button" id="tw-' + g.looks + '" hidden title="Your Twitch chat\'s font, colors, edge, shadow, background and motion, as saved on the Twitch tab">Copy the look of your Twitch chat</button>'
-    + '<button class="sec" type="button" id="share-' + g.looks + '" title="Font, colors, edge, shadow, background and motion; sizes, places and wording stay">Give the other two parts this look</button></div>';
+    + '<button class="sec" type="button" id="totw-' + g.looks + '" hidden title="The other way round: your Twitch chat gets the look of this part, on stream at once">Give this look to your Twitch chat</button>'
+    + '<button class="sec" type="button" id="share-' + g.looks + '" title="Font, colors, edge, shadow, background and motion; sizes, places and wording stay">Give the other two parts this look</button></div>'
+    + '<div class="checks end" id="twopt-' + g.looks + '" hidden><span style="color:var(--dim);font-size:13px">With the chat, copy also:</span><label class="f sw"><input type="checkbox" id="tws-' + g.looks + '" checked> the text size</label>'
+    + '<label class="f sw" title="The same left and right edge and the same alignment, so the two line up under each other. How high they sit stays."><input type="checkbox" id="twl-' + g.looks + '"> the width, side and alignment</label></div>';
   return '<div class="grp' + (g.t ? '' : ' bare') + '" id="g-' + part + '-' + i + '">' + (g.t ? '<h3>' + esc(g.t) + '</h3>' : '') + (g.note ? '<p class="note">' + esc(g.note) + '</p>' : '')
     + (top ? '<div class="checks">' + top + '</div>' : '') + (grid ? (g.looks ? grid : '<div class="grid">' + grid + '</div>') : '') + (end ? '<div class="checks end">' + end + '</div>' : '') + '</div>';
 }
@@ -460,6 +474,10 @@ function build(){
         fpOpen(el, {value: CFG && CFG[k] || '', same: r[6], set: function(v){ save(k, v); paintFont(r); }});
       };
       else if(r[2] === 'picture') return;
+      else if(/_anchor_[xy]$/.test(k)) el.onchange = function(){ regrow(k.split('_')[0], k.slice(-1), el.value); el.blur(); };
+      else if(k === 'cap_align' || k === 'now_align') el.onchange = function(){       // left-aligned words grow from the left
+        save(k, el.value); regrow(k.split('_')[0], 'x', el.value);
+      };
       else if(r[2] === 'select') el.onchange = function(){ save(k, el.value); };
       else el.onchange = el.oninput = function(){ save(k, el.value); };
     });
@@ -568,33 +586,8 @@ var LOOKS = [
   {name: 'Midnight', v: {font_family: 'Sora', text_color: '#eef0ff', bg_style: 'animated', bubble_color: '#0d1b4c', bg_color2: '#5b2a86', bubble_opacity: 0.9, bubble_radius: 18, bg_shadow: 0, outline: false, shadow: true, accent: '#9d8cff'}},
   {name: 'Bare text', v: {font_family: 'Inter', text_color: '#ffffff', bg_style: 'solid', bubble_opacity: 0, bg_shadow: 0, outline: true, outline_color: '#000000', outline_width: 3, shadow: true, accent: '#ff3b30'}}
 ];
-var FROM_CHAT = {font_family: '_font', text_color: '_color', font_weight: '_weight', line_height: '_line', text_transform: '_transform',
-  bg_style: '_bg_style', bubble_color: '_bg', bubble_opacity: '_bg_opacity', bubble_radius: '_radius', bg_shadow: '_bg_shadow',
-  bg_color2: '_bg_color2', bg_gradient_angle: '_bg_angle', bg_blur: '_bg_blur', bg_border_color: '_bg_border_color',
-  bg_border_width: '_bg_border_width', bg_image_url: '_bg_image', bg_fit: '_bg_fit', bg_position: '_bg_position',
-  bg_image_opacity: '_bg_image_opacity', bg_image_dim: '_bg_image_dim', bg_slice: '_bg_slice', bg_slice_width: '_bg_slice_width',
-  bg_slice_repeat: '_bg_slice_repeat', bg_pad: '_bg_pad', outline: '_outline', outline_color: '_outline_color', outline_width: '_outline_width',
-  shadow: '_shadow', shadow_color: '_shadow_color', shadow_opacity: '_shadow_opacity', shadow_blur: '_shadow_blur',
-  shadow_x: '_shadow_x', shadow_y: '_shadow_y', animation: '_anim', anim_duration: '_anim_time', animation_out: '_out', fade_duration: '_out_time'};
-var NAME_OF = {cap: 'cap_spk', now: 'now_user'};             // the heading that is like the chat's username
-// the settings of part p from Twitch chat settings (a look, or the chat's own): {key: value}
-function fromChat(v, p){
-  var out = {}, k, nm = NAME_OF[p];
-  for(k in FROM_CHAT) if(k in v) out[p + FROM_CHAT[k]] = v[k];
-  if(v.bubble === false) out[p + '_bg_opacity'] = 0;          // (chat without a bubble: no box)
-  if(+v.font_size > 0 && 'letter_spacing' in v) out[p + '_spacing'] = Math.round(v.letter_spacing / v.font_size * 1000) / 1000;   // px -> em
-  if(p === 'now' && (v.accent || v.highlight_color)) out.now_accent = v.accent || v.highlight_color;
-  if(nm){
-    if('name_font_family' in v) out[nm + '_font'] = v.name_font_family;
-    if('name_weight' in v) out[nm + '_weight'] = v.name_weight;
-    if('name_transform' in v) out[nm + '_transform'] = v.name_transform;
-    if(+v.font_size > 0 && +v.name_size > 0) out[nm + '_size'] = Math.round(v.name_size / v.font_size * 100);
-    if(+v.name_size > 0 && 'name_letter_spacing' in v) out[nm + '_spacing'] = Math.round(v.name_letter_spacing / v.name_size * 1000) / 1000;
-    if(v.name_color && v.name_color_mode !== 'twitch') out[nm + '_color'] = v.name_color;
-    else if('name_color_mode' in v || 'name_color' in v) out[nm + '_color'] = '';
-  }
-  return out;
-}
+// (a look and a part's settings, one turned into the other: chat_look.js, which the Twitch tab uses too)
+var fromChat = CaptionsLook.fromChat;
 function putAll(vals, what){
   var n = 0;
   for(var k in vals) if(k in CFG && vals[k] !== undefined && vals[k] !== null){ save(k, vals[k]); n++; }
@@ -632,13 +625,31 @@ function buildLooks(){
     });
     $('share-' + p).onclick = function(){ shareLook(p); };
     $('tw-' + p).onclick = function(){
-      if(TWITCH_CHAT) putAll(fromChat(TWITCH_CHAT, p), 'The look of your Twitch chat: saved');
+      loadChat().then(function(){ if(TWITCH_CHAT) putAll(fromChat(TWITCH_CHAT, p, chatOpts(p)), 'The look of your Twitch chat: saved'); });
+    };
+    $('totw-' + p).onclick = function(){
+      loadChat().then(function(){
+        if(!TWITCH_CHAT || !confirm('Give your Twitch chat this look? It changes on stream at once.')) return;
+        var o = chatOpts(p), v = CaptionsLook.toChat(CFG, p, TWITCH_CHAT, o), own = {}, body = {chat: v};
+        if(SCENE && o.layout){            // the place belongs to the scene that is picked, the look to every scene
+          ['box_enabled', 'box_x', 'box_w', 'bg_box_x', 'bg_box_w', 'bg_box_y', 'bg_box_h'].forEach(function(k){ if(k in v){ own[k] = v[k]; delete v[k]; } });
+        }
+        twitchSave(body).then(function(r){ return r && Object.keys(own).length ? twitchSave({scene: SCENE, chat: own}) : r; })
+          .then(function(r){ toast(r ? 'Your Twitch chat has this look now' : 'The Twitch plugin did not take it'); });
+      });
     };
   });
-  fetch('/twitch/api/config').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
-    TWITCH_CHAT = d && d.chat && typeof d.chat === 'object' ? d.chat : null;
-    ['cap', 'now', 'q'].forEach(function(p){ if($('tw-' + p)) $('tw-' + p).hidden = !TWITCH_CHAT; });
-  }, function(){});
+  loadChat();
+}
+function chatOpts(p){ return {size: $('tws-' + p).checked, layout: $('twl-' + p).checked}; }
+function twitchSave(body){
+  return fetch('/twitch/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}).then(function(r){ return r.ok; }, function(){ return false; });
+}
+function loadChat(){                                          // the chat's settings, in the scene that is picked
+  return fetch('/twitch/api/config').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+    TWITCH_CHAT = d && d.chat && typeof d.chat === 'object' ? Object.assign({}, d.chat, SCENE && ((d.scenes || {})[SCENE] || {}).chat) : null;
+    ['cap', 'now', 'q'].forEach(function(p){ ['tw-', 'totw-', 'twopt-'].forEach(function(b){ if($(b + p)) $(b + p).hidden = !TWITCH_CHAT; }); });
+  }, function(){ TWITCH_CHAT = null; });
 }
 
 /* ---- fonts: a picker that shows every font in its own face. A name is a font file uploaded to this Hexcast, a
@@ -837,6 +848,8 @@ function save(k, v){
   var tgt = SCENE && SCENE_KEYS.indexOf(k) >= 0 ? SCENE : '';      // a scene's own place, or the setting for every scene
   if(tgt !== _pendScene){ flush(); _pendScene = tgt; }
   CFG[k] = v; _pending[k] = v;
+  var now = {}; now[k] = v;                                 // the picture shows it at once, before it is saved
+  try{ frame.contentWindow.postMessage({type: 'draft', values: now}, location.origin); }catch(e){}
   if(tgt){ SC[tgt] = SC[tgt] || {}; SC[tgt][k] = v; } else if(BASE) BASE[k] = v;
   refreshWhen();
   clearTimeout(_saveT);
@@ -854,9 +867,7 @@ function pickScene(scene){
   CFG = effective(); showConfig();
   $('scene-note').hidden = !scene; $('scene-name').textContent = scene;
   frame.src = '/captions/overlay?preview=1' + (scene ? '&scene=' + encodeURIComponent(scene) : '');
-  var shot = scene || (STATUS && STATUS.scene) || '';
-  stage.style.backgroundImage = shot && window.HexObs ? 'url("' + HexObs.shotUrl(shot) + '")' : '';
-  stage.style.backgroundSize = 'cover';
+  scenePicture();
 }
 function showConfig(){
   Object.keys(ROWS).forEach(function(part){
@@ -905,14 +916,58 @@ function pick(part){
 $('tabs').onclick = function(e){ if(e.target.dataset.part) pick(e.target.dataset.part); };
 frame.onload = function(){ setTimeout(function(){ pick(PART); }, 300); };
 var stage = $('pl-stage');
-function place(e){
-  if(!CFG) return;
-  var r = stage.getBoundingClientRect(), p = PART === 'queue' ? 'q' : PART;
-  var x = Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)), y = Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100));
-  save(p + '_x', +x.toFixed(1)); save(p + '_y', +y.toFixed(1));
+// how big a part can get, in pixels of the 1920x1080 picture (the preview knows)
+function partBox(p){
+  try{ return frame.contentWindow.CaptionsOverlay.box(p); }catch(e){ return null; }
 }
-stage.addEventListener('pointerdown', function(e){ stage.setPointerCapture(e.pointerId); place(e); });
-stage.addEventListener('pointermove', function(e){ if(e.buttons & 1) place(e); });
+/* Which way a part grows: its spot goes to that side of its box, and the box itself stays where it is. */
+function regrow(p, key, side){
+  var b = partBox(p) || {w: CFG[p + '_width'] || 0, h: 0};
+  if(key === 'x') save(p + '_x', pct(CFG[p + '_x'] + (AXF[side] - AXF[CFG[p + '_anchor_x']]) * b.w / 19.2));
+  else save(p + '_y', pct(CFG[p + '_y'] + (AYF[side] - AYF[CFG[p + '_anchor_y']]) * b.h / 10.8));
+  save(p + '_anchor_' + key, side);
+  showConfig();
+}
+/* A part is picked up where it is grabbed and follows the mouse from there; a click beside it puts it there. */
+var GRAB = null;
+function stagePos(e){ var r = stage.getBoundingClientRect(); return {x: (e.clientX - r.left) / r.width * 100, y: (e.clientY - r.top) / r.height * 100}; }
+function place(e){
+  if(!CFG || !GRAB) return;
+  var m = stagePos(e), p = GRAB.p;
+  // (whole pixels, and it catches on the middle of the screen: for more than that there is the layout editor)
+  function at(v, px, full){ v = Math.round(v * px) / px; return !e.altKey && Math.abs(v - 50) < 8 / full * 100 ? 50 : v; }
+  save(p + '_x', pct(at(GRAB.x + m.x - GRAB.mx, 19.2, 1920))); save(p + '_y', pct(at(GRAB.y + m.y - GRAB.my, 10.8, 1080)));
+}
+stage.addEventListener('pointerdown', function(e){
+  if(!CFG || e.button) return;
+  var m = stagePos(e), p = PART === 'queue' ? 'q' : PART, b = partBox(p), hit = false;
+  if(b){
+    var l = CFG[p + '_x'] - AXF[CFG[p + '_anchor_x']] * b.w / 19.2, t = CFG[p + '_y'] - AYF[CFG[p + '_anchor_y']] * b.h / 10.8;
+    hit = m.x >= l - 1 && m.x <= l + b.w / 19.2 + 1 && m.y >= t - 1 && m.y <= t + b.h / 10.8 + 1;
+  }
+  stage.setPointerCapture(e.pointerId);
+  GRAB = {p: p, mx: m.x, my: m.y, x: hit ? CFG[p + '_x'] : m.x, y: hit ? CFG[p + '_y'] : m.y};
+  if(!hit) place(e);
+});
+stage.addEventListener('pointermove', function(e){ if(GRAB && (e.buttons & 1)) place(e); });
+stage.addEventListener('pointerup', function(){ GRAB = null; });
+stage.addEventListener('lostpointercapture', function(){ GRAB = null; });
+
+/* ---- the layout editor: every piece on the whole screen (/static/layout_editor.js, Hexcast 2.7.5 and later) */
+function editorReady(){ $('b-layout').hidden = !window.HexLayoutEditor; }
+addEventListener('hexlayouteditor-ready', editorReady); editorReady();
+$('b-layout').onclick = function(){
+  flush();
+  HexLayoutEditor.open({show: ['captions', 'twitch'], scene: SCENE, pick: 'captions/' + (PART === 'queue' ? 'q' : PART), onClose: function(){ frame.src = frame.src; }});
+};
+/* the picture of the scene behind the parts: only when asked for */
+function scenePicture(){
+  var shot = SCENE || (STATUS && STATUS.scene) || '', on = $('sc-pic').checked;
+  stage.style.backgroundImage = on && shot && window.HexObs ? 'url("' + HexObs.shotUrl(shot) + '")' : '';
+  stage.style.backgroundSize = on ? 'cover' : '';
+}
+try{ $('sc-pic').checked = localStorage.getItem('hexcast.scenepic') === '1'; }catch(e){}
+$('sc-pic').onchange = function(){ try{ localStorage.setItem('hexcast.scenepic', this.checked ? '1' : '0'); }catch(e){} scenePicture(); };
 
 /* ---- the captions box: the squares on its edges size it. The preview draws the box as big as it can get (#reach); a
    side keeps the other side where it is (the spot moves with the box), top and bottom go by whole lines. */
@@ -985,6 +1040,7 @@ $('scene-reset').onclick = function(){
   api('POST', 'config', {scene: SCENE, reset: true}).then(function(r){ toast(r.ok ? SCENE + ' uses the place of all scenes again' : r.error); });
 };
 (function(fn){ window.HexObs ? fn() : addEventListener('hexobs-ready', fn, {once: true}); })(function(){   // only with OBS Link
+  $('sc-pic-l').hidden = false; scenePicture();
   TABS = HexObs.sceneTabs($('scene-tabs'), {
     has: function(sc){ return !!SC[sc] && Object.keys(SC[sc]).length > 0; },
     onPick: pickScene

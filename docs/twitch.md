@@ -191,6 +191,8 @@ Both tabs are laid out the same way:
   with a ready-made style (Clean dark, Frosted glass, Neon arcade, Retro
   terminal, Storybook, Candy pop, Midnight, Bare text). It only changes the form
   and the preview; adjust whatever you like afterwards.
+  On the Chat tab, **Copy the look of your captions** (with the Captions plugin) takes
+  theirs, with the text size and the width, side and alignment if you tick those.
 - **A row of sub-tabs** groups the settings — *Text · Background · Layout ·
   Motion* and, on Chat, *Highlights & filters*; on Alerts, *Alerts* first — and
   ends with *Custom CSS*. A setting that makes no difference to what you have
@@ -322,6 +324,11 @@ overlay behaves the classic way: chat flows over the whole source and the
 background is per message; alerts are centred cards), and **Background fills
 the whole screen** pins the background to the entire canvas.
 
+**Line things up on the full screen** opens the chat, the alerts and the captions on one
+big picture with a grid, snapping and align buttons
+([how it works](captions.md#lining-things-up-on-the-full-screen)). What you move there is
+saved at once; the rest of the tab still waits for **Save**.
+
 With placement on, the Background style describes the *panel*; on chat, **Also
 put a plain bubble behind each message** adds a solid bubble per line on top.
 The Background sub-tab says which of the two it is styling.
@@ -329,14 +336,15 @@ The Background sub-tab says which of the two it is styling.
 Chat layout also has newest message at the top or bottom, alignment, the
 width of the box, messages on screen, padding, the space between messages and
 **Fade the oldest lines** (old lines melt away over that many pixels of the
-box's edge). Alerts have the classic horizontal / vertical position, and the
-space inside the card.
+box's edge). Alerts have the classic horizontal / vertical position, **where the
+words sit in the alert** (left, middle or right, and in a box of its own top, middle or
+bottom: a longer alert grows away from that side), and the space inside the card.
 
 ### A place per OBS scene
 
 With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears at the top of the **Placement** card,
 on both the Chat and the Alerts tab. Pick a scene: the two switches and the two boxes then set where the chat (or the
-alerts) sits **while that scene is live**, over a picture of that scene, and **Hide the chat in this scene** /
+alerts) sits **while that scene is live** (**Show the scene from OBS** puts its picture behind them), and **Hide the chat in this scene** /
 **Hide the alerts in this scene** keeps it off screen there. Fonts, colours, motion and everything else are the same
 in every scene. A scene you have not touched uses **All scenes**; **Same as all scenes** drops a scene's own place.
 Nothing reaches the stream until **Save**.

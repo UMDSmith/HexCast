@@ -88,7 +88,7 @@ PARTS = ("cap", "now", "q")
 # One flat settings file. cap_* = the captions, now_* = the prompt that is playing, q_* = the queue counter.
 # x, y: percent of the 1920x1080 stage. The captions hang from the point of their box the settings say (out of the
 # box its bottom middle: they grow upwards), the prompt from its top middle (it grows downwards), the counter from its
-# middle. Sizes are stage pixels.
+# middle, unless their *_anchor_x / *_anchor_y say otherwise. Sizes are stage pixels.
 DEFAULT_CONFIG: dict[str, Any] = {
     "cap_on": True, "cap_x": 50.0, "cap_y": 93.0, "cap_width": 1300, "cap_size": 44, "cap_lines": 2,
     "cap_color": "#ffffff", "cap_bg": "#000000", "cap_bg_opacity": 0.72, "cap_font": "", "cap_align": "center",
@@ -133,6 +133,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # than they are. cap_pad_x / cap_pad_y: the space inside the box at its sides / top and bottom (px).
     "cap_anchor_x": "center", "cap_anchor_y": "bottom", "cap_fixed_w": False, "cap_fixed_h": False,
     "cap_valign": "top", "cap_pad_x": 26, "cap_pad_y": 12,
+
+    # 1.6: the prompt and the counter hang from a point of their choice too, so they grow away from it (left: to the
+    # right). now_fixed_w: the prompt's box is always now_width wide.
+    "now_anchor_x": "center", "now_anchor_y": "top", "now_fixed_w": False,
+    "q_anchor_x": "center", "q_anchor_y": "middle",
 }
 
 # 1.5: the options of the Twitch chat editor, for each part, so the three can look like the chat (and the names are
@@ -170,6 +175,7 @@ _RANGES.update({k: (100, 900) for k in ("cap_spk_weight", "now_label_weight", "n
 _RANGES.update({"cap_spk_spacing": (-0.1, 1), "now_user_spacing": (-0.1, 1)})
 _CHOICES = {"cap_align": ALIGN, "now_align": ALIGN, "cap_reveal": REVEAL,
             "cap_anchor_x": ALIGN, "cap_anchor_y": UPDOWN, "cap_valign": VALIGN,
+            "now_anchor_x": ALIGN, "now_anchor_y": UPDOWN, "q_anchor_x": ALIGN, "q_anchor_y": UPDOWN,
             "cap_spk_transform": TRANSFORM, "now_label_transform": TRANSFORM, "now_user_transform": TRANSFORM}
 for _p in PARTS:
     _RANGES.update({f"{_p}_shadow_opacity": (0, 1), f"{_p}_shadow_blur": (0, 40), f"{_p}_shadow_x": (-30, 30),
@@ -313,8 +319,8 @@ def list_fonts() -> list[dict]:
 # scene that is live; one opened with ?scene=Name always shows that scene's.
 SCENE_KEYS = ("cap_on", "cap_x", "cap_y", "cap_width", "cap_size", "cap_lines",
               "cap_anchor_x", "cap_anchor_y", "cap_fixed_w", "cap_fixed_h",
-              "now_on", "now_x", "now_y", "now_width", "now_size", "now_lines",
-              "q_on", "q_x", "q_y", "q_size")
+              "now_on", "now_x", "now_y", "now_width", "now_size", "now_lines", "now_anchor_x", "now_anchor_y", "now_fixed_w",
+              "q_on", "q_x", "q_y", "q_size", "q_anchor_x", "q_anchor_y")
 LIVE_SCENE = ""                                      # the scene that is live in OBS, as OBS Link last said
 
 
@@ -346,6 +352,38 @@ def save_scenes(scenes: dict) -> dict:
 
 
 SCENES = load_scenes()
+
+
+def _grow_from_the_aligned_side() -> None:
+    """Up to 1.5 left-aligned captions still grew around the middle of their box unless its spot was moved to an edge,
+    so every page started somewhere else. Settings saved by those versions now hang from the side their lines are
+    aligned to: the box at its widest stays exactly where it was, in every scene. Done once (1.6 saves now_anchor_x)."""
+    global CONFIG, SCENES
+    try:
+        raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    side = CONFIG["cap_align"]
+    if not isinstance(raw, dict) or "now_anchor_x" in raw or side == "center":
+        return
+    sign = -1 if side == "left" else 1
+
+    def moved(c: dict) -> dict:
+        return {"cap_anchor_x": side, "cap_x": round(max(0.0, min(100.0, c["cap_x"] + sign * c["cap_width"] / 19.2 / 2)), 3)}
+
+    scenes = {}
+    for name, own in SCENES.items():
+        eff = {**CONFIG, **own}
+        if eff["cap_anchor_x"] == "center" and {"cap_x", "cap_width", "cap_anchor_x"} & set(own):
+            own = {**own, **moved(eff)}
+        scenes[name] = own
+    if CONFIG["cap_anchor_x"] == "center":
+        CONFIG = {**CONFIG, **moved(CONFIG)}
+    CONFIG = save_config(CONFIG)
+    SCENES = save_scenes(scenes)
+
+
+_grow_from_the_aligned_side()
 
 
 def config_for(scene: str | None) -> dict:

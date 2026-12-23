@@ -67,7 +67,7 @@
   .capbox .w.on{opacity:1}
   #measure{visibility:hidden !important;opacity:0 !important;transition:none}
 
-  /* the prompt that is playing: hangs from its top middle */
+  /* the prompt that is playing: hangs from its top middle, unless the settings say another point */
   #now{--tx:-50%;--ty:0%;padding:.5em .8em .55em;border-radius:.4em;border-left:.22em solid #a78bfa;line-height:1.25}
   #now .lbl{margin-bottom:.13em;display:flex;gap:.364em;align-items:baseline;line-height:1.25}
   #now .what{font-size:.52em;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
@@ -81,6 +81,7 @@
   body.preview .part{opacity:1}
   body.preview .part.sample{opacity:.75;outline:2px dashed rgba(255,255,255,.35);outline-offset:4px}
   body.preview .part.off{opacity:.22}
+  body.layout .part.sample{opacity:.95;outline:none}          /* (the layout editor draws the edges itself) */
   body.preview .part.pick{outline:3px dashed #ffd23f;outline-offset:4px}
   /* the captions box being placed: as wide and tall as it can get, with a dot on its spot (the tab drags its edges) */
   body.preview #cap.pick{outline:none}
@@ -120,6 +121,7 @@ var nowEl = document.getElementById('now'), queEl = document.getElementById('que
 var CFG = null, NOW = null, QUEUE = 0, SKEW = 0, PICK = q.get('pick') || '';
 var pages = [], cur = null, capTimer = 0, wordTimer = 0;  // caption pages waiting: {spk, words, color, secs, id, last}; the one that is up
 if(PREVIEW) document.body.classList.add('preview');
+if(PREVIEW && q.get('layout') === '1') document.body.classList.add('layout');
 
 function fit(){ var s = Math.min(innerWidth / W, innerHeight / H); stage.style.transform = 'scale(' + s + ')'; }
 addEventListener('resize', fit); fit();
@@ -223,7 +225,11 @@ function showPart(el, p, on){
 }
 /* the captions box: which of its points sits on the spot (percent of the box), and where its words sit in it */
 var AX = {left: 0, center: 50, right: 100}, AY = {top: 0, middle: 50, bottom: 100}, VA = {top: 'flex-start', middle: 'center', bottom: 'flex-end'};
-function anchor(c){ return [c.cap_anchor_x in AX ? AX[c.cap_anchor_x] : 50, c.cap_anchor_y in AY ? AY[c.cap_anchor_y] : 100]; }
+function anchor(c, p){                // (cap, now, q: a part grows away from this point of it)
+  p = p || 'cap';
+  return [c[p + '_anchor_x'] in AX ? AX[c[p + '_anchor_x']] : 50, c[p + '_anchor_y'] in AY ? AY[c[p + '_anchor_y']] : p === 'cap' ? 100 : p === 'now' ? 0 : 50];
+}
+function hang(c, p){ var a = anchor(c, p); return '--tx:' + -a[0] + '%;--ty:' + -a[1] + '%'; }
 function capBox(c){
   var a = anchor(c), more = picture(c, 'cap') ? num(c.cap_bg_pad, 0) : 0;      // (a picture: more space inside it)
   return '--tx:' + -a[0] + '%;--ty:' + -a[1] + '%;padding:' + ((+c.cap_pad_y || 0) + more) + 'px ' + ((+c.cap_pad_x || 0) + more) + 'px;justify-content:' + (VA[c.cap_valign] || 'flex-start');
@@ -258,7 +264,7 @@ function style(){
     setBg(el, c, 'cap');
   });
   setBg(nowEl, c, 'now'); setBg(queEl, c, 'q');
-  nowEl.style.cssText = 'left:' + c.now_x + '%;top:' + c.now_y + '%;max-width:' + c.now_width + 'px;width:max-content;font-size:' + c.now_size + 'px;color:' + c.now_color
+  nowEl.style.cssText = 'left:' + c.now_x + '%;top:' + c.now_y + '%;' + (c.now_fixed_w ? 'width:' + c.now_width + 'px' : 'max-width:' + c.now_width + 'px;width:max-content') + ';font-size:' + c.now_size + 'px;color:' + c.now_color
     + ';font-family:' + font(c.now_font);
   nowEl.querySelector('.lbl').style.color = c.now_accent;
   nowEl.querySelector('.lbl').style.justifyContent = c.now_align === 'center' ? 'center' : c.now_align === 'right' ? 'flex-end' : '';
@@ -270,10 +276,10 @@ function style(){
   document.getElementById('gen').textContent =
     '#cap,#measure{' + type(c, 'cap') + ';' + capBox(c) + '}\n'
     + '#cap .spk,#measure .spk{' + head(c, 'cap_spk') + (c.cap_spk_color ? ';color:' + c.cap_spk_color + ';opacity:1' : '') + '}\n'
-    + '#now{' + type(c, 'now') + ';text-align:' + c.now_align + padMore(c, 'now', [.5, .8, .55]) + nowEdge(c) + '}\n'
+    + '#now{' + hang(c, 'now') + ';' + type(c, 'now') + ';text-align:' + c.now_align + padMore(c, 'now', [.5, .8, .55]) + nowEdge(c) + '}\n'
     + '#now .what{' + head(c, 'now_label') + ';font-style:normal}\n'
     + '#now .usr{' + head(c, 'now_user') + ';font-style:normal' + (c.now_user_color ? ';color:' + c.now_user_color + ';opacity:1' : '') + '}\n'
-    + '#queue{' + type(c, 'q') + padMore(c, 'q', [.3, .8]) + '}\n';
+    + '#queue{' + hang(c, 'q') + ';' + type(c, 'q') + padMore(c, 'q', [.3, .8]) + '}\n';
   document.getElementById('custom').textContent = c.css || '';
   drawNow(); drawQueue(); drawCap();
 }
@@ -371,7 +377,7 @@ function drawCap(){
   showPart(capEl, 'cap', !!live);
   capEl.classList.toggle('sample', sample); capEl.classList.toggle('off', PREVIEW && !c.cap_on); capEl.classList.toggle('pick', PICK === 'cap');
   if(live){ capIn.innerHTML = pageHtml(cur); revealWords(); }
-  else if(sample) capIn.innerHTML = speaker(c.cap_sample_speaker) + 'This is what a caption looks like while I am talking.';
+  else if(sample) capIn.innerHTML = speaker(c.cap_sample_speaker) + esc(paginate({ text: 'This is what a caption looks like while I am talking.', speaker: c.cap_sample_speaker })[0].words.join(' '));   // (one page of it, as on stream)
   capEl.style.minHeight = c.cap_fixed_h && (live || sample) ? fullHeight() + 'px' : '';
   drawReach();
 }
@@ -441,8 +447,17 @@ function connect(){
 connect();
 addEventListener('message', function(e){                    // the tab: which part is being placed
   if(e.data && e.data.type === 'pick'){ PICK = e.data.part || ''; drawNow(); drawQueue(); drawCap(); }
+  // settings being changed right now: drawn at once, before they are saved and come back over the socket
+  if(PREVIEW && e.origin === location.origin && e.data && e.data.type === 'draft' && CFG){ for(var k in e.data.values) CFG[k] = e.data.values[k]; style(); }
 });
-window.CaptionsOverlay = { pages: function(){ return pages; }, cur: function(){ return cur; }, now: function(){ return NOW; }, queue: function(){ return QUEUE; }, config: function(){ return CFG; } };
+// how big a part can get, in stage px: the captions and the prompt at their widest, the counter as it is
+function box(p){
+  if(!CFG) return null;
+  if(p === 'cap') return { w: CFG.cap_width, h: fullHeight() };
+  if(p === 'now') return { w: CFG.now_width, h: nowEl.offsetHeight };
+  return { w: queEl.offsetWidth, h: queEl.offsetHeight };
+}
+window.CaptionsOverlay = { pages: function(){ return pages; }, cur: function(){ return cur; }, now: function(){ return NOW; }, queue: function(){ return QUEUE; }, config: function(){ return CFG; }, box: box };
 })();
 </script>
 </body></html>

@@ -351,8 +351,8 @@ def test_the_overlay_shows_the_words_one_by_one_in_step(mod):
     together = '<span class="spk">Hex:</span><span class="t" style="color:#00ff00">aa bbbb c</span>'
     assert got["page"] == together and got["unknown"] == together
     assert got["badColor"] == "hi"
-    assert got["sample"] == '<span class="spk">Hex:</span>This is what a caption looks like while I am talking.'
-    assert got["sampleNone"] == "This is what a caption looks like while I am talking."
+    assert got["sample"] == '<span class="spk">Hex:</span>This is what a caption looks like'          # one page of it, as on stream
+    assert got["sampleNone"].startswith("This is what a caption looks like") and "spk" not in got["sampleNone"]
     # the captions box (1.4): always 900 px wide and a 3-line page tall, its top left on the spot, the words at its bottom
     b = got["box"]
     assert "width:900px" in b["fixed"]["css"] and "max-width" not in b["fixed"]["css"] and b["fixed"]["minHeight"]
@@ -428,8 +428,42 @@ def test_settings_of_1_4_look_the_same_in_1_5(mod):
 def test_an_overlay_from_before_an_update_loads_itself_again(c, mod):
     """After an update Hexcast closes the overlay's socket; the page connects again and, told of a newer Captions,
     loads itself again (an OBS browser source would otherwise keep running the page from before)."""
-    assert mod.VERSION == "1.5.0"
+    assert mod.VERSION == "1.6.0"
     page = c.get("/captions/overlay").text
-    assert "PAGE_VERSION = '1.5.0'" in page and "if(outdated(m.version)) return;" in page
+    assert "PAGE_VERSION = '1.6.0'" in page and "if(outdated(m.version)) return;" in page
     with c.websocket_connect("/captions/ws/overlay") as ws:
-        assert hello(ws)[0]["version"] == "1.5.0"
+        assert hello(ws)[0]["version"] == "1.6.0"
+
+
+def test_the_prompt_and_the_queue_grow_from_a_side_too(c, mod):
+    """1.6: which point of the prompt and of the counter stays put, also per scene. Out of the box: as before."""
+    d = mod.DEFAULT_CONFIG
+    assert [d[k] for k in ("now_anchor_x", "now_anchor_y", "now_fixed_w", "q_anchor_x", "q_anchor_y")] == ["center", "top", False, "center", "middle"]
+    cfg = c.post("/captions/api/config", json={"now_anchor_x": "left", "q_anchor_x": "right", "q_anchor_y": "sideways", "now_fixed_w": 1}).json()["config"]
+    assert (cfg["now_anchor_x"], cfg["q_anchor_x"], cfg["q_anchor_y"], cfg["now_fixed_w"]) == ("left", "right", "middle", True)
+    assert c.post("/captions/api/config", json={"scene": "Gaming", "q_anchor_x": "left"}).json()["own"] == {"q_anchor_x": "left"}
+
+
+def test_left_aligned_captions_of_an_older_version_grow_from_the_left(mod, monkeypatch):
+    """Up to 1.5 they grew around the middle of their box. The box at its widest stays where it was, in every scene."""
+    def start(cfg, scenes):
+        mod.CONFIG_PATH.write_text(json.dumps(cfg), encoding="utf-8")
+        mod.SCENES_PATH.write_text(json.dumps(scenes), encoding="utf-8")
+        mod.CONFIG, mod.SCENES = mod.load_config(), mod.load_scenes()
+        mod._grow_from_the_aligned_side()
+        return mod.CONFIG
+    old = {"cap_align": "left", "cap_x": 50, "cap_width": 960, "cap_anchor_x": "center"}
+    scenes = {"Moved": {"cap_x": 40}, "Narrow": {"cap_width": 480}, "Low": {"cap_y": 80}, "Own": {"cap_x": 5, "cap_anchor_x": "left"}}
+    cfg = start(old, scenes)
+    assert (cfg["cap_anchor_x"], cfg["cap_x"]) == ("left", 25.0)
+    assert mod.SCENES["Moved"] == {"cap_x": 15.0, "cap_anchor_x": "left"}
+    assert mod.SCENES["Narrow"] == {"cap_x": 37.5, "cap_width": 480, "cap_anchor_x": "left"}
+    assert mod.SCENES["Low"] == {"cap_y": 80.0} and mod.SCENES["Own"] == {"cap_x": 5.0, "cap_anchor_x": "left"}
+    kept = (mod.CONFIG, mod.SCENES)                                      # done once: the next start finds it done
+    mod.CONFIG, mod.SCENES = mod.load_config(), mod.load_scenes()
+    mod._grow_from_the_aligned_side()
+    assert (mod.CONFIG, mod.SCENES) == kept
+    assert start({**old, "cap_align": "right"}, {})["cap_x"] == 75.0
+    assert start({**old, "cap_align": "center"}, {})["cap_x"] == 50.0    # centered captions: nothing moves
+    assert start({**old, "cap_anchor_x": "right"}, {})["cap_anchor_x"] == "right"      # somebody chose a side
+    assert start({**old, "now_anchor_x": "center"}, {})["cap_anchor_x"] == "center"    # chosen in 1.6

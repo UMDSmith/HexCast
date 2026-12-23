@@ -271,6 +271,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "outline_color": "#000000",
         "align": "center",
         "valign": "middle",
+        # Where the words sit inside the alert, so where a longer one grows from: left | center | right, and (in its
+        # own box) top | middle | bottom.
+        "text_align": "center",
+        "text_valign": "middle",
         "animation": "pop",
         "default_duration": 6,
         "gap_between": 0.6,
@@ -488,7 +492,7 @@ def clean_scenes(raw: Any) -> dict:
                     keep[k] = bool(v)
                 elif k in SCENE_BOXES:
                     try:
-                        keep[k] = round(max(0.0, min(100.0, float(v))), 2)
+                        keep[k] = round(max(0.0, min(100.0, float(v))), 3)
                     except (TypeError, ValueError):
                         pass
             if keep:

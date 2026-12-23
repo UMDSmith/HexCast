@@ -983,6 +983,10 @@ UI.events = [
       ['align','Horizontal position',{t:'sel',opts:[['left','Left'],['center','Centre'],['right','Right']]}],
       ['valign','Vertical position',{t:'sel',opts:[['top','Top'],['middle','Middle'],['bottom','Bottom']]}]
     ]},
+    {title:'Where the words sit in the alert', note:'A longer alert grows away from this side.', fields:[
+      ['text_align','Lines are at the',{t:'sel',opts:[['left','Left (grow to the right)'],['center','Middle'],['right','Right (grow to the left)']]}],
+      ['text_valign','and at the',{t:'sel',when:function(d){ return d.box_enabled; },opts:[['top','Top (grow downwards)'],['middle','Middle'],['bottom','Bottom (grow upwards)']]}]
+    ]},
     {title:'Space inside the alert', fields:[
       ['pad_x','Sideways',{t:'num',min:0,max:200,unit:'px'}],
       ['pad_y','Top and bottom',{t:'num',min:0,max:200,unit:'px'}]
@@ -1353,6 +1357,19 @@ function buildPlacement(scope){
     l.appendChild(cb); l.appendChild(document.createTextNode(label));
     return l;
   }
+  var tools = document.createElement('div'); tools.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
+  if(window.HexLayoutEditor){
+    var big = document.createElement('button'); big.type = 'button'; big.className = 'act'; big.textContent = 'Line things up on the full screen';
+    big.title = 'The chat, the alerts and the captions together, with a grid, snapping and align buttons. What you move there is saved at once.';
+    big.onclick = function(){ layoutEditor(scope); };
+    tools.appendChild(big);
+  }
+  if(window.HexObs && SC[scope].cur){
+    var pic = document.createElement('label'), pcb = document.createElement('input'); pic.className = 'f sw'; pcb.type = 'checkbox'; pcb.checked = lsScene();
+    pcb.onchange = function(){ try{ localStorage.setItem('hexcast.scenepic', pcb.checked ? '1' : '0'); }catch(e){} backdropOf(); };
+    pic.appendChild(pcb); pic.appendChild(document.createTextNode('Show the scene from OBS')); tools.appendChild(pic);
+  }
+  if(tools.firstChild) g.appendChild(tools);
   if(SC[scope].cur) g.appendChild(check(chat ? 'Hide the chat in this scene' : 'Hide the alerts in this scene', 'hidden'));
   g.appendChild(check(chat ? 'Position chat & background with these boxes' : 'Position alerts & background with these boxes', 'box_enabled'));
   var full = check('Background fills the whole screen', 'bg_full');
@@ -1367,13 +1384,33 @@ function buildPlacement(scope){
   _setGeo(bg, d.bg_box_x, d.bg_box_y, d.bg_box_w, d.bg_box_h);
   makeBox(box, function(x,y,w,h){ var s = D(); s.box_x=x; s.box_y=y; s.box_w=w; s.box_h=h; scTouch(scope); setDirty(scope, true); pvSchedule(scope); });
   makeBox(bg,  function(x,y,w,h){ var s = D(); s.bg_box_x=x; s.bg_box_y=y; s.bg_box_w=w; s.bg_box_h=h; scTouch(scope); setDirty(scope, true); pvSchedule(scope); });
-  // a picked scene: its picture from OBS behind the boxes
-  if(SC[scope].cur && window.HexObs){
-    stage.style.backgroundImage = 'url("' + HexObs.shotUrl(SC[scope].cur) + '")'; stage.style.backgroundSize = 'cover';
+  // a picked scene: its picture from OBS behind the boxes, when asked for
+  function backdropOf(){
+    var on = SC[scope].cur && window.HexObs && lsScene();
+    stage.style.backgroundImage = on ? 'url("' + HexObs.shotUrl(SC[scope].cur) + '")' : ''; stage.style.backgroundSize = on ? 'cover' : '';
   }
+  backdropOf();
   setTimeout(function(){ scNote(scope); }, 0);
   return g;
 }
+function lsScene(){ try{ return localStorage.getItem('hexcast.scenepic') === '1'; }catch(e){ return false; } }
+/* The layout editor (/static/layout_editor.js, Hexcast 2.7.5 and later) saves by itself. When it closes, the drafts here
+   take over the places it saved; other changes that are not saved yet stay. */
+function layoutEditor(scope){
+  HexLayoutEditor.open({show: ['twitch', 'captions'], scene: SC[scope].cur, pick: 'twitch/' + scope, onClose: function(){
+    fetch('/twitch/api/config').then(function(r){ return r.json(); }).then(function(d){
+      CFG = d;
+      ['chat', 'events'].forEach(function(s){
+        if(DIRTY[s]){
+          PLACE_KEYS.concat(['box_enabled', s === 'chat' ? 'align' : 'text_align']).forEach(function(k){ if(k in CFG[s]) DRAFT[s][k] = CFG[s][k]; });
+          scLoad(s);
+        } else loadDrafts(s);
+        buildEditor(s); pvSchedule(s);
+      });
+    });
+  }});
+}
+addEventListener('hexlayouteditor-ready', function(){ if(CFG) ['chat', 'events'].forEach(function(s){ buildEditor(s); }); });
 function reflectPlacement(scope){
   var d = DRAFT[scope], st = $('pls-' + scope); if(!st) return;
   st.classList.toggle('off', !d.box_enabled || !!d.hidden);
@@ -1526,6 +1563,31 @@ function buildLooks(scope){
     b.onclick = function(){ applyLook(scope, l); };
     box.appendChild(b);
   });
+  if(scope === 'chat') captionsLook(box);
+}
+// the look of the captions (the Captions plugin, when it is running) as a start for the chat
+function captionsLook(box){
+  fetch('/captions/api/config').then(function(r){ return r.ok ? r.json() : null; }, function(){ return null; }).then(function(d){
+    if(!d || !d.config) return;
+    var go = function(){
+      if(!window.CaptionsLook || box.querySelector('.fromcap')) return;
+      var row = document.createElement('div'); row.className = 'fromcap'; row.style.cssText = 'display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;flex-basis:100%';
+      row.innerHTML = '<button type="button" class="sec">Copy the look of your captions</button><label class="f sw"><input type="checkbox" checked> with the text size</label>'
+        + '<label class="f sw" title="The same left and right edge and the same alignment, so the two line up under each other. How high they sit stays."><input type="checkbox"> with the width, side and alignment</label>';
+      row.querySelector('button').onclick = function(){
+        var cb = row.querySelectorAll('input'), sc = SC.chat.cur;
+        fetch('/captions/api/config' + (sc ? '?scene=' + encodeURIComponent(sc) : '')).then(function(r){ return r.json(); }).then(function(d){
+          Object.assign(DRAFT.chat, CaptionsLook.toChat(d.config, 'cap', DRAFT.chat, {size: cb[0].checked, layout: cb[1].checked}));
+          if(cb[1].checked) scTouch('chat');
+          setDirty('chat', true); buildEditor('chat'); pvSchedule('chat');
+          toast('The look of your captions - preview only until you save');
+        });
+      };
+      box.appendChild(row);
+    };
+    if(window.CaptionsLook) go();
+    else { var s = document.createElement('script'); s.src = '/plugins/captions/static/chat_look.js'; s.onload = go; document.head.appendChild(s); }
+  });
 }
 function applyLook(scope, l){
   var d = DRAFT[scope];
@@ -1586,7 +1648,7 @@ function sampleEvent(kind){
 }
 function placed(d){
   var o = clone(d);
-  PLACE_KEYS.forEach(function(k){ if(typeof o[k] === 'number') o[k] = Math.round(o[k]); });
+  PLACE_KEYS.forEach(function(k){ if(typeof o[k] === 'number') o[k] = Math.round(o[k] * 1000) / 1000; });
   return o;
 }
 function pvPost(scope, msg){
@@ -1974,4 +2036,5 @@ setInterval(function(){
 }, 5000);
 </script>
 <script src="/static/hexbar.js?v=2"></script>
+<script src="/static/layout_editor.js"></script>
 </body></html>

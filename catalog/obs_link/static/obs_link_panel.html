@@ -76,6 +76,8 @@
   .lbox .h{position:absolute;width:12px;height:12px;background:#fff;border:1px solid #222;border-radius:3px}
   .lbox .nw{left:-7px;top:-7px;cursor:nwse-resize}.lbox .ne{right:-7px;top:-7px;cursor:nesw-resize}
   .lbox .sw{left:-7px;bottom:-7px;cursor:nesw-resize}.lbox .se{right:-7px;bottom:-7px;cursor:nwse-resize}
+  .lbox .w{left:-7px;top:calc(50% - 6px);cursor:ew-resize}.lbox .e{right:-7px;top:calc(50% - 6px);cursor:ew-resize}
+  .lbox .n{top:-7px;left:calc(50% - 6px);cursor:ns-resize}.lbox .s{bottom:-7px;left:calc(50% - 6px);cursor:ns-resize}
   .lbox.off{border-style:dashed;opacity:.5}
   .lbox.gone{border-style:dotted;opacity:.35;background:transparent}
   .lbox.sel{box-shadow:0 0 0 2px #fff;z-index:5}
@@ -135,12 +137,13 @@
   <div class="card" id="lay-card">
     <h2>Scene layout</h2>
     <p class="hint">Tick the scenes each overlay is in (the list under the picture): that makes its Browser source in OBS, 1920×1080 on top of the scene, and a tick taken away switches it off in that scene without removing it. The picture then shows the pieces of the overlays that are in the scene you pick.</p>
-    <p class="hint">Every Hexcast overlay piece on one picture of a scene. Drag a box to move it, drag a corner to resize it. With a scene picked, what you set is for that scene only; <b>All scenes</b> is the place every other scene uses. Where pieces overlap, click a name in the list to bring that piece to the front. The same places show on each plugin's own tab, and the plugins work the same without this view.</p>
+    <p class="hint">Every Hexcast overlay piece on one picture of a scene. Drag a box to move it, drag a corner to resize it; for lining things up exactly, <b>Line things up on the full screen</b> has a grid, snapping and align buttons. With a scene picked, what you set is for that scene only; <b>All scenes</b> is the place every other scene uses. Where pieces overlap, click a name in the list to bring that piece to the front. The same places show on each plugin's own tab, and the plugins work the same without this view.</p>
     <div id="lay-tabs" style="display:none"></div>
     <div id="lay-stage"><img id="lay-shot" alt="" hidden><div id="lay-boxes"></div></div>
     <div class="row">
+      <button class="act" id="lay-big" hidden>Line things up on the full screen</button>
       <button onclick="layShot()">Refresh the picture</button>
-      <label style="display:flex;gap:7px;align-items:center;font-size:14px"><input type="checkbox" id="lay-pic" checked style="width:auto"> Show the scene from OBS</label>
+      <label style="display:flex;gap:7px;align-items:center;font-size:14px"><input type="checkbox" id="lay-pic" style="width:auto"> Show the scene from OBS</label>
       <label style="display:flex;gap:7px;align-items:center;font-size:14px"><input type="checkbox" id="lay-all" style="width:auto"> Also show pieces that are not in this scene</label>
       <span class="muted" id="lay-note"></span>
     </div>
@@ -156,6 +159,7 @@
   </div>
 </main>
 <script src="/static/hexbar.js?v=2"></script>
+<script src="/static/layout_editor.js" async></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -237,7 +241,12 @@ function layShot(){
   img.onload = () => { img.hidden = false; }; img.onerror = () => { img.hidden = true; };
   img.src = HexObs.shotUrl(sc, 1280);
 }
-$('lay-pic').addEventListener('change', layShot);
+try { $('lay-pic').checked = localStorage.getItem('hexcast.scenepic') === '1'; } catch(e){}
+$('lay-pic').addEventListener('change', () => { try { localStorage.setItem('hexcast.scenepic', $('lay-pic').checked ? '1' : '0'); } catch(e){} layShot(); });
+// the big editor (/static/layout_editor.js, Hexcast 2.7.5 and later): a grid, snapping, align buttons
+const layBig = () => { $('lay-big').hidden = !window.HexLayoutEditor; };
+addEventListener('hexlayouteditor-ready', layBig); layBig();
+$('lay-big').onclick = () => HexLayoutEditor.open({scene: LAY.scene, onClose: () => layLoadAll()});
 function loadScript(src){ return new Promise(res => { const s = document.createElement('script'); s.src = src; s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s); }); }
 async function layInit(){
   let found = [];
@@ -276,7 +285,7 @@ function layDraw(){
     el.className = (it.kind === 'box' ? 'lbox' : 'lpin') + (it.off ? ' off' : '') + (it.hidden || it.out ? ' gone' : '') + (LAY.sel === key ? ' sel' : '');
     el.style.setProperty('--c', p.color);
     el.title = p.name + ': ' + it.label + (it.hidden ? ' (hidden here)' : '') + (it.note ? ' - ' + it.note : '');
-    el.innerHTML = '<span class="tag">' + esc(p.name + ' · ' + it.label) + '</span>' + (it.kind === 'box' && it.resize !== false ? '<i class="h nw"></i><i class="h ne"></i><i class="h sw"></i><i class="h se"></i>' : '');
+    el.innerHTML = '<span class="tag">' + esc(p.name + ' · ' + it.label) + '</span>' + (it.kind !== 'box' || it.resize === false ? '' : (it.resize === 'x' ? ['w', 'e'] : it.resize === 'y' ? ['n', 's'] : ['nw', 'ne', 'sw', 'se']).map(h => '<i class="h ' + h + '"></i>').join(''));
     layPlace(el, it);
     layDrag(el, p, it);
     boxes.appendChild(el);
@@ -300,7 +309,7 @@ function layDrag(el, p, it){
   });
   el.addEventListener('pointermove', e => {
     if (!mode) return;
-    const q = pct(e), dx = q.x - start.x, dy = q.y - start.y, b = {...b0}, maxW = it.max_w || 100;
+    const q = pct(e), dx = q.x - start.x, dy = q.y - start.y, b = {...b0}, maxW = it.max_w || 100, minW = it.min_w || 3;
     if (Math.abs(dx) + Math.abs(dy) > 0.15) moved = true;
     if (mode === 'move'){ b.x = b0.x + dx; b.y = b0.y + dy; }
     else {
@@ -308,7 +317,7 @@ function layDrag(el, p, it){
       if (mode.includes('e')) b.w = b0.w + dx;
       if (mode.includes('n')){ b.y = b0.y + dy; b.h = b0.h - dy; }
       if (mode.includes('s')) b.h = b0.h + dy;
-      b.w = Math.max(3, Math.min(maxW, b.w)); b.h = Math.max(2, Math.min(100, b.h));
+      { const w = Math.max(minW, Math.min(maxW, b.w)); if (mode.includes('w')) b.x += b.w - w; b.w = w; } b.h = Math.max(2, Math.min(100, b.h));
     }
     if (it.kind === 'point' || it.free){ b.x = Math.max(-b.w, Math.min(100, b.x)); b.y = Math.max(-b.h, Math.min(100, b.y)); }
     else { b.x = Math.max(Math.min(0, 100 - b.w), Math.min(Math.max(0, 100 - b.w), b.x)); b.y = Math.max(0, Math.min(100 - b.h, b.y)); }
@@ -318,7 +327,7 @@ function layDrag(el, p, it){
   const up = async () => {
     if (!mode) return; mode = null;
     if (moved){
-      const r = v => Math.round(v * 100) / 100;
+      const r = v => Math.round(v * 1000) / 1000;
       try { const d = await p.ad.move(LAY.scene, it.id, {x: r(it.x), y: r(it.y), w: r(it.w || 0), h: r(it.h || 0)});
         layNote(d && (d.ok === false || d.error) ? 'Not saved: ' + (d.error || d.detail || 'the plugin refused it') : 'Saved: ' + p.name + ' · ' + it.label + (LAY.scene ? ' in ' + LAY.scene : ' for all scenes')); }
       catch(e){ layNote('Not saved: ' + p.name + ' did not answer'); }
