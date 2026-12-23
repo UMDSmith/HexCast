@@ -97,6 +97,25 @@
   #pick .img:hover{border-color:var(--accent)}
   #pick .img .x{position:absolute;top:4px;right:4px;background:rgba(0,0,0,.7);color:#fff;border:0;border-radius:6px;padding:2px 7px;cursor:pointer}
 
+  /* picture editor */
+  .thumb.whole{background-size:contain}
+  .thumbcol{display:flex;flex-direction:column;gap:8px} .thumbcol button{padding:6px 8px;font-size:12px}
+  #ed{position:fixed;inset:0;background:rgba(0,0,0,.7);display:none;align-items:center;justify-content:center;z-index:50}
+  #ed.open{display:flex}
+  #ed .box{width:min(1240px,96vw);max-height:94vh;overflow:auto;background:#0e0e14;border:1px solid var(--line);border-radius:14px;padding:18px}
+  #ed h2{margin:0;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+  #ed h3{margin:0 0 8px;font-size:13px;letter-spacing:.06em}
+  .edcols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:20px;margin-top:14px}
+  @media (max-width:860px){ .edcols{grid-template-columns:1fr} }
+  .checks{background:repeating-conic-gradient(#5a5a66 0 25%,#3c3c46 0 50%) 0 0/20px 20px}
+  #ed-stage{display:flex;align-items:center;justify-content:center;height:340px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  #ed-canvas{max-width:100%;max-height:100%;display:block}
+  #ed-canvas.on{cursor:crosshair}
+  #ed-frame{width:100%;height:470px;border:1px solid var(--line);border-radius:10px;background:#15151d;display:block}
+  .sl{display:grid;grid-template-columns:120px minmax(0,1fr) 58px;gap:10px;align-items:center;font-size:13px;color:var(--dim);margin-top:8px}
+  .sl input{padding:0} .sl output{font:12.5px var(--mono);color:var(--ink);text-align:right}
+  #ed-note{min-height:20px;margin:8px 0 0} #ed-note.bad,#ed-tall{color:var(--warn)}
+
   .savebar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;justify-content:flex-end;
            padding:12px 22px;background:rgba(10,10,14,.94);border-top:1px solid var(--line);z-index:30}
   .savebar .dirty{color:var(--warn);font:600 12px var(--mono);letter-spacing:.06em;margin-right:auto}
@@ -260,10 +279,44 @@
   <input type="file" id="pick-file" accept="image/png,image/jpeg,image/gif,image/webp,image/apng" hidden>
 </div></div>
 
+<div id="ed" role="dialog" aria-label="Edit the picture"><div class="box">
+  <div class="row" style="margin-top:0"><h2>Edit the picture</h2><span class="sp"></span>
+    <button class="sec" id="ed-change">Another picture</button><button class="sec" id="ed-cancel">Cancel</button><button class="act" id="ed-use">Use it</button></div>
+  <div class="edcols">
+    <div>
+      <h3>1. The background</h3>
+      <div id="ed-stage" class="checks"><canvas id="ed-canvas" width="1" height="1"></canvas></div>
+      <label class="sw" style="margin-top:12px"><input type="checkbox" id="ed-cut"> <b>Make the background transparent</b></label>
+      <div id="ed-cutset">
+        <label class="sl">Tolerance<input type="range" id="ed-tol" min="0" max="100"><output id="ed-tol-v"></output></label>
+        <label class="sw" style="margin-top:8px"><input type="checkbox" id="ed-shadow"> Its soft shadow too (untick for a white or silver product that gets eaten)</label>
+        <label class="sw" style="margin-top:8px"><input type="checkbox" id="ed-every"> Everywhere in the picture, not only from its edges (gaps between cables - but white print goes too)</label>
+        <div class="row"><button class="sec" id="ed-undo">Undo the last click</button></div>
+        <p class="hint" style="margin:8px 0 0">Left some behind? <b>Click it</b> in the picture and that area goes too. It eats into the product? Lower the tolerance. Works best with a plain background.</p>
+      </div>
+      <p class="hint" id="ed-note"></p>
+    </div>
+    <div>
+      <h3>2. On the card - drag the picture, pull a corner or scroll to scale it</h3>
+      <iframe id="ed-frame" title="The card with the picture"></iframe>
+      <label class="sl">Scale<input type="range" data-pic="zoom" min="10" max="400"><output></output></label>
+      <label class="sl">Left / right<input type="range" data-pic="x" min="-150" max="150"><output></output></label>
+      <label class="sl">Up / down<input type="range" data-pic="y" min="-150" max="150"><output></output></label>
+      <label class="sl">Room on the card<input type="range" data-pic="size" min="120" max="500" step="10"><output></output></label>
+      <div class="row">
+        <label class="sw"><input type="checkbox" id="ed-frameon"> Frame behind the picture</label>
+        <label class="sw"><input type="checkbox" id="ed-fill"> Fill the square (crops the edges)</label>
+        <span class="sp"></span><button class="sec" id="ed-reset">Centre it</button></div>
+      <p class="hint" id="ed-tall" style="margin:8px 0 0"></p>
+    </div>
+  </div>
+</div></div>
+
 <datalist id="clip-list"></datalist>
 <div id="toast"></div>
 
 <script src="/plugins/twitch_core/static/twitch_connect.js"></script>
+<script src="/plugins/giveaways/static/cutout.js?v=1.3.0"></script>
 <script>
 var $ = function(id){ return document.getElementById(id); };
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -376,7 +429,8 @@ function renderPrizes(){
   $('prizes').innerHTML = DRAFT.prizes.map(function(p, i){
     var left = p.quantity > 0 ? p.quantity + ' left' : 'none left';
     return '<div class="prize" data-i="' + i + '" data-id="' + esc(p.id || '') + '">'
-      + '<div class="thumb' + (p.image ? ' has' : '') + '" data-pick="' + i + '" style="' + (p.image ? 'background-image:url(&quot;' + esc(p.image) + '&quot;)' : '') + '">' + (p.image ? '' : 'click to add a picture') + '</div>'
+      + '<div class="thumbcol"><div class="thumb' + (p.image ? ' has' + (p.pic && p.pic.fit === 'contain' ? ' whole' : '') : '') + '" data-pick="' + i + '" style="' + (p.image ? 'background-image:url(&quot;' + esc(p.image) + '&quot;)' : '') + '">' + (p.image ? '' : 'click to add a picture') + '</div>'
+      + (p.image ? '<button class="sec" data-pick="' + i + '" title="Transparent background, scale, place">Edit picture</button>' : '') + '</div>'
       + '<div class="pfields">'
       +   '<div class="ptop"><input class="pname p-name" value="' + esc(p.name) + '" placeholder="Prize name - e.g. Steam key: Hades" maxlength="80">'
       +   '<label class="f" style="gap:2px">How many<input type="number" class="p-qty" min="0" max="9999" value="' + esc(p.quantity) + '"></label></div>'
@@ -528,9 +582,164 @@ function paintPick(){
 function pickUrl(url){
   if(PICK_FOR < 0) return;
   var card = document.querySelector('.prize[data-i="' + PICK_FOR + '"]'); if(card) readPrize(card);
-  DRAFT.prizes[PICK_FOR].image = url;
-  $('pick').classList.remove('open'); renderPrizes(); markDirty();
+  $('pick').classList.remove('open');
+  if(url){ openEditor(PICK_FOR, url); return; }
+  closeEditor();
+  Object.assign(DRAFT.prizes[PICK_FOR], {image: '', pic: Object.assign({}, PIC0), cut: null});
+  renderPrizes(); markDirty();
 }
+
+/* ---------- the picture editor: cut the background out, then place it on the card ---------- */
+var PIC0 = {fit: 'cover', zoom: 100, x: 0, y: 0, size: 300, frame: true};
+var CUT_MAX = 1400;                  // the longest side worked on (the card never shows more)
+var ED = null, FRAME_READY = false, cutT = null;
+
+// `url`: a picture just picked (its own start); without it: the prize's own, as it was left.
+function openEditor(i, url){
+  var p = DRAFT.prizes[i], cut = !url && p.cut;
+  ED = {i: i, fresh: !!url, src: url || (cut ? cut.src : p.image), image: url || p.image,
+        pic: Object.assign({}, PIC0, url ? null : p.pic), on: !!cut, tol: cut ? cut.tolerance : 20, every: !!(cut && cut.everywhere), shadow: !cut || cut.shadows !== false,
+        spots: cut ? clone(cut.spots) : [], px: null, w: 0, h: 0, res: null, url: '', cutChanged: false, seq: 0};
+  $('ed').classList.add('open'); $('ed-use').disabled = false;
+  if(!$('ed-frame').getAttribute('src')) $('ed-frame').src = '/giveaways/overlay?edit=1';
+  edNote(''); edFill(); edSend(); edLoad();
+}
+function closeEditor(){
+  if(ED && ED.url) URL.revokeObjectURL(ED.url);
+  ED = null; clearTimeout(cutT); $('ed').classList.remove('open');
+}
+function edNote(t, bad){ $('ed-note').textContent = t; $('ed-note').className = 'hint' + (bad ? ' bad' : ''); }
+function edFill(){
+  $('ed-cut').checked = ED.on; $('ed-cutset').hidden = !ED.on; $('ed-canvas').classList.toggle('on', ED.on);
+  $('ed-tol').value = ED.tol; $('ed-tol-v').textContent = ED.tol + '%'; $('ed-every').checked = ED.every; $('ed-shadow').checked = ED.shadow;
+  $('ed-undo').disabled = !ED.spots.length;
+  document.querySelectorAll('[data-pic]').forEach(function(el){
+    el.value = ED.pic[el.dataset.pic];
+    el.nextElementSibling.textContent = ED.pic[el.dataset.pic] + (el.dataset.pic === 'size' ? ' px' : '%');
+  });
+  $('ed-frameon').checked = ED.pic.frame; $('ed-fill').checked = ED.pic.fit === 'cover';
+}
+// the card on the right: the real overlay, with the picture as it is now
+function edSend(){
+  if(!ED || !FRAME_READY) return;
+  var p = Object.assign({}, DRAFT.prizes[ED.i], {codes: 0, pic: ED.pic, image: ED.on ? ED.url || ED.image : ED.src});
+  $('ed-frame').contentWindow.postMessage({hexcast: 'giveaway-edit', prize: p, look: DRAFT.look, word: DRAFT.enter_word, seconds: DRAFT.enter_seconds}, location.origin);
+}
+function remote(u){ return /^https?:/.test(u) && u.indexOf(location.origin + '/') !== 0; }
+function edLoad(){
+  var ed = ED, img = new Image();
+  img.onload = function(){
+    if(ED !== ed) return;
+    var k = Math.min(1, CUT_MAX / Math.max(img.naturalWidth, img.naturalHeight)), c = $('ed-canvas'), cx = c.getContext('2d', {willReadFrequently: true});
+    ed.w = c.width = Math.max(1, Math.round(img.naturalWidth * k)); ed.h = c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    cx.imageSmoothingQuality = 'high'; cx.drawImage(img, 0, 0, ed.w, ed.h);
+    ed.px = null;
+    if(!remote(ed.src)){             // a picture on another site can be shown, but not read
+      ed.px = cx.getImageData(0, 0, ed.w, ed.h);
+      if(ed.fresh && HexCutout.plainWhite(ed.px.data, ed.w, ed.h)){ ed.fresh = false; edCutOn(true); return; }
+    }
+    ed.fresh = false;
+    if(ed.on) edCut();
+  };
+  img.onerror = function(){ if(ED === ed) edNote('This picture does not load.', true); };
+  img.src = ed.src;
+}
+function edCutOn(on){
+  ED.on = on; ED.cutChanged = true;
+  if(on){ ED.pic.frame = false; ED.pic.fit = 'contain'; }      // a cut-out stands on the card by itself
+  edFill();
+  if(!on){ edNote(''); edDraw(ED.px); edSend(); return; }
+  if(ED.px){ edCut(); return; }
+  if(!remote(ED.src)) return;                                  // still loading: edLoad goes on
+  var ed = ED; edNote('Copying the picture into your library...');
+  api('POST', '/giveaways/api/images/fetch', {url: ed.src}).then(function(d){
+    if(ED !== ed) return;
+    IMAGES = d.images || []; ed.src = d.url; edNote(''); edLoad();
+  }).catch(function(e){ if(ED === ed){ ed.on = false; edFill(); edNote(e.message, true); edSend(); } });
+}
+function edDraw(px){ if(px) $('ed-canvas').getContext('2d').putImageData(px, 0, 0); }
+function edCut(){
+  var ed = ED; if(!ed || !ed.px || !ed.on) return;
+  ed.res = HexCutout.run(ed.px.data, ed.w, ed.h, {tolerance: ed.tol, shadows: ed.shadow, everywhere: ed.every, spots: ed.spots});
+  edDraw(new ImageData(ed.res.data, ed.w, ed.h));
+  var gone = Math.round(ed.res.removed * 100);
+  if(!ed.res.box) edNote('Everything went - lower the tolerance.', true);
+  else if(ed.res.removed < .005) edNote('No plain background found at the edges - click it in the picture, or raise the tolerance.', true);
+  else edNote(gone + '% of the picture is transparent now.' + (/\.(gif|apng|webp)$/i.test(ed.src) ? ' (If it is animated, it becomes a still picture.)' : ''));
+  if(!ed.res.box) return;
+  var seq = ++ed.seq;
+  edBlob(function(blob){
+    if(ED !== ed || seq !== ed.seq || !blob) return;
+    var old = ed.url; ed.url = URL.createObjectURL(blob);
+    edSend();
+    if(old) setTimeout(function(){ URL.revokeObjectURL(old); }, 3000);
+  });
+}
+// what is left of the picture, without the empty room around it, so that 100% is the product's own size
+function edBlob(done){
+  var b = ED.res.box, c = document.createElement('canvas'); c.width = b[2]; c.height = b[3];
+  c.getContext('2d').putImageData(new ImageData(ED.res.data, ED.w, ED.h), -b[0], -b[1]);
+  c.toBlob(done, 'image/png');
+}
+function edCutSoon(){ ED.cutChanged = true; edFill(); clearTimeout(cutT); cutT = setTimeout(edCut, 120); }
+function edUse(){
+  var ed = ED, p = DRAFT.prizes[ed.i];
+  function done(image, cut){
+    Object.assign(p, {image: image, pic: ed.pic, cut: cut});
+    closeEditor(); renderPrizes(); markDirty(); toast('Press Save to put it on the overlay');
+  }
+  if(!ed.on){ done(ed.src, null); return; }
+  if(!ed.cutChanged){ done(ed.image, p.cut); return; }
+  clearTimeout(cutT); edCut();
+  if(!ed.res || !ed.res.box){ toast(ed.res ? 'Nothing is left of the picture - lower the tolerance' : 'The picture is still loading'); return; }
+  $('ed-use').disabled = true;
+  edBlob(function(blob){
+    if(!blob){ toast('The picture could not be made'); $('ed-use').disabled = false; return; }
+    var stem = decodeURIComponent(ed.src.split('/').pop().split('?')[0]).replace(/\.\w+$/, '').slice(0, 40) || 'prize';
+    var fd = new FormData();         // a name of its own every time: OBS keeps what it once loaded
+    fd.append('file', blob, stem + '-cut-' + Math.random().toString(36).slice(2, 7) + '.png');
+    fetch('/giveaways/api/images', {method: 'POST', body: fd}).then(function(r){ return r.json().then(function(d){ if(!r.ok) throw new Error(d.error || 'Not saved'); return d; }); })
+      .then(function(d){
+        IMAGES = d.images || [];
+        if(ED === ed) done(d.url, {src: ed.src, tolerance: ed.tol, shadows: ed.shadow, everywhere: ed.every, spots: ed.spots});
+      }).catch(function(e){ toast(e.message); $('ed-use').disabled = false; });
+  });
+}
+$('ed-cut').onchange = function(){ edCutOn(this.checked); };
+$('ed-tol').oninput = function(){ ED.tol = +this.value; edCutSoon(); };
+$('ed-every').onchange = function(){ ED.every = this.checked; edCutSoon(); };
+$('ed-shadow').onchange = function(){ ED.shadow = this.checked; edCutSoon(); };
+$('ed-undo').onclick = function(){ ED.spots.pop(); edCutSoon(); };
+$('ed-canvas').onclick = function(e){
+  if(!ED || !ED.on || !ED.px || ED.spots.length >= 60) return;
+  var r = this.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  var i = (Math.min(ED.h - 1, Math.floor(y * ED.h)) * ED.w + Math.min(ED.w - 1, Math.floor(x * ED.w))) * 4;
+  if(ED.res && ED.res.data[i + 3] === 0) return;               // gone already
+  ED.spots.push([+x.toFixed(4), +y.toFixed(4)]); edCutSoon();
+};
+document.querySelectorAll('[data-pic]').forEach(function(el){
+  el.oninput = function(){ ED.pic[el.dataset.pic] = +el.value; edFill(); edSend(); };
+});
+$('ed-frameon').onchange = function(){ ED.pic.frame = this.checked; edSend(); };
+$('ed-fill').onchange = function(){ ED.pic.fit = this.checked ? 'cover' : 'contain'; edSend(); };
+$('ed-reset').onclick = function(){ Object.assign(ED.pic, {zoom: 100, x: 0, y: 0}); edFill(); edSend(); };
+$('ed-change').onclick = function(){ openPick(ED.i); };
+$('ed-cancel').onclick = closeEditor;
+$('ed-use').onclick = edUse;
+document.addEventListener('keydown', function(e){
+  if(e.key !== 'Escape') return;
+  if($('pick').classList.contains('open')) $('pick').classList.remove('open'); else if(ED) closeEditor();
+});
+window.addEventListener('message', function(e){
+  if(e.origin !== location.origin || !e.data || e.source !== $('ed-frame').contentWindow) return;
+  if(e.data.hexcast === 'giveaway-edit-ready'){ FRAME_READY = true; edSend(); }
+  if(!ED) return;
+  if(e.data.hexcast === 'giveaway-pic'){ Object.assign(ED.pic, e.data.change); edFill(); }
+  if(e.data.hexcast === 'giveaway-card'){
+    var tall = e.data.height * (DRAFT.look.scale || 100) / 100;
+    $('ed-tall').textContent = tall > 1070 ? 'The card is taller than the screen now (while entries are open) - give the picture less room, or lower Size under Look.' : '';
+  }
+});
 
 /* ---------- events ---------- */
 document.addEventListener('input', function(e){
@@ -550,7 +759,11 @@ document.addEventListener('change', function(e){
 document.addEventListener('click', function(e){
   var b = e.target.closest('button, .thumb, .img'); if(!b) return;
   if(b.dataset.copy){ copyText(b.dataset.copy); return; }
-  if(b.dataset.pick != null){ openPick(+b.dataset.pick); return; }
+  if(b.dataset.pick != null){
+    var pi = +b.dataset.pick, own = b.closest('.prize'); if(own) readPrize(own);
+    if(DRAFT.prizes[pi].image) openEditor(pi); else openPick(pi);
+    return;
+  }
   if(b.dataset.delimg){
     e.stopPropagation();
     api('POST', '/giveaways/api/images/delete', {name: b.dataset.delimg}).then(function(d){ IMAGES = d.images || []; paintPick(); });
@@ -594,7 +807,7 @@ function reroll(entry){
 
 $('add-prize').onclick = function(){
   document.querySelectorAll('.prize').forEach(readPrize);
-  DRAFT.prizes.push({id: '', name: '', description: '', rules: '', image: '', quantity: 1, codes: []});
+  DRAFT.prizes.push({id: '', name: '', description: '', rules: '', image: '', quantity: 1, codes: [], pic: Object.assign({}, PIC0), cut: null});
   renderPrizes(); markDirty();
   var names = document.querySelectorAll('.p-name'); if(names.length) names[names.length - 1].focus();
 };

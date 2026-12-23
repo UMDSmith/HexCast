@@ -204,9 +204,10 @@ def test_a_draw_reveals_records_announces_and_hands_out_a_code(world, tw):
         r = c.post("/giveaways/api/draw", json={"prize": p["id"]})
         assert r.status_code == 200
         d = r.json()["draw"]
-        winner = d["winner"]["login"]
-        assert winner in {"alice", "bob", "carol", "dave"} and d["pool"] == 4 and d["in_chat"] == 6
-        assert d["winner"]["name"] not in d["names"] or len(d["names"]) == 1                 # the jumble is everyone else
+        who, names = gw.SHOW["winner"], gw.SHOW["names"]
+        winner = who["login"]
+        assert "winner" not in d and winner in {"alice", "bob", "carol", "dave"} and d["pool"] == 4 and d["in_chat"] == 6
+        assert who["name"] not in names or len(names) == 1                 # the jumble is everyone else
         drawing = ov.receive_json()["show"]
         assert drawing["state"] == "drawing" and "AAA" not in str(drawing) and drawing["prize"]["codes"] == 2
         wait_for(lambda: gw.SHOW.get("state") == "revealed" or gw.SHOW.get("state") == "idle")
@@ -221,18 +222,38 @@ def test_a_draw_reveals_records_announces_and_hands_out_a_code(world, tw):
     assert tw.sent == [(f"GG @{winner.title()} ({winner}) - Steam key: Hades!", "hexacore_ai")]
 
 
+def test_nobody_but_the_overlay_hears_who_won_while_the_names_roll(world, tw):
+    gw = tw.gw
+    p = prize(gw)
+    gw.CONFIG["countdown"] = 1
+    with TestClient(world.app) as c, c.websocket_connect("/giveaways/ws") as bot, c.websocket_connect("/giveaways/ws/overlay") as ov:
+        ov.receive_json(), bot.receive_json(), bot.receive_json()
+        said = [c.post("/giveaways/api/draw", json={"prize": p["id"]}).json(), c.get("/giveaways/api/status").json()]
+        assert said[1]["show"]["state"] == "drawing"
+        assert ov.receive_json()["show"]["winner"]                                # the reel has to know where to land
+        for m in iter(bot.receive_json, None):
+            if m.get("event") == "winner":
+                break
+            said.append(m)
+        login = m["winner"]["login"]
+        assert len(said) >= 3 and login not in str(said).lower() and "names" not in str(said)
+        after = next(m for m in iter(bot.receive_json, None) if m["type"] == "status")["status"]
+        assert (after["show"]["state"], after["show"]["winner"]["login"]) == ("revealed", login)
+
+
 def test_a_reroll_gives_the_prize_back_and_draws_without_that_winner(world, tw):
     gw = tw.gw
     p = prize(gw, quantity=1, codes=["ONLY"])
     gw.CONFIG["exclude_winners"] = False
     with TestClient(world.app) as c:
-        first = c.post("/giveaways/api/draw", json={"prize": p["id"]}).json()["draw"]["winner"]["login"]
+        c.post("/giveaways/api/draw", json={"prize": p["id"]})
+        first = gw.SHOW["winner"]["login"]
         wait_for(lambda: gw.CONFIG["history"])
         assert gw.CONFIG["prizes"][0]["quantity"] == 0
         assert "no Steam key: Hades left" in c.post("/giveaways/api/draw", json={"prize": p["id"]}).json()["error"]
         r = c.post("/giveaways/api/reroll")                                                 # allowed with none left
         assert r.status_code == 200
-        second = r.json()["draw"]["winner"]["login"]
+        second = gw.SHOW["winner"]["login"]
         wait_for(lambda: len(gw.CONFIG["history"]) == 2)
     assert second != first
     new, old = gw.CONFIG["history"]
@@ -249,7 +270,8 @@ def test_past_winners_sit_out_until_the_list_is_cleared(world, tw):
     with TestClient(world.app) as c:
         winners = []
         for _ in range(2):
-            winners.append(c.post("/giveaways/api/draw", json={"prize": p["id"]}).json()["draw"]["winner"]["login"])
+            c.post("/giveaways/api/draw", json={"prize": p["id"]})
+            winners.append(gw.SHOW["winner"]["login"])
             wait_for(lambda: gw.SHOW.get("state") != "drawing")
         assert sorted(winners) == ["alice", "bob"]
         r = c.post("/giveaways/api/draw", json={"prize": p["id"]})
@@ -340,7 +362,7 @@ def test_the_socket_draws_for_a_bot(world, tw):
         ws.receive_json()
         ws.send_json({"cmd": "draw", "prize": p["id"], "rid": 7})
         r = next(m for m in iter(ws.receive_json, None) if m.get("type") == "result")
-        assert r["ok"] and r["rid"] == 7 and r["draw"]["winner"]["login"] in {"alice", "bob", "carol", "dave"}
+        assert r["ok"] and r["rid"] == 7 and r["draw"]["pool"] == 4 and "winner" not in r["draw"]
         ws.send_json({"cmd": "pool", "rid": 8})
         r = next(m for m in iter(ws.receive_json, None) if m.get("type") == "result" and m.get("rid") == 8)
         assert r["ok"] and r["in_chat"] == 6
@@ -358,6 +380,100 @@ def test_prize_pictures_are_uploaded_listed_and_deleted(world, tw, monkeypatch, 
     assert up.status_code == 200 and up.json()["url"] == "/media/giveaways/My_Prize.png"
     assert c.post("/giveaways/api/images", files={"file": ("x.exe", b"MZ", "application/octet-stream")}).status_code == 400
     assert c.post("/giveaways/api/images/delete", json={"name": "../../My_Prize.png"}).json()["images"] == []
+
+
+def test_how_a_picture_sits_on_the_card_is_kept_and_checked(tw):
+    gw = tw.gw
+    p = gw.clean_prize({"name": "Mobo", "image": "/media/giveaways/a.png"})
+    assert p["pic"] == gw.PIC_DEFAULTS and p["cut"] is None                    # one from before 1.3 looks as it did
+    p = gw.clean_prize({"pic": {"zoom": 150.4, "frame": False, "fit": "contain"},
+                        "cut": {"src": "/media/giveaways/raw.jpg", "tolerance": 30, "spots": [[0.5, 2]]}}, p)
+    assert p["pic"] == {"fit": "contain", "zoom": 150, "x": 0, "y": 0, "size": 300, "frame": False}
+    assert p["cut"] == {"src": "/media/giveaways/raw.jpg", "tolerance": 30, "shadows": True, "everywhere": False,
+                        "spots": [[0.5, 1.0]]}
+    assert gw.clean_prize({"pic": {"x": -20}}, p)["pic"]["zoom"] == 150         # only what is sent changes
+    assert gw.clean_prize({"name": "Board"}, p)["cut"] == p["cut"]
+    assert gw.clean_prize({"image": "/media/giveaways/b.png"}, p)["cut"] is None  # another picture: not cut out
+    for bad in ({"pic": {"zoom": 5}}, {"pic": {"x": "left"}}, {"pic": {"fit": "squash"}}, {"pic": 3}, {"cut": {"src": "file:///x"}},
+                {"cut": {"tolerance": 3}}, {"cut": {"src": "/media/x.png", "spots": [1]}}):
+        with pytest.raises(gw.Problem):
+            gw.clean_prize(bad)
+    assert gw.PIC_DEFAULTS["zoom"] == 100
+    seen = gw.public_prize(p)
+    assert seen["pic"]["zoom"] == 150 and "cut" not in seen
+
+
+def test_a_picture_changed_while_it_is_on_the_overlay_changes_there(world, tw):
+    gw = tw.gw
+    c = TestClient(world.app)
+    pid = c.post("/giveaways/api/prizes", json={"name": "PSU", "image": "/media/giveaways/a.png"}).json()["prize"]["id"]
+    with c.websocket_connect("/giveaways/ws/overlay") as ws:
+        ws.receive_json()
+        first = c.post("/giveaways/api/show", json={"prize": pid}).json()["show"]
+        assert ws.receive_json()["show"]["prize"]["pic"]["zoom"] == 100
+        c.post(f"/giveaways/api/prizes/{pid}", json={"image": "/media/giveaways/b.png", "pic": {"zoom": 140}})
+        show = ws.receive_json()["show"]
+        assert (show["id"], show["prize"]["image"], show["prize"]["pic"]["zoom"]) == (first["id"], "/media/giveaways/b.png", 140)
+        assert gw.SHOW["state"] == "showing"
+
+
+def test_a_linked_picture_is_copied_into_the_library(world, tw, monkeypatch, tmp_path):
+    gw = tw.gw
+    monkeypatch.setattr(gw, "IMAGE_DIR", tmp_path / "giveaways")
+    real = gw.httpx.AsyncClient
+
+    def site(request):
+        if request.url.path == "/psu.jpg":
+            return gw.httpx.Response(200, content=b"JPG", headers={"content-type": "image/jpeg"})
+        return gw.httpx.Response(200, content=b"<html>", headers={"content-type": "text/html"}) if request.url.path == "/page" else gw.httpx.Response(403)
+
+    monkeypatch.setattr(gw.httpx, "AsyncClient", lambda **kw: real(**{**kw, "transport": gw.httpx.MockTransport(site)}))
+    c = TestClient(world.app)
+    fetch = lambda url: c.post("/giveaways/api/images/fetch", json={"url": url})
+    assert fetch("https://shop.example/psu.jpg?w=9").json()["url"] == "/media/giveaways/psu.jpg"
+    again = fetch("https://shop.example/psu.jpg").json()                       # never over one that is there
+    assert again["url"] != "/media/giveaways/psu.jpg" and len(again["images"]) == 2
+    assert "not a png" in fetch("https://shop.example/page").json()["error"]
+    assert "403" in fetch("https://shop.example/x").json()["error"]
+    assert fetch("/media/giveaways/psu.jpg").status_code == 400
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_the_background_is_cut_out_but_not_the_white_on_the_product(tmp_path):
+    js = tmp_path / "cut.js"
+    js.write_text((STATIC / "cutout.js").read_text(encoding="utf-8") + """
+const W = 60, H = 40, d = new Uint8ClampedArray(W * H * 4);
+const put = (x, y, v) => { const o = (y * W + x) * 4; d[o] = d[o + 1] = d[o + 2] = v; d[o + 3] = 255; };
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(x, y, 250 + (x + y) % 5);          // white, a little noisy
+for (let y = 10; y < 30; y++) for (let x = 15; x < 45; x++) put(x, y, 20);                      // a black box
+for (let y = 10; y < 30; y++) put(14, y, 135);                                                  // its soft left edge
+for (let y = 17; y < 23; y++) for (let x = 25; x < 35; x++) put(x, y, 255);                     // a white label on it
+const a = (r, x, y) => r.data[(y * W + x) * 4 + 3], c = (r, x, y) => r.data[(y * W + x) * 4];
+const need = (ok, why) => { if (!ok) { console.error(why); process.exit(1); } };
+let r = HexCutout.run(d, W, H, {tolerance: 20});
+need(a(r, 0, 0) === 0 && a(r, 59, 39) === 0, 'the background stays');
+need(a(r, 20, 12) === 255 && a(r, 30, 20) === 255, 'the product or its label went');
+need(a(r, 14, 20) > 90 && a(r, 14, 20) < 170 && c(r, 14, 20) < 40, 'the soft edge keeps a light fringe');
+need(JSON.stringify(r.box) === '[14,10,31,20]', 'box ' + r.box);
+need(a(HexCutout.run(d, W, H, {tolerance: 20, everywhere: true}), 30, 20) === 0, 'everywhere left the label');
+r = HexCutout.run(d, W, H, {tolerance: 20, spots: [[0.5, 0.5]]});
+need(a(r, 30, 20) === 0 && a(r, 20, 12) === 255, 'the clicked spot');
+need(HexCutout.run(new Uint8ClampedArray(W * H * 4).fill(255), W, H, {}).box === null, 'all gone: no box');
+need(HexCutout.plainWhite(d, W, H) && !HexCutout.plainWhite(new Uint8ClampedArray(W * H * 4), W, H), 'plainWhite');
+// a soft shadow under the box, getting darker towards it
+for (let y = 30; y < 38; y++) for (let x = 15; x < 45; x++) put(x, y, 250 - 7 * (38 - y));
+need(a(HexCutout.run(d, W, H, {tolerance: 5}), 30, 30) === 0, 'the shadow stays');
+need(a(HexCutout.run(d, W, H, {tolerance: 5}), 30, 29) === 255 && a(HexCutout.run(d, W, H, {tolerance: 5}), 30, 20) === 255, 'the shadow took the product');
+need(a(HexCutout.run(d, W, H, {tolerance: 5, shadows: false}), 30, 30) > 0, 'shadows: false');
+const big = new Uint8ClampedArray(200 * 200 * 4).fill(255), dot = (x, y) => big.set([20, 20, 20], (y * 200 + x) * 4);
+for (let y = 50; y < 150; y++) for (let x = 50; x < 150; x++) dot(x, y);
+dot(20, 20); dot(21, 20);
+r = HexCutout.run(big, 200, 200, {});
+need(JSON.stringify(r.box) === '[50,50,100,100]', 'a stray speck stays: ' + r.box);
+need(d[3] === 255, 'the original was changed');
+""", encoding="utf-8")
+    r = subprocess.run(["node", str(js)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
 
 
 def test_the_tab_overlay_and_dot(world, tw):
@@ -396,7 +512,7 @@ def test_the_overlay_lands_the_reel_on_the_winner():
       const el = (id) => els[id] || (els[id] = { id, style: { setProperty(){}, }, classList: { add(){}, remove(){}, toggle(){} },
         setAttribute(k, v){ this[k] = v; }, getAttribute(k){ return this[k]; }, innerHTML: '', textContent: '', className: '',
         children: [], getContext(){ return { clearRect(){}, save(){}, restore(){}, translate(){}, rotate(){}, fillRect(){} }; },
-        getBoundingClientRect(){ return { left: 0, top: 0, width: 100, height: 100 }; } });
+        querySelector(){ return null; }, getBoundingClientRect(){ return { left: 0, top: 0, width: 100, height: 100 }; } });
       const sb = { document: { getElementById: el }, window: { innerWidth: 1920, innerHeight: 1080, addEventListener(){} },
         location: { search: '', protocol: 'http:', host: 'h', origin: 'http://h' }, performance: { now: () => 0 },
         requestAnimationFrame(){ return 1; }, cancelAnimationFrame(){}, setTimeout(){ return 1; }, clearTimeout(){},
@@ -596,7 +712,7 @@ def test_a_reroll_draws_again_from_the_same_entrants(world, tw):
         assert r.status_code == 200
         d = r.json()["draw"]
         wait_for(lambda: len(gw.CONFIG["history"]) == 2)
-        assert {first, d["winner"]["login"]} == {"alice", "eve"}             # never someone who only sat in chat
+        assert {first, gw.CONFIG["history"][0]["winner"]["login"]} == {"alice", "eve"}             # never someone who only sat in chat
         assert (d["entries"], d["pool"]) == (2, 1) and "entrants" not in d and "entrants" not in str(gw.status())
         kept = gw.load_entrants()                                            # (kept on disk: a restart keeps them)
         assert [sorted(u["login"] for u in kept[h["id"]]) for h in gw.CONFIG["history"]] == [["alice", "eve"]] * 2
@@ -668,7 +784,7 @@ def test_the_overlay_shows_the_word_the_time_and_who_is_in():
       const el = (id) => els[id] || (els[id] = { id, style: { setProperty(){}, }, classList: { add(){}, remove(){}, toggle(){} },
         setAttribute(k, v){ this[k] = v; }, getAttribute(k){ return this[k]; }, innerHTML: '', textContent: '', className: '',
         children: [], getContext(){ return { clearRect(){}, save(){}, restore(){}, translate(){}, rotate(){}, fillRect(){} }; },
-        getBoundingClientRect(){ return { left: 0, top: 0, width: 100, height: 100 }; } });
+        querySelector(){ return null; }, getBoundingClientRect(){ return { left: 0, top: 0, width: 100, height: 100 }; } });
       let frame = null;
       const sb = { document: { getElementById: el }, window: { innerWidth: 1920, innerHeight: 1080, addEventListener(){} },
         location: { search: '', protocol: 'http:', host: 'h', origin: 'http://h' }, performance: { now: () => 0 },

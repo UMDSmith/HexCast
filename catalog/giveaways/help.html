@@ -19,20 +19,22 @@
     show on the card and go in chat as <code>{rules}</code>; Hexcast cannot check them. <b>Reroll</b> draws again for
     that prize without the winner, from the same people (who entered that round), and the winner gives the prize and code back.
     Entries still count for the stream delay (<b>After (seconds)</b>) after the time is up.</p>
+  <p class="hint"><b>Edit picture</b> makes a prize picture's plain background transparent (white, grey and black too, unlike
+    a chroma key; click what it missed) and scales and places the picture on the card: drag it, pull a corner, or scroll.</p>
   <table class="api">
     <tr><td>GET /giveaways/api/status</td><td>what the overlay shows (<code>show.state</code>: idle · showing · entries · drawing · revealed), the prizes without their codes, the open entries, who can win, the latest winners, and <code>problem</code> when a draw cannot work</td></tr>
     <tr><td>POST /giveaways/api/open</td><td><code>{"prize": "id", "channel"?: "name", "seconds"?: 60, "eligible"?: {...}}</code> — open entries; the draw follows by itself, from those who typed the word</td></tr>
     <tr><td>POST /giveaways/api/close · GET /giveaways/api/entries</td><td>close the entries now (the draw follows) · who is in: <code>count</code>, <code>latest</code>, <code>left</code>, <code>word</code></td></tr>
     <tr><td>POST /giveaways/api/enter</td><td><code>{"login": "name", "name"?: "Shown", "id"?: "twitch id"}</code> — put someone in, as if they typed the word (<code>entered</code>, <code>why</code> when not)</td></tr>
-    <tr><td>POST /giveaways/api/draw</td><td><code>{"prize": "id", "channel"?: "name", "eligible"?: {"everyone": false, "followers": true, "follow_seconds": 86400, "subs": true}}</code> — draw now and start the show; the winner comes back at once, the overlay reveals them after the countdown</td></tr>
+    <tr><td>POST /giveaways/api/draw</td><td><code>{"prize": "id", "channel"?: "name", "eligible"?: {"everyone": false, "followers": true, "follow_seconds": 86400, "subs": true}}</code> — draw now and start the show; who won comes with the <code>winner</code> event and in the status, once the overlay shows them</td></tr>
     <tr><td>POST /giveaways/api/reroll</td><td>draw again for the last winner's prize (<code>{"entry": "id"}</code> for an earlier one)</td></tr>
     <tr><td>POST /giveaways/api/cancel · hide</td><td>stop a draw that is counting down, or the open entries (nobody wins) · take the prize or winner off the overlay</td></tr>
     <tr><td>POST /giveaways/api/show</td><td><code>{"prize": "id"}</code> — show the prize on the overlay, up for grabs</td></tr>
     <tr><td>POST /giveaways/api/test</td><td><code>{"prize"?: "id", "where": "stream|preview", "entries"?: true}</code> — the whole show with made-up names (entries: a few seconds of them first); nothing is recorded or posted</td></tr>
     <tr><td>GET /giveaways/api/pool</td><td>how many are in chat and could win right now</td></tr>
-    <tr><td>POST /giveaways/api/prizes · /prizes/{id} · /prizes/{id}/delete</td><td>add (<code>{"name", "description", "rules", "image", "quantity", "codes"}</code>), change some fields of, or remove a prize</td></tr>
+    <tr><td>POST /giveaways/api/prizes · /prizes/{id} · /prizes/{id}/delete</td><td>add (<code>{"name", "description", "rules", "image", "pic", "quantity", "codes"}</code>; <code>pic</code>: <code>{"fit", "zoom", "x", "y", "size", "frame"}</code>), change some fields of, or remove a prize</td></tr>
     <tr><td>GET · POST /giveaways/api/config</td><td>every setting (countdown, hold, announce, message, sounds, look, exclusions ...) and the prizes; what you leave out stays</td></tr>
-    <tr><td>GET · POST /giveaways/api/images</td><td>the prize picture library (POST a <code>file</code>; <code>/images/delete</code> with <code>{"name"}</code>)</td></tr>
+    <tr><td>GET · POST /giveaways/api/images</td><td>the prize picture library (POST a <code>file</code>; <code>/images/delete</code> with <code>{"name"}</code>, <code>/images/fetch</code> with <code>{"url"}</code> copies a linked one in)</td></tr>
     <tr><td>WS /giveaways/ws</td><td>live status, <code>{"type": "event", "event": "winner", ...}</code> when a winner shows (and <code>entries_open</code> · <code>entries_closed</code> · <code>entries_failed</code>), and every call above by name: <code>{"cmd": "open", "prize": "id", "rid": 1}</code></td></tr>
   </table>
 </div>

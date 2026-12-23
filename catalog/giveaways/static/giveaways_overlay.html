@@ -49,6 +49,11 @@
   #pic .gift{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:150px}
   #pic::after{content:'';position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.28) 45%,transparent 60%);
        background-size:250% 100%;animation:sheen 3.5s ease-in-out infinite}
+  /* no frame: only the picture itself, and what is bigger than the square is not cropped */
+  #pic.bare{background:none;box-shadow:none;border-radius:0;overflow:visible}
+  #pic.bare::after{display:none}
+  /* a light outline and glow: a black product would be lost on the dark card */
+  #pic.bare img{filter:drop-shadow(0 0 1.5px rgba(255,255,255,.55)) drop-shadow(0 0 20px rgba(255,255,255,.3))}
   @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
   @keyframes sheen{0%{background-position:150% 0}60%,100%{background-position:-100% 0}}
 
@@ -111,6 +116,15 @@
   @keyframes boom{0%{transform:scale(var(--scale,1))}35%{transform:scale(calc(var(--scale,1) * 1.07))}100%{transform:scale(var(--scale,1))}}
   @keyframes glow{0%,100%{filter:drop-shadow(0 0 10px var(--accent2-a70))}50%{filter:drop-shadow(0 0 22px var(--accent-a90))}}
   #confetti{position:absolute;inset:0;pointer-events:none;z-index:10}
+
+  /* the tab's picture editor (?edit=1): the card stands still, the picture is dragged and scaled on it */
+  #edbox{position:absolute;display:none;z-index:5;border:3px dashed #ffd166;cursor:move;touch-action:none}
+  #edbox i{position:absolute;width:26px;height:26px;margin:-14px;border-radius:50%;background:#ffd166;border:3px solid #111;box-sizing:border-box}
+  #edbox i:nth-child(1){left:0;top:0;cursor:nwse-resize} #edbox i:nth-child(2){left:100%;top:0;cursor:nesw-resize}
+  #edbox i:nth-child(3){left:0;top:100%;cursor:nesw-resize} #edbox i:nth-child(4){left:100%;top:100%;cursor:nwse-resize}
+  body.edit #card,body.edit #pic,body.edit #word{animation:none;transition:none}
+  body.edit #edbox.on{display:block}
+  body.edit #inner{user-select:none}
 </style></head>
 <body>
 <div id="stage">
@@ -139,6 +153,7 @@
             <div class="num" id="num"></div></div>
         </div>
         <div id="foot"></div>
+        <div id="edbox"><i></i><i></i><i></i><i></i></div>
       </div>
     </div>
   </div>
@@ -148,11 +163,17 @@
 var $ = function(id){ return document.getElementById(id); };
 var stage = $('stage'), card = $('card');
 var PREVIEW = /[?&]preview=1/.test(location.search);
+var EDIT = /[?&]edit=1/.test(location.search);
 var LOOK = {}, CUR = null, GLOBAL = null, timers = [], raf = 0;
 var PARENT_LOOK = null;      // the tab's preview: the look being edited there wins over the saved one
 var ITEM = 112, CIRC = 314.16;
 
 function fitStage(){
+  if(EDIT){                          // the card as big as the editor has room for, in its middle
+    var k = Math.min(window.innerWidth / (card.offsetWidth + 70), window.innerHeight / (card.offsetHeight + 70));
+    stage.style.transform = 'translate(' + (window.innerWidth / 2 - 960 * k) + 'px,' + (window.innerHeight / 2 - 540 * k) + 'px) scale(' + k + ')';
+    return;
+  }
   var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
   stage.style.transform = 'scale(' + s + ')';
 }
@@ -196,9 +217,36 @@ function applyLook(look){
 function clearTimers(){ timers.forEach(clearTimeout); timers = []; cancelAnimationFrame(raf); }
 function later(fn, ms){ timers.push(setTimeout(fn, Math.max(0, ms))); }
 
+/* The picture in its square: fit (cover / contain), zoom, x / y from the middle, with or without the frame. */
+var PIC = null, PICKEY = '';
+function fillPic(p){
+  PIC = Object.assign({fit: 'cover', zoom: 100, x: 0, y: 0, size: 300, frame: true}, p.pic || {});
+  PICKEY = JSON.stringify([p.image, p.pic]);
+  var box = $('pic'), img = box.querySelector('img');
+  box.style.width = box.style.height = PIC.size + 'px';
+  box.className = p.image && !PIC.frame ? 'bare' : '';
+  if(!p.image){ box.innerHTML = '<div class="gift">&#127873;</div>'; $('edbox').className = ''; return; }
+  if(!img){ box.innerHTML = '<img alt="">'; img = box.firstChild; img.draggable = false; img.onload = layPic; }
+  if(img.getAttribute('src') !== p.image) img.src = p.image;
+  layPic();
+}
+function layPic(){
+  var img = $('pic').querySelector('img'); if(!img || !PIC) return;
+  if(!img.naturalWidth) return;      // (onload comes back here)
+  var r = img.naturalWidth / img.naturalHeight, k = PIC.size * PIC.zoom / 100, wide = (r >= 1) === (PIC.fit === 'cover');
+  var w = wide ? k * r : k, h = wide ? k : k / r;      // cover: the short side fills the square; contain: the long one
+  img.style.cssText = 'position:absolute;max-width:none;object-fit:fill;transform:translate(-50%,-50%);width:' + w + 'px;height:' + h + 'px;left:'
+                    + (50 + PIC.x) + '%;top:' + (50 + PIC.y) + '%';
+  if(EDIT){
+    var b = $('pic'), e = $('edbox'); e.className = 'on';
+    e.style.cssText = 'width:' + w + 'px;height:' + h + 'px;margin:-3px;left:' + (b.offsetLeft + PIC.size * (50 + PIC.x) / 100 - w / 2)
+                    + 'px;top:' + (b.offsetTop + PIC.size * (50 + PIC.y) / 100 - h / 2) + 'px';
+  }
+}
+
 function fillPrize(p){
   p = p || {};
-  $('pic').innerHTML = p.image ? '<img src="' + esc(p.image) + '" alt="">' : '<div class="gift">&#127873;</div>';
+  fillPic(p);
   $('prize').textContent = p.name || 'A prize';
   $('desc').textContent = p.description || '';
   $('rules').innerHTML = p.rules ? '<b>Rules</b>' + esc(p.rules) : '';
@@ -280,6 +328,8 @@ function runEntries(show){
 function play(show, previewOnly){
   var sameShow = CUR && CUR.id === show.id;
   if(show.state === 'idle'){ hide(); return; }
+  // the picture was changed while the prize is on screen
+  if(sameShow && show.prize && JSON.stringify([show.prize.image, show.prize.pic]) !== PICKEY) fillPic(show.prize);
   if(sameShow && show.state === 'entries' && CUR.state === 'entries'){ CUR = show; paintEntries(show); return; }
   if(sameShow && CUR.state === show.state) return;
   if(sameShow && CUR.state === 'drawing' && show.state === 'revealed'){ CUR = show; reveal(show, false); return; }
@@ -361,7 +411,48 @@ window.addEventListener('message', function(e){
   PARENT_LOOK = e.data.look;
   applyLook(PARENT_LOOK);
 });
+/* ---- the tab's picture editor (?edit=1): no socket, the tab sends the prize; drags go back to it ---- */
+function editor(){
+  document.body.classList.add('edit');
+  var PRIZE = null, drag = null;
+  window.addEventListener('message', function(e){
+    if(e.origin !== location.origin || !e.data || e.data.hexcast !== 'giveaway-edit') return;
+    applyLook(Object.assign({}, e.data.look, {position: 'center', scale: 100, hidden: false}));
+    PRIZE = e.data.prize;
+    fillPrize(PRIZE);
+    paintEntries({word: e.data.word, count: 0});
+    $('enum').textContent = e.data.seconds || 60;
+    fitStage(); layPic();
+    window.parent.postMessage({hexcast: 'giveaway-card', height: card.offsetHeight}, location.origin);
+  });
+  function send(change){
+    PIC = Object.assign({}, PIC, change); layPic();
+    window.parent.postMessage({hexcast: 'giveaway-pic', change: change}, location.origin);
+  }
+  function lim(v, a, b){ return Math.max(a, Math.min(b, Math.round(v))); }
+  $('edbox').addEventListener('pointerdown', function(e){
+    e.preventDefault();
+    var r = $('edbox').getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    drag = {x: e.clientX, y: e.clientY, pic: PIC, cx: cx, cy: cy, d: e.target.tagName === 'I' ? Math.hypot(e.clientX - cx, e.clientY - cy) : 0,
+            unit: $('pic').getBoundingClientRect().width / 100};
+    $('edbox').setPointerCapture(e.pointerId);
+  });
+  $('edbox').addEventListener('pointermove', function(e){
+    if(!drag) return;
+    if(drag.d){ send({zoom: lim(drag.pic.zoom * Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) / drag.d, 10, 400)}); return; }
+    var x = lim(drag.pic.x + (e.clientX - drag.x) / drag.unit, -150, 150), y = lim(drag.pic.y + (e.clientY - drag.y) / drag.unit, -150, 150);
+    send({x: Math.abs(x) < 3 ? 0 : x, y: Math.abs(y) < 3 ? 0 : y});       // the middle holds on a little
+  });
+  ['pointerup', 'pointercancel'].forEach(function(n){ $('edbox').addEventListener(n, function(){ drag = null; }); });
+  window.addEventListener('wheel', function(e){
+    e.preventDefault();
+    if(PIC && PRIZE && PRIZE.image && !drag) send({zoom: lim(PIC.zoom * (e.deltaY < 0 ? 1.06 : 1 / 1.06), 10, 400)});
+  }, {passive: false});
+  if(document.fonts) document.fonts.addEventListener('loadingdone', function(){ fitStage(); layPic(); });
+  window.parent.postMessage({hexcast: 'giveaway-edit-ready'}, location.origin);
+}
+
 applyLook({});
-connect();
+if(EDIT) editor(); else connect();
 </script>
 </body></html>

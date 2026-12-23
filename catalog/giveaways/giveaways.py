@@ -42,6 +42,7 @@ STATIC_DIR = BASE_DIR / "static"
 CONFIG_PATH = paths.CONFIG_DIR / "giveaways.json"
 IMAGE_DIR = paths.MEDIA_DIR / "giveaways"           # prize pictures, served by the core at /media/giveaways/
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".apng"}
+IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif", "image/apng": ".apng"}
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -95,7 +96,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "history": [],
 }
 PRIZE_DEFAULTS: dict[str, Any] = {"id": "", "name": "", "description": "", "rules": "", "image": "", "quantity": 1,
-                                  "codes": []}
+                                  "codes": [], "pic": {}, "cut": None}
+# How the picture sits in its square on the card: cover (fills the square, edges cropped) or contain (all of it), then
+# zoom (%) and x / y (% of the square, from its middle). `size`: the square's side on the 1920x1080 card. Without the
+# frame there is no tile behind the picture, and what is bigger than the square is not cropped.
+PIC_DEFAULTS: dict[str, Any] = {"fit": "cover", "zoom": 100, "x": 0, "y": 0, "size": 300, "frame": True}
+PIC_NUMBERS = {"zoom": (10, 400), "x": (-150, 150), "y": (-150, 150), "size": (120, 500)}
+MAX_SPOTS = 60
 NUMBERS = {"countdown": (3, 60), "hold": (0, 600), "announce_delay": (0, 60), "quantity": (0, 9999),
            "follow_seconds": (0, 10 * 365 * 86400), "scale": (40, 200), "enter_seconds": (10, 600), "enter_posts": (0, 5)}
 DRAW_FROM = ("entries", "chat")
@@ -139,7 +146,13 @@ def clean_prize(raw: Any, base: dict | None = None) -> dict:
     if "rules" in raw:                              # who may enter, in the streamer's words ("lower 48 US only")
         p["rules"] = " ".join(_text(raw["rules"], 300).split())
     if "image" in raw:
-        p["image"] = _image_url(raw["image"])
+        image = _image_url(raw["image"])
+        if image != p["image"]:
+            p["cut"] = None                         # how the old picture was cut out says nothing about this one
+        p["image"] = image
+    p["pic"] = clean_pic(raw.get("pic"), p["pic"])
+    if "cut" in raw:
+        p["cut"] = clean_cut(raw["cut"])
     if "quantity" in raw:
         p["quantity"] = _num(raw["quantity"], "quantity")
     if "codes" in raw:
@@ -155,6 +168,47 @@ def clean_prize(raw: Any, base: dict | None = None) -> dict:
     if not PRIZE_ID.match(str(p.get("id") or "")):
         p["id"] = secrets.token_hex(4)
     return {k: p[k] for k in PRIZE_DEFAULTS}
+
+
+def clean_pic(raw: Any, base: dict | None = None) -> dict:
+    """How the picture sits on the card (PIC_DEFAULTS); what is left out stays as in `base`."""
+    pic = {**PIC_DEFAULTS, **(base or {})}
+    if raw is None:
+        return pic
+    if not isinstance(raw, dict):
+        raise Problem("pic is an object: fit, zoom, x, y, size, frame")
+    if "fit" in raw:
+        if raw["fit"] not in ("cover", "contain"):
+            raise Problem("pic.fit is cover or contain")
+        pic["fit"] = raw["fit"]
+    for key, (lo, hi) in PIC_NUMBERS.items():
+        if key in raw:
+            try:
+                n = round(float(raw[key]))
+            except (TypeError, ValueError, OverflowError):
+                raise Problem(f"pic.{key} is a number") from None
+            if not lo <= n <= hi:
+                raise Problem(f"pic.{key} is {lo} to {hi}")
+            pic[key] = n
+    if "frame" in raw:
+        pic["frame"] = bool(raw["frame"])
+    return pic
+
+
+def clean_cut(raw: Any) -> dict | None:
+    """How the tab cut the background out of the picture (the picture itself is the finished PNG), so that it can be
+    changed later from the original: {src, tolerance, shadows, everywhere, spots: [[x, y], ...]}; None: not cut out."""
+    if not raw:
+        return None
+    try:
+        src = _image_url(raw["src"])
+        tolerance = max(0, min(100, round(float(raw.get("tolerance", 20)))))
+        spots = [[max(0.0, min(1.0, round(float(x), 4))), max(0.0, min(1.0, round(float(y), 4)))]
+                 for x, y in (raw.get("spots") or [])[:MAX_SPOTS]]
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+        raise Problem("cut is an object: src, tolerance, shadows, everywhere, spots") from None
+    return {"src": src, "tolerance": tolerance, "shadows": raw.get("shadows") is not False,
+            "everywhere": bool(raw.get("everywhere")), "spots": spots} if src else None
 
 
 def _image_url(value: Any) -> str:
@@ -292,8 +346,8 @@ def find_prize(prize_id: str) -> dict:
 def public_prize(p: dict) -> dict:
     """A prize as the overlay and bots see it: never its codes."""
     return {"id": p.get("id", ""), "name": p.get("name", ""), "description": p.get("description", ""),
-            "rules": p.get("rules", ""), "image": p.get("image", ""), "quantity": p.get("quantity", 0),
-            "codes": len(p.get("codes") or [])}
+            "rules": p.get("rules", ""), "image": p.get("image", ""), "pic": clean_pic(p.get("pic")),
+            "quantity": p.get("quantity", 0), "codes": len(p.get("codes") or [])}
 
 
 # --------------------------------------------------------------------------
@@ -389,6 +443,16 @@ def overlay_view(show: dict) -> dict:
     if show.get("state") in ("drawing", "revealed", "entries"):
         out["elapsed"] = round(time.time() - show["started"], 3)
     return out
+
+
+def public_show(show: dict) -> dict:
+    """The show as the tab and bots see it: the winner only once the overlay has shown them. While the names roll,
+    neither the winner nor the names (everyone but the winner) are in it, so nobody can give it away early."""
+    view = overlay_view(show)
+    if view.get("state") == "drawing":
+        view.pop("winner", None)
+        view.pop("names", None)
+    return view
 
 
 async def play(clip: str) -> None:
@@ -905,7 +969,7 @@ def connection_problem() -> str:
 
 def status() -> dict:
     hist = [{k: v for k, v in h.items() if k != "code"} | {"has_code": bool(h.get("code"))} for h in CONFIG["history"][:25]]
-    show = overlay_view(SHOW)
+    show = public_show(SHOW)
     if SHOW.get("entry"):                           # the winners-list row of the winner on screen: the tab shows their code
         show["entry"] = SHOW["entry"]
     return {"show": show, "prizes": [public_prize(p) for p in CONFIG["prizes"]], "entries": entries_view(),
@@ -1026,6 +1090,16 @@ class Hub:
 HUB = Hub()
 
 
+async def refresh_shown() -> None:
+    """A prize's picture was changed while it is on the overlay: it changes there too (the draw goes on as it was)."""
+    shown = SHOW.get("prize") or {}
+    now = next((p for p in CONFIG["prizes"] if p["id"] == shown.get("id")), None)
+    if now is None or (now["image"], now["pic"]) == (shown.get("image"), shown.get("pic")):
+        return
+    shown.update(image=now["image"], pic=dict(now["pic"]))
+    await HUB.overlays()
+
+
 async def scene_changed(scene: str) -> None:
     """OBS switched scene (the OBS Link plugin says so): the overlay moves to that scene's place."""
     global LIVE_SCENE
@@ -1114,6 +1188,7 @@ async def api_set_config(request: Request):
     except Problem as exc:
         return _bad(exc)
     await HUB.look()
+    await refresh_shown()
     await HUB.status()
     return {"ok": True, "config": CONFIG}
 
@@ -1126,7 +1201,7 @@ async def api_scenes():
 
 @router.post("/api/prizes")
 async def api_add_prize(request: Request):
-    """A new prize: {name, description?, image?, quantity?, codes?}."""
+    """A new prize: {name, description?, rules?, image?, pic?, quantity?, codes?}."""
     global CONFIG
     try:
         body = await _body(request)
@@ -1151,6 +1226,7 @@ async def api_update_prize(prize_id: str, request: Request):
         CONFIG = save_config({**CONFIG, "prizes": [p if x["id"] == prize_id else x for x in CONFIG["prizes"]]})
     except Problem as exc:
         return _bad(exc)
+    await refresh_shown()
     await HUB.status()
     return {"ok": True, "prize": find_prize(prize_id)}
 
@@ -1203,14 +1279,14 @@ async def api_hide():
 async def api_draw(request: Request):
     """{"prize": id, "channel"?: login, "eligible"?: {everyone, followers, follow_seconds, subs}} - draw a winner from
     who is in chat now (the settings' groups unless `eligible` says otherwise for this draw) and start the show.
-    The winner comes back at once; the overlay reveals them after the countdown."""
+    The answer does not say who won: the `winner` event and the status do, once the overlay shows them."""
     try:
         body = await _body(request)
         async with LOCK:
             d = await draw(str(body.get("prize") or ""), body.get("channel"), body.get("eligible"))
     except Problem as exc:
         return _bad(exc)
-    return {"ok": True, "draw": overlay_view(d)}
+    return {"ok": True, "draw": public_show(d)}
 
 
 @router.post("/api/reroll")
@@ -1230,7 +1306,7 @@ async def api_reroll(request: Request):
             d = await draw(entry["prize_id"], entry.get("channel"), body.get("eligible"), reroll_of=entry["id"])
     except Problem as exc:
         return _bad(exc)
-    return {"ok": True, "draw": overlay_view(d)}
+    return {"ok": True, "draw": public_show(d)}
 
 
 @router.post("/api/open")
@@ -1324,7 +1400,7 @@ async def api_test(request: Request):
                             bool(body.get("entries")))
     except Problem as exc:
         return _bad(exc)
-    return {"ok": True, "draw": overlay_view(d)}
+    return {"ok": True, "draw": public_show(d)}
 
 
 @router.get("/api/pool")
@@ -1383,6 +1459,45 @@ async def api_upload_image(file: UploadFile = File(...)):
     stem = _SAFE_NAME.sub("_", Path(file.filename or "prize").stem).strip("._-") or "prize"
     name = stem[:60] + ext
     IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+    (IMAGE_DIR / name).write_bytes(content)
+    return {"ok": True, "name": name, "url": f"/media/giveaways/{name}", "images": _list_images()}
+
+
+def _free_name(stem: str, ext: str) -> str:
+    stem = _SAFE_NAME.sub("_", stem).strip("._-")[:60] or "prize"
+    name = stem + ext
+    while (IMAGE_DIR / name).exists():
+        name = f"{stem}-{secrets.token_hex(2)}{ext}"
+    return name
+
+
+@router.post("/api/images/fetch")
+async def api_fetch_image(request: Request):
+    """{"url": "https://..."} - copy a linked picture into the library. (The tab cannot read the pixels of a picture
+    on another site, so one whose background is to be cut out has to be here.)"""
+    try:
+        url = _image_url((await _body(request)).get("url"))
+        if not re.match(r"^https?://", url):
+            raise Problem("url is an http(s) address")
+        content = b""
+        try:
+            async with httpx.AsyncClient(follow_redirects=True, timeout=20) as cl:
+                async with cl.stream("GET", url, headers={"User-Agent": "Mozilla/5.0 (Hexcast)", "Accept": ",".join(IMAGE_TYPES)}) as r:
+                    if r.status_code >= 400:
+                        raise Problem(f"that site answered {r.status_code} - save the picture and upload it instead")
+                    ext = IMAGE_TYPES.get(r.headers.get("content-type", "").split(";")[0].strip().lower())
+                    if not ext:
+                        raise Problem("that link is not a png, jpg, gif or webp picture - save the picture and upload it instead")
+                    async for part in r.aiter_bytes():
+                        content += part
+                        if len(content) > MAX_IMAGE_BYTES:
+                            raise Problem("file too big (max 25 MB)")
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise Problem(f"could not get the picture ({type(exc).__name__}) - save it and upload it instead") from None
+    except Problem as exc:
+        return _bad(exc)
+    IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+    name = _free_name(Path(httpx.URL(url).path).stem, ext)
     (IMAGE_DIR / name).write_bytes(content)
     return {"ok": True, "name": name, "url": f"/media/giveaways/{name}", "images": _list_images()}
 

@@ -36,6 +36,24 @@ channels as the Twitch plugin) comes with it, so it works with or without the Tw
   ship. They show on the overlay card as small print and go in the chat messages as `{rules}`. Hexcast cannot
   check them. If a winner does not meet them, **Reroll**.
 
+## The picture: transparent background, scale, place
+
+Picking a picture opens **Edit the picture** (later: click the picture, or **Edit picture** under it).
+
+1. **Make the background transparent** (ticked by itself for a picture on white) takes away the plain colour that
+   touches the picture's edges, so a white label on the product stays. **Tolerance**: raise it when some is left,
+   lower it when it eats into the product. **Its soft shadow too** takes the shadow under the product. Untick it for
+   a white or silver product that loses parts. An area it did not reach (the gap in a cable loop): click it in the picture.
+   **Everywhere in the picture** also takes the same colour inside the product. It works best with a plain
+   background, any colour, white, grey and black included.
+2. **On the card**: drag the picture, pull a corner or scroll to scale it, or use the sliders. **Room on the card**
+   is how much of the card the picture gets. **Frame behind the picture** is the coloured tile. Without it only the
+   picture itself shows, and it may be bigger than its square.
+3. **Use it**, then **Save giveaway settings**. A prize that is on the overlay changes there at once.
+
+The cut-out is saved as a new PNG in the picture library and the original stays, so you can change the cut later. A
+picture from a link is copied into the library when you cut it out. An animated picture becomes a still one.
+
 ## Who can win
 
 **Who is in the draw**:
@@ -159,15 +177,27 @@ POST /giveaways/api/cancel | /hide
 POST /giveaways/api/show                {"prize": id}
 POST /giveaways/api/test                {"prize"?: id, "where": "stream" | "preview", "entries"?: true}
 GET  /giveaways/api/pool                in_chat, pool (after the exclusions), subs
-POST /giveaways/api/prizes              add: {name, description?, rules?, image?, quantity?, codes?}
+POST /giveaways/api/prizes              add: {name, description?, rules?, image?, pic?, quantity?, codes?}
 POST /giveaways/api/prizes/{id}         change only the fields you send;  /prizes/{id}/delete
 GET  /giveaways/api/config | POST       every setting and the prizes (with codes)
-GET  /giveaways/api/images | POST       the picture library (POST a file);  /images/delete {"name"}
+GET  /giveaways/api/images | POST       the picture library (POST a file);  /images/delete {"name"};
+                                        /images/fetch {"url"} copies a linked picture into it
 POST /giveaways/api/history/clear
 ```
 
-`eligible` on a draw (or on open) is for that one only. The settings stay as they are. A draw answers with the
-winner at once; the overlay reveals them after the countdown. A bot that wants to congratulate the winner itself
+`pic` is how a prize's picture sits on the card, and only the keys you send change: `{"fit": "cover" | "contain",
+"zoom": 10-400, "x": -150-150, "y": -150-150, "size": 120-500, "frame": true | false}` (`x` and `y` in % of the
+picture's square, from its middle). Cutting a background out is done in the tab; a bot can send a picture that is
+transparent already.
+
+On the socket a bot does not have to ask: `{"type": "status", "status": {...}}` (the same as `/api/status`) arrives
+when it connects and again whenever something changes: the prize shown, entries opening, each batch of new entries,
+the close, the draw, the reveal, the overlay clearing. While the names roll (`show.state` is `drawing`) nothing a
+bot gets says who won: `show.winner` appears once the overlay shows them (`revealed`), together with the `winner`
+event, so a bot cannot give it away early.
+
+`eligible` on a draw (or on open) is for that one only. The settings stay as they are. A draw answers
+as soon as it starts, without the winner. A bot that wants to congratulate the winner itself
 listens on the socket for `{"type": "event", "event": "winner", "winner": {id, login, name}, "prize": {...},
 "channel": ...}`, which arrives at the reveal (and can turn **Congratulate the winner in chat** off).
 
