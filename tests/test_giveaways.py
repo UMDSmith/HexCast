@@ -748,6 +748,83 @@ def test_a_bot_enters_people_and_reads_the_entries(world, tw, monkeypatch):
         c.post("/giveaways/api/cancel")
 
 
+def test_who_can_win_is_said_in_words(tw):
+    who = tw.gw.who_can_win
+    e = {"everyone": False, "followers": True, "follow_seconds": 7 * DAY, "subs": False}
+    assert who(e) == "followers of 7+ days" and who({**e, "follow_seconds": DAY}) == "followers of 1+ days"
+    assert who({**e, "follow_seconds": 0, "subs": True}) == "followers or subscribers"
+    assert who({**e, "followers": False, "subs": True}) == "subscribers" and who(everyone()) == ""
+
+
+def test_entries_say_who_can_win_and_how_many_of_them_can(world, tw, monkeypatch):
+    gw = tw.gw
+    monkeypatch.setattr(gw, "CHECK_PAUSE", 0)
+    tw.follows.update({"u-alice": NOW - 30 * DAY, "u-bob": NOW - 3600})
+    tw.subs["u-carol"] = "1000"
+    p = prize(gw)
+    rule = {"everyone": False, "followers": True, "follow_seconds": 7 * DAY, "subs": True}
+    with TestClient(world.app) as c:
+        none = {"everyone": False, "followers": False, "subs": False}
+        assert "tick who can win" in c.post("/giveaways/api/open", json={"prize": p["id"], "eligible": none}).json()["error"]
+        show = c.post("/giveaways/api/open", json={"prize": p["id"], "eligible": rule}).json()["show"]
+        assert (show["who"], show["qualified"]) == ("followers of 7+ days or subscribers", 0)
+        wait_for(lambda: tw.sent)
+        assert tw.sent[0][0].endswith("60 seconds left. Only followers of 7+ days or subscribers can win.")
+        for login in ("alice", "bob", "carol", "eve"):                        # bob: an hour; eve: does not follow
+            chat(c, gw, login, "!enter")
+        wait_for(lambda: tw.follow_checks == 3 and gw.SHOW.get("qualified") == 2)
+        e = c.get("/giveaways/api/entries").json()
+        assert (e["count"], e["qualified"], e["who"]) == (4, 2, show["who"])
+        r = gw.ROUND
+        gw.CONFIG["enter_message"] = "{word}: {who} only"                     # said where the message wants it
+        assert gw.how_to_enter(r, 5) == "!enter: followers of 7+ days or subscribers only"
+        gw.CONFIG["enter_message"] = "x" * 500
+        assert len(gw.how_to_enter(r, 5)) == 500 and gw.how_to_enter(r, 5).endswith("can win.")
+        gw.CONFIG["enter_message"] = ""
+        assert gw.how_to_enter(r, 5) == ""
+        c.post("/giveaways/api/close")
+        wait_for(lambda: gw.CONFIG["history"])
+        assert gw.CONFIG["history"][0]["winner"]["login"] in {"alice", "carol"}
+        gw.CONFIG["show_qualified"] = False                                   # not asked for: nobody is looked up
+        wait_for(lambda: gw.ROUND is None)
+        before = tw.follow_checks
+        show = c.post("/giveaways/api/open", json={"prize": p["id"], "eligible": rule}).json()["show"]
+        chat(c, gw, "bob", "!enter")
+        time.sleep(0.5)
+        assert show["qualified"] is None and show["who"] and tw.follow_checks == before
+        c.post("/giveaways/api/cancel")
+
+
+def test_an_overlay_from_before_an_update_is_noticed(world, tw):
+    gw = tw.gw
+    with TestClient(world.app) as c:
+        assert gw.VERSION and f"PAGE_VERSION = '{gw.VERSION}'" in c.get("/giveaways/overlay").text
+        old = lambda: c.get("/giveaways/api/status").json()["old_overlays"]
+        with c.websocket_connect(f"/giveaways/ws/overlay?v={gw.VERSION}") as new, \
+                c.websocket_connect("/giveaways/ws/overlay?preview=1") as pv:
+            assert new.receive_json()["version"] == gw.VERSION and pv.receive_json() and old() == 0
+            with c.websocket_connect("/giveaways/ws/overlay") as ws:            # a page from 1.3 or older
+                ws.receive_json()
+                assert old() == 1
+            wait_for(lambda: old() == 0)
+
+
+def test_a_refusal_by_twitch_only_loses_the_number(world, tw, monkeypatch):
+    gw = tw.gw
+    p = prize(gw)
+
+    async def refused(user_id, channel=""):
+        raise gw.tc.TwitchError("no")
+
+    monkeypatch.setattr(gw.tc, "followed_at", refused)
+    with TestClient(world.app) as c:
+        c.post("/giveaways/api/open", json={"prize": p["id"], "eligible": {"everyone": False, "followers": True}})
+        chat(c, gw, "bob", "!enter")
+        wait_for(lambda: gw.SHOW.get("qualified", 0) is None)
+        assert c.get("/giveaways/api/entries").json()["count"] == 1 and gw.SHOW["state"] == "entries"
+        c.post("/giveaways/api/cancel")
+
+
 def test_a_test_with_entries_plays_them_first_and_in_the_preview_only(world, tw, monkeypatch):
     gw = tw.gw
     monkeypatch.setattr(gw, "TEST_ENTRY_SECONDS", 1)
@@ -802,6 +879,9 @@ def test_the_overlay_shows_the_word_the_time_and_who_is_in():
                    foot: els['foot'].textContent, num: String(els['enum'].textContent), rules: els['rules'].innerHTML };
       sb.play(Object.assign({}, show, { count: 3 }), false);
       out.three = els['foot'].textContent;
+      out.nowho = els['who'].textContent;
+      sb.play(Object.assign({}, show, { count: 3, who: 'followers of 7+ days', qualified: 2 }), false);
+      out.who = [els['who'].textContent, els['foot'].textContent];
       sb.play(Object.assign({}, show, { count: 3, closed: true }), false);
       frame(1000);
       out.closed = { cls: els['card'].className, a: els['call-a'].textContent, num: String(els['enum'].textContent), foot: els['foot'].textContent };
@@ -814,6 +894,7 @@ def test_the_overlay_shows_the_word_the_time_and_who_is_in():
     r = json.loads(out.stdout)
     assert r["open"] == {"cls": "on entries", "word": "!enter", "a": "Type", "foot": "Be the first to enter!", "num": "45",
                          "rules": "<b>Rules</b>Lower 48 &lt;US&gt; only"}
-    assert r["three"] == "3 entered"
+    assert r["three"] == "3 entered" and r["nowho"] == ""
+    assert r["who"] == ["Only followers of 7+ days can win", "3 entered - 2 can win"]
     assert r["closed"] == {"cls": "on entries closed", "a": "Entries are closed", "num": "0", "foot": "3 entered"}
     assert r["norules"] == ""

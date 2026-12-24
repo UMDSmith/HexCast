@@ -1,7 +1,7 @@
 {
   "id": "giveaways",
   "name": "Giveaways",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Prizes with a picture, a description and rules, drawn from those who type !enter in chat while entries are open (or everyone in your Twitch chat) - followers (for at least a set time) and/or subscribers among them if you like - with a countdown and a name jumble on an OBS overlay before the winner shows, a chat message for them, rerolls and a winners list.",
   "icon": "🎁",
   "color": "#ff5fa2",

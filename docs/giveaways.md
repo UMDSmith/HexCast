@@ -66,16 +66,19 @@ picture from a link is copied into the library when you cut it out. An animated 
 **Open entries** (in a prize's card, or in the **On stream** box with the prize picked):
 
 1. The overlay shows the prize with "Type **!enter** in chat to enter", a countdown ring for **Entries stay open**
-   (60 seconds by default) and how many are in.
+   (60 seconds by default) and how many are in. When not everyone can win (see [Groups](#groups)) it says who can,
+   "Only followers of 7+ days can win", and how many of those who entered do: "12 entered - 8 can win".
 2. Hexcast says how to enter in chat **Say how to enter in chat** times (3 by default), spread out: as entries
-   open, then on to a last call about 10 seconds before they close (60 seconds: at 0, 25 and 50).
+   open, then on to a last call about 10 seconds before they close (60 seconds: at 0, 25 and 50). When not everyone
+   can win, the message ends with "Only followers of 7+ days can win." (or says it where you put `{who}`).
 3. Everyone who types the word as the first word of a line is in, once, however often they type it (any case:
    `!Enter` counts). You, Hexcast's own accounts, the names in **Never win** and past winners (when they cannot win
    again) are not counted.
 4. When the time is up the card says "Entries are closed". Entries still count for **After (seconds)** under The
    draw (your stream delay), so what viewers typed while their stream still showed time left counts. Then Hexcast
    posts **When entries close** (if you left one) and the draw starts by itself, from those who entered only.
-   The follower and subscriber groups still apply to them.
+   The follower and subscriber groups still apply to them: someone who does not qualify can type the word and is
+   counted as entered, but cannot win.
 5. Nobody entered (or nobody who entered can win): no winner, the prize stays on the overlay ("Up for grabs"), and
    the tab says why.
 
@@ -83,7 +86,7 @@ Every copy of a prize gets its own round: for the next copy, open entries again,
 **Close entries now** (the same button while entries are open) closes them early; the draw still waits the stream
 delay. **Cancel** stops them: nobody wins.
 
-The chat messages fill in `{prize}`, `{word}`, `{left}` (the time left, "25 seconds"), `{rules}` and `{channel}`,
+The chat messages fill in `{prize}`, `{word}`, `{left}` (the time left, "25 seconds"), `{rules}`, `{who}` (who can win) and `{channel}`,
 and `{entries}` (how many are in) in the closing message. Leave **When entries close** empty to say nothing then.
 Hexcast needs `user:write:chat` to post them. Who typed the word is seen without it.
 
@@ -94,6 +97,10 @@ Tick the groups that may win. Any ticked group counts:
 - **Everyone in chat**
 - **Followers**, optionally only those who followed at least N minutes / hours / days ago
 - **Subscribers**
+
+A round keeps the groups that were saved when it opened. The "can win" number is checked as people enter, one follower
+lookup each, so it can trail the entered number by a few seconds; past 500 lookups in a round it is no longer shown.
+Untick **While entries are open, show how many...** to leave it out. The draw always checks for itself.
 
 With **Everyone in chat right now**, "in chat" is Twitch's own list of who is connected to your chat: lurkers
 too, but not people watching with chat closed or logged out, and it can be a minute or two behind. **Who can win right now?** shows how many are
@@ -158,6 +165,10 @@ POST /giveaways/api/config  {"scene": "Gaming", "reset": true}
 GET  /giveaways/api/scenes
 ```
 
+After an update of Giveaways, the overlay in OBS loads itself again (from 1.4 on). If the tab says OBS is still
+showing an older version, open the source in OBS and press **Refresh cache of current page** once: an old page does
+not know newer settings, such as a prize picture's size and place.
+
 A source opened with `?scene=Gaming` always shows that scene's place.
 
 ## For bots
@@ -170,7 +181,8 @@ GET  /giveaways/api/status              show.state (idle | showing | entries | d
 POST /giveaways/api/open                {"prize": id, "channel"?, "seconds"?: 10-600, "eligible"?} - open entries
 POST /giveaways/api/close               close them now (the draw follows, after the stream delay)
 POST /giveaways/api/enter               {"login", "name"?, "id"?} - put someone in, as if they typed the word
-GET  /giveaways/api/entries             open, prize, word, left (seconds), count, latest (names), closed, taking
+GET  /giveaways/api/entries             open, prize, word, left (seconds), count, latest (names), closed, taking,
+                                        who ("" = everyone), qualified (how many can win; null = not checked)
 POST /giveaways/api/draw                {"prize": id, "channel"?, "eligible"?: {everyone, followers, follow_seconds, subs}}
 POST /giveaways/api/reroll              {"entry"?: id}
 POST /giveaways/api/cancel | /hide
@@ -205,7 +217,7 @@ Entries work for any bot. `/api/open` opens them whatever **Who is in the draw**
 tab's button), and `/api/draw` still draws from everyone in chat. A bot that reads chat itself, or uses its own
 command, can put people in with `/api/enter`: the answer says `entered: false` and `why` for someone already in
 or who never wins. Without an `id`, Hexcast looks the user up when the groups need one (followers, subscribers).
-Events: `entries_open` {prize, word, seconds, channel}, `entries_closed` {entries}, and `entries_failed` {error}
+Events: `entries_open` {prize, word, seconds, channel, who}, `entries_closed` {entries}, and `entries_failed` {error}
 when nobody could win.
 
 Socket commands: `status`, `config`, `set_config`, `add_prize`, `update_prize`, `delete_prize`, `show`, `hide`,

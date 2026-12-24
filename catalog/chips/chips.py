@@ -193,6 +193,10 @@ CONFIG = load_config()
 #               (or /clear?all=1) takes it off.
 #   hidden      kept, with its number and spot, but not drawn.
 #   color       its own colour, or None to take palette[slot].
+#   font, size  its own font and text size (stage px), or None for the shared ones in the settings.
+#   align       "left", "center" or "right": where the text sits in a chip wider than it (None = left).
+#   width       the least the chip is wide, in stage px (it still grows for a longer text), or
+#               None = as wide as its text. font, size, align and width are remembered by name (LOOKS).
 #   x, y        its spot in percent of the stage, or None = stacked at the landing spot.
 #   anchor      which point of the chip sits on x, y: "top-left" (what it always was), "center",
 #               "bottom-right", ... (ANCHORS). A chip held by its centre stays centred when its
@@ -218,6 +222,8 @@ STAGE_W, STAGE_H = 1920, 1080
 
 CHIPS: list[dict] = []
 PLACES: dict[str, list] = {}            # id -> [x, y, anchor], where a chip was put
+_LOOK_KEYS = ("font", "size", "align", "width")
+LOOKS: dict[str, dict] = {}             # id -> the _LOOK_KEYS set for that chip; kept when it goes, like its spot
 # A place per OBS scene (with the OBS Link plugin): in a scene a chip can sit somewhere else, or not be shown.
 # scene name -> {chip id -> [x, y, anchor] | "hidden"}. A chip with nothing here is where it is in every scene.
 SCENE_PLACES: dict[str, dict] = {}
@@ -278,6 +284,36 @@ def _settle(c: dict) -> dict:
         c["x"], c["y"], c["anchor"] = x, y, c["anchor"] or a
     c["anchor"] = c["anchor"] or "top-left"
     return c
+
+
+def _look(raw: dict) -> dict:
+    """The _LOOK_KEYS out of a request; None where it is empty or makes no sense."""
+    size, width = _num(raw.get("size")), _num(raw.get("width"))
+    align = str(raw.get("align") or "").strip().lower()
+    align = _ANCHOR_WORDS.get(align, align)
+    return {
+        "font": " ".join(re.sub(r"[\"\\\\;{}<>]", "", str(raw.get("font") or "")).split())[:60] or None,
+        "size": None if size is None or size <= 0 else int(max(8, min(300, size))),
+        "align": align if align in ("left", "center", "right") else None,
+        "width": None if width is None or width <= 0 else int(max(1, min(STAGE_W, width))),
+    }
+
+
+def _dress(c: dict, raw: dict) -> None:
+    """What `raw` says about the chip's look is remembered under its name; what it leaves out
+    comes from there, so a bot that sends the chip again doesn't undo what the panel set."""
+    look = dict(LOOKS.get(c["id"], {}))
+    for k in _LOOK_KEYS:
+        if k in raw:
+            look[k] = c[k]
+        c[k] = look.get(k)
+    look = {k: v for k, v in look.items() if v is not None}
+    if look != LOOKS.get(c["id"], {}):
+        LOOKS.pop(c["id"], None)
+        if look:
+            LOOKS[c["id"]] = look                 # newest last
+            while len(LOOKS) > MAX_PLACES:
+                LOOKS.pop(next(iter(LOOKS)))
 
 
 def _now() -> float:
@@ -344,6 +380,7 @@ def _norm_chip(raw: Any, now: float) -> dict | None:
         "permanent": _flag(raw.get("permanent")),
         "hidden": _flag(raw.get("hidden")),
         "color": str(raw.get("color") or "").strip()[:32] or None,
+        **_look(raw),
         "x": _pct(x) if placed else None,
         "y": _pct(y) if placed else None,
         # x and y alone mean the top-left corner, as they always did
@@ -426,6 +463,7 @@ def replace_chips(raws: list) -> list[dict]:
             c = _merged(old, c, raw)
         if _over(c, now):
             continue
+        _dress(c, raw)
         out.pop(c["id"], None)                    # the same id twice: the last one wins
         out[c["id"]] = c
     stay = [c for c in prev.values() if c["permanent"] and c["id"] not in out]
@@ -465,6 +503,12 @@ def load_state() -> None:
             x, y = _num(v[0]), _num(v[1])
             if _key(k) and x is not None and y is not None:
                 PLACES[_key(k)] = [_pct(x), _pct(y), (_anchor(v[2]) if len(v) == 3 else None) or "top-left"]
+    LOOKS.clear()
+    looks = raw.get("looks")
+    for k, v in (looks.items() if isinstance(looks, dict) else []):
+        look = {n: x for n, x in _look(v).items() if x is not None} if isinstance(v, dict) else {}
+        if _key(k) and look:
+            LOOKS[_key(k)] = look
     SCENE_PLACES.clear()
     scenes = raw.get("scenes")
     for name, own in (scenes.items() if isinstance(scenes, dict) else []):
@@ -501,6 +545,8 @@ def load_state() -> None:
 def save_state() -> None:
     tmp = STATE_PATH.with_suffix(".json.tmp")
     state: dict = {"chips": live(), "places": PLACES}
+    if LOOKS:
+        state["looks"] = LOOKS
     if SCENE_PLACES:
         state["scenes"] = SCENE_PLACES
     tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
@@ -710,7 +756,8 @@ async def api_set(request: Request):
             seconds (from now) or ends_at (Unix seconds) for a countdown;
             elapsed (seconds already gone, 0 = from now) or started_at for a timer counting up;
             value, goal, prefix, suffix, decimals for a number;
-            permanent, hidden.
+            permanent, hidden;
+            font, size, align (left, center, right), width for this chip's own look (empty = the shared one).
     What you leave out of a change is kept."""
     return await _set(await _params(request))
 
@@ -754,11 +801,12 @@ async def _set(p: dict):
             CHIPS.remove(old)
             await _changed()
         return {**_listing(), "chip": None}
+    if old is None and len(CHIPS) >= MAX_CHIPS:
+        return _err("too_many_chips", detail=f"at most {MAX_CHIPS} chips at once")
+    _dress(c, p)
     if old is not None:
         CHIPS[CHIPS.index(old)] = c
     else:
-        if len(CHIPS) >= MAX_CHIPS:
-            return _err("too_many_chips", detail=f"at most {MAX_CHIPS} chips at once")
         c["slot"] = _free_slot({x["slot"] for x in CHIPS})
         CHIPS.append(_settle(c))
     await _changed()

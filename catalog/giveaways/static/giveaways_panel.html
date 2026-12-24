@@ -157,7 +157,8 @@
         </div>
         <label class="f" style="margin-top:12px">How to enter (chat message)<input data-k="enter_message" maxlength="500"></label>
         <label class="f" style="margin-top:12px">When entries close (chat message - empty: say nothing)<input data-k="enter_closed" maxlength="500"></label>
-        <p class="hint" style="margin:10px 0 16px"><code>{prize}</code> <code>{word}</code> <code>{left}</code> (the time left: "25 seconds") <code>{rules}</code> (the prize's rules) <code>{channel}</code>, and <code>{entries}</code> (how many are in) when they close, are filled in. Said more than once, the message is spread out: as entries open, then on to a last call about 10 seconds before they close. Entries still count for <b>After (seconds)</b> under The draw once the time is up - your stream delay - so what viewers typed while they saw time left counts.</p>
+        <p class="hint" style="margin:10px 0 16px"><code>{prize}</code> <code>{word}</code> <code>{left}</code> (the time left: "25 seconds") <code>{rules}</code> (the prize's rules) <code>{who}</code> (who can win) <code>{channel}</code>, and <code>{entries}</code> (how many are in) when they close, are filled in. Said more than once, the message is spread out: as entries open, then on to a last call about 10 seconds before they close. Entries still count for <b>After (seconds)</b> under The draw once the time is up - your stream delay - so what viewers typed while they saw time left counts.</p>
+        <p class="hint" style="margin:-6px 0 16px">When not everyone can win (the groups below), the overlay and the chat message say so by themselves: "Only followers of 7+ days can win." It goes at the end of the message, or where you put <code>{who}</code>.</p>
       </div>
       <p class="hint" id="chat-hint">The winner comes from Twitch's list of who is connected to your chat right now - lurkers too, but not people watching with chat closed, and it can lag a minute or two.</p>
       <p class="hint">Every viewer who qualifies has the same chance. Tick the groups that may win (any of them counts):</p>
@@ -170,6 +171,7 @@
         <div class="grp" data-g="subs"><label class="sw"><input type="checkbox" data-k="eligible.subs"> <b>Subscribers</b></label>
           <span class="muted" style="font-size:13px">(Twitch shows them only to your channel's own account)</span></div>
       </div>
+      <label class="sw" id="qualified-row" style="margin-top:12px"><input type="checkbox" data-k="show_qualified"> While entries are open, show how many of those who entered can win (on the overlay and here)</label>
       <div class="grid" style="margin-top:16px">
         <label class="f">From the chat of<select data-k="channel" id="channel"></select></label>
       </div>
@@ -370,6 +372,7 @@ function paintMode(){
   $('chat-hint').hidden = byEntries();
   $('everyone-label').textContent = byEntries() ? 'Everyone who enters' : 'Everyone in chat';
   if(!STATUS) $('draw').textContent = byEntries() ? 'Open entries' : 'Draw a winner';
+  paintGroups();
   paintNow();
 }
 function readField(el){
@@ -385,6 +388,7 @@ function readField(el){
 function paintGroups(){
   var all = DRAFT.eligible.everyone;
   document.querySelectorAll('.grp[data-g]').forEach(function(g){ g.classList.toggle('off', all); });
+  $('qualified-row').hidden = all || !byEntries();
 }
 function fillChannels(){
   var sel = $('channel'), chans = (STATUS && STATUS.channels) || [], cur = DRAFT.channel || 'primary';
@@ -480,6 +484,7 @@ function paintNow(){
   else if(st === 'entries'){
     var en = STATUS.entries || {}, eleft = sh.seconds - (sh.elapsed || 0) - (Date.now() - SHOW_AT) / 1000;
     html = (sh.test ? 'Test entries' : 'Entries open') + ' for <b>' + prize + '</b> - type <code>' + esc(sh.word) + '</code>: <b>' + (sh.count || 0) + '</b> entered'
+         + (sh.qualified != null ? ', <b>' + sh.qualified + '</b> can win' : '') + (sh.who ? ' (only ' + esc(sh.who) + ')' : '')
          + (sh.closed ? '. Closed - the draw starts in a moment.' : ' - closes in ' + clock(eleft) + '.')
          + (!sh.test && en.latest && en.latest.length ? '<div class="muted" style="font-size:13px;margin-top:4px">Latest: ' + en.latest.map(esc).join(', ') + '</div>' : '');
   }
@@ -495,6 +500,7 @@ function paintNow(){
          + (code ? '<div class="code">their code: <code>' + esc(code) + '</code><button class="sec" data-copy="' + esc(code) + '">Copy</button></div>' : '');
   }
   else html = 'Nothing on the overlay.';
+  if(STATUS.old_overlays) html += '<div style="color:var(--warn);margin-top:6px;font-size:13px">OBS is still showing an older version of this overlay, so prize pictures can look different there. In OBS, open the Giveaways source and press "Refresh cache of current page".</div>';
   if(STATUS.problem) html += '<div style="color:var(--warn);margin-top:6px;font-size:13px">' + esc(STATUS.problem) + '</div>';
   $('now').innerHTML = html;
   var open = st === 'entries' && !sh.test;
@@ -623,7 +629,7 @@ function edFill(){
 function edSend(){
   if(!ED || !FRAME_READY) return;
   var p = Object.assign({}, DRAFT.prizes[ED.i], {codes: 0, pic: ED.pic, image: ED.on ? ED.url || ED.image : ED.src});
-  $('ed-frame').contentWindow.postMessage({hexcast: 'giveaway-edit', prize: p, look: DRAFT.look, word: DRAFT.enter_word, seconds: DRAFT.enter_seconds}, location.origin);
+  $('ed-frame').contentWindow.postMessage({hexcast: 'giveaway-edit', prize: p, look: DRAFT.look, word: DRAFT.enter_word, who: STATUS && STATUS.who, seconds: DRAFT.enter_seconds}, location.origin);
 }
 function remote(u){ return /^https?:/.test(u) && u.indexOf(location.origin + '/') !== 0; }
 function edLoad(){
@@ -783,11 +789,11 @@ document.addEventListener('click', function(e){
 function act(path, body, ok){
   return api('POST', path, body).then(function(){ if(ok) toast(ok); }).catch(function(e){ toast(e.message); });
 }
-var ENTRY_KEYS = ['draw_from', 'enter_word', 'enter_seconds', 'enter_posts', 'enter_message', 'enter_closed', 'announce_delay'];
+var ENTRY_KEYS = ['draw_from', 'enter_word', 'enter_seconds', 'enter_posts', 'enter_message', 'enter_closed', 'announce_delay', 'eligible', 'show_qualified'];
 function drawNow(id){
   if(!id){ toast('Add a prize and save first'); return; }
   if(byEntries()){
-    if(ENTRY_KEYS.some(function(k){ return JSON.stringify(SAVED[k]) !== JSON.stringify(DRAFT[k]); })){ toast('Save first - entries use the saved word, time and messages'); return; }
+    if(ENTRY_KEYS.some(function(k){ return JSON.stringify(SAVED[k]) !== JSON.stringify(DRAFT[k]); })){ toast('Save first - entries use the saved settings'); return; }
     $('draw').disabled = true;
     api('POST', '/giveaways/api/open', {prize: id}).then(function(d){
       toast('Entries open - type ' + d.show.word + ' (' + d.show.seconds + 's)');

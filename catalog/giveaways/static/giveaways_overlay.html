@@ -94,6 +94,9 @@
         align-items:center;justify-content:center;background:rgba(0,0,0,.45);
         box-shadow:inset 0 0 0 2px rgba(255,255,255,.08),inset 0 10px 30px rgba(0,0,0,.6)}
   #call .lbl{font-size:19px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-a75)}
+  /* who can win, when that is not everyone */
+  #who{font-size:21px;font-weight:700;line-height:1.25;color:#ffd166;margin-top:5px}
+  #who:empty{display:none}
   #word{font-family:var(--title-font),sans-serif;font-size:52px;line-height:1.15;max-width:100%;overflow-wrap:anywhere;
         background:linear-gradient(90deg,var(--accent),#ffd166,var(--accent2));-webkit-background-clip:text;background-clip:text;
         color:transparent;filter:drop-shadow(0 0 12px var(--accent-a35));animation:beat 1.3s ease-in-out infinite}
@@ -140,7 +143,7 @@
         <div id="desc"></div>
         <div id="rules"></div>
         <div id="enterrow">
-          <div id="call"><span class="lbl" id="call-a">Type</span><span id="word"></span><span class="lbl" id="call-b">in chat to enter</span></div>
+          <div id="call"><span class="lbl" id="call-a">Type</span><span id="word"></span><span class="lbl" id="call-b">in chat to enter</span><span id="who"></span></div>
           <div class="ring" id="ering"><svg viewBox="0 0 112 112">
             <circle class="track" cx="56" cy="56" r="50"/><circle class="arc" id="earc" cx="56" cy="56" r="50"/></svg>
             <div class="num" id="enum"></div></div>
@@ -308,7 +311,8 @@ function paintEntries(show){
   $('word').textContent = show.word || '!enter';
   $('call-a').textContent = closed ? 'Entries are closed' : 'Type';
   $('call-b').textContent = closed ? 'the winner is drawn next' : 'in chat to enter';
-  $('foot').textContent = (show.test ? 'A test - ' : '') + (n ? n + ' entered' : closed ? 'Nobody entered' : 'Be the first to enter!');
+  $('who').textContent = show.who ? 'Only ' + show.who + ' can win' : '';
+  $('foot').textContent = (show.test ? 'A test - ' : '') + (n ? n + ' entered' + (show.qualified != null ? ' - ' + show.qualified + ' can win' : '') : closed ? 'Nobody entered' : 'Be the first to enter!');
 }
 
 function runEntries(show){
@@ -389,13 +393,28 @@ function burst(now){
   if(bits.length) requestAnimationFrame(burst); else { lastBurst = 0; cx.clearRect(0, 0, 1920, 1080); }
 }
 
+/* OBS keeps this page open through an update of Giveaways. The socket comes back to the new one, which says its
+   version: a page from before then loads itself again, or it would draw things its own old way (a prize picture
+   without its size and place). Once per version, should a page keep coming back old. */
+var PAGE_VERSION = '__GIVEAWAYS_VERSION__';
+function outdated(v){
+  if(!v || v === PAGE_VERSION) return false;
+  try{
+    if(sessionStorage.getItem('giveaways-reloaded-for') === v) return false;
+    sessionStorage.setItem('giveaways-reloaded-for', v);
+  }catch(e){ return false; }
+  location.reload();
+  return true;
+}
+
 /* ---- the socket ---- */
 function connect(){
-  var ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/giveaways/ws/overlay' + (PREVIEW ? '?preview=1' : '')
+  var ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/giveaways/ws/overlay?v=' + encodeURIComponent(PAGE_VERSION) + (PREVIEW ? '&preview=1' : '')
     // ?scene=Name shows that OBS scene's place, whatever is live in OBS (the place per scene needs the OBS Link plugin)
-    + (/[?&]scene=/.test(location.search) ? (PREVIEW ? '&' : '?') + 'scene=' + encodeURIComponent(new URLSearchParams(location.search).get('scene')) : ''));
+    + (/[?&]scene=/.test(location.search) ? '&scene=' + encodeURIComponent(new URLSearchParams(location.search).get('scene')) : ''));
   ws.onmessage = function(e){
     var m; try{ m = JSON.parse(e.data); }catch(err){ return; }
+    if(outdated(m.version)) return;
     if(m.look) applyLook(PARENT_LOOK || m.look);
     if(m.type === 'show' && m.show){
       if(!m.preview_only) GLOBAL = m.show;
@@ -420,7 +439,7 @@ function editor(){
     applyLook(Object.assign({}, e.data.look, {position: 'center', scale: 100, hidden: false}));
     PRIZE = e.data.prize;
     fillPrize(PRIZE);
-    paintEntries({word: e.data.word, count: 0});
+    paintEntries({word: e.data.word, who: e.data.who, count: 0});
     $('enum').textContent = e.data.seconds || 60;
     fitStage(); layPic();
     window.parent.postMessage({hexcast: 'giveaway-card', height: card.offsetHeight}, location.origin);

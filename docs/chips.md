@@ -96,6 +96,15 @@ and violet; change, add or remove colors as you like (up to 12).
 The label is drawn in the chip's color, and so is the border. The time and the
 number have their own color (white to start with).
 
+### A font, size and alignment of its own
+
+Press **Edit** on a chip to give it its own **Font** (any Google Font), **Text
+size**, **Chip width** and **Align text**. Left blank, the font and size are the
+shared ones under **Text**. A chip is normally exactly as wide as its text, so
+alignment shows once you give it a width; the width is a minimum, and a longer
+text still makes the chip grow. All four are remembered by the chip's name, like
+its spot, so a chip a bot sends again comes back looking the same.
+
 ## A place per OBS scene
 
 With the [OBS Link](obs_link.md) plugin connected, a row of scene tabs appears above the preview under **Place the chips**. Pick a scene and drag a chip (or use the **Send it to** buttons): that spot is for that scene only. A chip you do not place there sits where it is in every scene. **Hide this chip in this scene** keeps it off screen in that scene, and **Same as all scenes** drops the scene's own spot.
@@ -155,6 +164,9 @@ can only fetch URLs.
 | `permanent` | Optional. `1` / `true`: the chip stays until it is removed by name. See [Permanent chips](#permanent-chips). |
 | `hidden` | Optional. `1` / `true`: the chip is kept but not shown. `0` shows it again. |
 | `color` | Optional, for example `#22d3ee`. Without it the chip takes the next default color. |
+| `font`, `size` | Optional, for this chip only: a Google Font name, and the text size in px (8 to 300). |
+| `width` | Optional. The chip is at least this wide, in px of 1920x1080. |
+| `align` | Optional: `left`, `center` or `right`, where the text sits in a chip wider than it. `font`, `size`, `width` and `align` are remembered by the chip's name; send one empty to drop it. |
 | `x`, `y` | Optional spot in percent of the screen (the chip's top-left corner; `0, 0` is the top left of the screen). Without them the chip goes to its remembered spot, or to the stack. |
 | `anchor` | Optional, with `x` and `y`: which point of the chip sits on that spot. One of `top-left` (the default), `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`. `x=50, y=50, anchor=center` is dead center whatever the chip says. Every chip in a list reads back with its `anchor`. |
 | `id` | Optional name to know the chip by. Give one when the label changes while the chip is up (`BOSS 80%`, `BOSS 60%`), so it stays the same chip in the same spot. |
@@ -192,7 +204,8 @@ list leaves out (its number, its goal) is kept.
             "started_at": null, "value": null, "goal": null,
             "prefix": "", "suffix": "", "decimals": 0,
             "permanent": false, "hidden": false,
-            "color": "#22d3ee", "x": 80.0, "y": 5.0, "slot": 0}]}
+            "color": "#22d3ee", "font": null, "size": null,
+            "align": null, "width": null, "x": 80.0, "y": 5.0, "slot": 0}]}
 ```
 
 `now` is the Hexcast server's clock. The overlay counts down against it rather
@@ -239,7 +252,7 @@ GET /chips/api/add?id=tips&label=TIPS&by=5.50&goal=500&prefix=$&decimals=2&perma
 Everything on the panel applies live, with no Save button:
 
 - **Default colors:** the list a chip with no color picks from.
-- **Text:** any Google Font, size, weight, letter spacing, UPPERCASE, the
+- **Text** (for chips with no font or size of their own): any Google Font, size, weight, letter spacing, UPPERCASE, the
   color of the time and the number, outline and shadow.
 - **Chip:** no background, solid or glass; background color and opacity;
   border width (in the chip's color); corner radius; padding; the gap between

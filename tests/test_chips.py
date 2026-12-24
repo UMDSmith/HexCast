@@ -51,7 +51,9 @@ def test_the_list_replaces_and_reads_back(c, clock):
     raid, brb, xp = r["chips"]
     assert raid == {"id": "raid", "label": "RAID", "ends_at": clock["now"] + 252, "started_at": None,
                     "value": None, "goal": None, "prefix": "", "suffix": "", "decimals": 0,
-                    "permanent": False, "hidden": False, "color": "#22d3ee", "x": None, "y": None, "anchor": "top-left", "slot": 0}
+                    "permanent": False, "hidden": False, "color": "#22d3ee",
+                    "font": None, "size": None, "align": None, "width": None,
+                    "x": None, "y": None, "anchor": "top-left", "slot": 0}
     assert brb["ends_at"] is None and brb["color"] is None and brb["slot"] == 1
     assert xp["ends_at"] == clock["now"] + 30
     assert c.get("/chips/api/chips").json()["chips"] == r["chips"]
@@ -310,6 +312,25 @@ def test_the_overlay_hears_about_changes(c, clock):
         assert ws.receive_json()["type"] == "config" and ws.receive_json()["type"] == "chips"
         c.get("/chips/api/clear")
         assert ws.receive_json()["chips"] == []
+
+
+def test_a_chip_has_its_own_look(c, clock, mod):
+    def look(chip):
+        return tuple(chip[k] for k in ("font", "size", "align", "width"))
+    r = c.get("/chips/api/set?label=RAID&font=Bebas Neue&size=60&align=Centre&width=400").json()["chip"]
+    assert look(r) == ("Bebas Neue", 60, "center", 400)
+    assert look(c.get("/chips/api/add?label=RAID").json()["chip"]) == look(r)             # a change leaves it alone
+    r2 = c.put("/chips/api/chips", json=["BRB", "RAID"]).json()["chips"]                  # so does a bot's new list
+    assert look(r2[0]) == (None,) * 4 and look(r2[1]) == look(r)
+    c.get("/chips/api/remove?label=RAID")
+    mod.load_state()
+    assert look(c.get("/chips/api/set?label=raid").json()["chip"]) == look(r)             # remembered by name
+    r = c.post("/chips/api/set", json={"label": "RAID", "font": "", "size": None}).json()["chip"]
+    assert look(r) == (None, None, "center", 400)                                         # empty = the shared one
+    r = c.post("/chips/api/set", json={"label": "X", "font": 'A";}<b', "size": 9999, "align": "up", "width": 9999}).json()["chip"]
+    assert look(r) == ("Ab", 300, None, 1920)
+    c.post("/chips/api/set", json={"label": "X", "size": "", "font": "", "width": 0})
+    assert "x" not in mod.LOOKS
 
 
 def test_the_pages_are_served(c):

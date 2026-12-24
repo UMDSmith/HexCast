@@ -46,6 +46,17 @@ IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
+def _version() -> str:
+    try:
+        return str(json.loads((STATIC_DIR.parent / "plugin.json").read_text(encoding="utf-8")).get("version", ""))
+    except (OSError, ValueError):
+        return ""
+
+
+# OBS keeps a page open for days, through updates of this plugin. The overlay says which version it is (?v=) and
+# loads itself again when this one is another; one from before it could (1.3 and older) is pointed out in the tab.
+VERSION = _version()
+
 # --------------------------------------------------------------------------
 # config
 # --------------------------------------------------------------------------
@@ -82,6 +93,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "enter_message": "Giveaway: {prize}! Type {word} in chat to enter - {left} left. {rules}",
     "enter_closed": "Entries are closed: {entries} entered. Good luck!",
     "eligible": {"everyone": True, "followers": False, "follow_seconds": 0, "subs": False},
+    "show_qualified": True,         # while entries are open and not everyone can win: check who enters, show how many can
     "exclude": BOTS,                # never win (the broadcaster and Hexcast's own accounts never do either)
     "exclude_winners": True,        # someone already in the winners list cannot win again (until it is cleared)
     "countdown": 10,                # seconds of names jumbling before the winner shows
@@ -289,7 +301,7 @@ def clean_config(raw: Any, keep_history: list | None = None) -> dict:
     for key in ("countdown", "hold", "announce_delay", "enter_seconds", "enter_posts"):
         if key in raw:
             cfg[key] = _num(raw[key], key)
-    for key in ("exclude_winners", "announce"):
+    for key in ("exclude_winners", "announce", "show_qualified"):
         if key in raw:
             cfg[key] = bool(raw[key])
     for key in ("message", "enter_message", "enter_closed"):
@@ -391,12 +403,37 @@ def _groups(eligible: dict, entered: bool = False) -> str:
     return " or ".join(parts)
 
 
+def who_can_win(eligible: dict) -> str:
+    """The groups said to viewers: "followers of 7+ days or subscribers"; '' when everyone can win."""
+    if eligible["everyone"]:
+        return ""
+    parts = []
+    if eligible["followers"]:
+        secs = eligible["follow_seconds"]
+        n, _, unit = _span(secs).partition(" ")
+        parts.append(f"followers of {n}+ {unit if unit.endswith('s') else unit + 's'}" if secs else "followers")
+    if eligible["subs"]:
+        parts.append("subscribers")
+    return " or ".join(parts)
+
+
 def _span(seconds: int) -> str:
     for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
         if seconds >= size and seconds % size == 0:
             n = seconds // size
             return f"{n} {unit}{'s' if n != 1 else ''}"
     return f"{seconds} seconds"
+
+
+def _some_group(eligible: dict) -> None:
+    if not (eligible["everyone"] or eligible["followers"] or eligible["subs"]):
+        raise Problem("tick who can win: everyone in chat, followers or subscribers")
+
+
+async def _follows(user: dict, eligible: dict, channel: str, now: float) -> bool:
+    """Do they follow the channel, for long enough?"""
+    since = await tc.followed_at(user["id"], channel)
+    return since is not None and now - since >= eligible["follow_seconds"]
 
 
 async def pick(candidates: list[dict], eligible: dict, channel: str) -> dict | None:
@@ -407,8 +444,7 @@ async def pick(candidates: list[dict], eligible: dict, channel: str) -> dict | N
     secrets.SystemRandom().shuffle(order)
     if eligible["everyone"]:
         return order[0] if order else None
-    if not (eligible["followers"] or eligible["subs"]):
-        raise Problem("tick who can win: everyone in chat, followers or subscribers")
+    _some_group(eligible)
     subs = await tc.subscribers([u["id"] for u in order], channel) if eligible["subs"] and order else {}
     checks = 0
     now = time.time()
@@ -420,8 +456,7 @@ async def pick(candidates: list[dict], eligible: dict, channel: str) -> dict | N
                 raise Problem(f"none of the first {MAX_FOLLOW_CHECKS} names drawn follows long enough - "
                               f"try again, or loosen who can win")
             checks += 1
-            since = await tc.followed_at(u["id"], channel)
-            if since is not None and now - since >= eligible["follow_seconds"]:
+            if await _follows(u, eligible, channel, now):
                 return u
     return None
 
@@ -650,7 +685,9 @@ async def test_draw(prize_id: str = "", where: str = "stream", entries: bool = F
     if entries:
         e = {"state": "entries", "id": secrets.token_hex(6), "test": True, "prize": prize, "word": CONFIG["enter_word"],
              "seconds": TEST_ENTRY_SECONDS, "started": time.time(), "count": 0, "closed": False,
-             "channel": d["channel"], "groups": "a test"}
+             "channel": d["channel"], "groups": "a test", "who": who_can_win(CONFIG["eligible"])}
+        if e["who"] and CONFIG["show_qualified"]:
+            e["qualified"] = 0
         if where == "preview":
             await _stop_preview()
             PREVIEW_TASK = asyncio.create_task(_test_round(e, d, True))
@@ -702,7 +739,10 @@ async def _test_round(e: dict, d: dict, preview_only: bool) -> None:
             return
         for _ in range(int(e["seconds"] * 2)):
             await asyncio.sleep(0.5)
-            e["count"] += rng.choice((0, 1, 1, 2, 3))
+            more = rng.choice((0, 1, 1, 2, 3))
+            e["count"] += more
+            if "qualified" in e:
+                e["qualified"] += rng.randint(0, more)
             if not await push(e):
                 return
         e["closed"] = True
@@ -793,6 +833,58 @@ def _values(r: dict, **more: Any) -> dict:
             **more}
 
 
+def how_to_enter(r: dict, left: int) -> str:
+    """The how-to-enter line. When not everyone can win it always says who can: where the message has {who}, else
+    at its end (cut to fit, so the rule is never what falls off)."""
+    who, message = who_can_win(r["eligible"]), CONFIG["enter_message"]
+    text = " ".join(fill(message, _values(r, left=_seconds(left), who=who or "everyone")).split())
+    if not text or not who or "{who}" in message.lower():
+        return text
+    note = f" Only {who} can win."
+    return text[:tc.CHAT_LIMIT - len(note)].rstrip() + note
+
+
+CHECK_PAUSE = 0.1                   # seconds between follower lookups: Twitch's limit is shared with everything else
+
+
+async def _check_entrants(r: dict) -> None:
+    """While entries are open: how many of those who entered can win, kept in SHOW["qualified"]. Only for showing -
+    the draw checks for itself. More than MAX_FOLLOW_CHECKS lookups, or a refusal by Twitch: no number is shown."""
+    elig, done, can, checks = r["eligible"], set(), 0, 0
+
+    def tell(n: int | None) -> None:
+        r["qualified"] = n
+        if SHOW.get("id") == r["id"]:
+            SHOW["qualified"] = n
+        _nudge()
+
+    try:
+        while True:
+            new = [u for login, u in list(r["entrants"].items()) if login not in done][:100]
+            if not new:
+                await asyncio.sleep(0.3)
+                continue
+            subs = await tc.subscribers([u["id"] for u in new], r["channel"]) if elig["subs"] else {}
+            for u in new:
+                done.add(u["login"])
+                ok = u["id"] in subs
+                if not ok and elig["followers"]:
+                    if checks >= MAX_FOLLOW_CHECKS:
+                        tell(None)
+                        return
+                    checks += 1
+                    ok = await _follows(u, elig, r["channel"], time.time())
+                    await asyncio.sleep(CHECK_PAUSE)
+                if ok:
+                    can += 1
+                    tell(can)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:                        # (only the number is lost)
+        tc.note(f"giveaways: could not check who can win: {exc}")
+        tell(None)
+
+
 def _seconds(n: int) -> str:
     return f"{n} second{'' if n == 1 else 's'}"
 
@@ -815,18 +907,22 @@ async def open_entries(prize_id: str, channel: Any = "", seconds: Any = None, el
         raise Problem(str(exc)) from None
     secs = CONFIG["enter_seconds"] if seconds in (None, "") else _num(seconds, "enter_seconds")
     elig = clean_eligible({**CONFIG["eligible"], **(eligible if isinstance(eligible, dict) else {})})
+    _some_group(elig)
     await tc.ensure_started()                       # chat is read from now on
     await _stop_task()
     now, word = time.time(), CONFIG["enter_word"]
     ROUND = {"id": secrets.token_hex(6), "prize_id": prize["id"], "prize": public_prize(prize), "channel": login,
              "word": word, "key": word.lower(), "eligible": elig, "seconds": secs, "started": now, "entrants": {},
-             "skip": excluded(login), "taking": True, "close": asyncio.Event()}
+             "skip": excluded(login), "taking": True, "close": asyncio.Event(),
+             "qualified": 0 if CONFIG["show_qualified"] and not elig["everyone"] else None}
     SHOW = {"state": "entries", "id": ROUND["id"], "test": False, "prize": ROUND["prize"], "word": word, "seconds": secs,
-            "started": now, "count": 0, "closed": False, "channel": login, "groups": _groups(elig, True)}
+            "started": now, "count": 0, "closed": False, "channel": login, "groups": _groups(elig, True),
+            "who": who_can_win(elig), "qualified": ROUND["qualified"]}
     TASK = asyncio.create_task(_round_sequence(ROUND))
     await HUB.overlays()
     await HUB.status()
-    await HUB.event({"event": "entries_open", "prize": ROUND["prize"], "word": word, "seconds": secs, "channel": login})
+    await HUB.event({"event": "entries_open", "prize": ROUND["prize"], "word": word, "seconds": secs, "channel": login,
+                     "who": who_can_win(elig)})
     tc.note(f"giveaways: entries open for {prize['name']} (#{login}, {word}, {secs} s)")
     return SHOW
 
@@ -891,6 +987,7 @@ async def _until(r: dict, when: float) -> bool:
 
 async def _round_sequence(r: dict) -> None:
     global ROUND, SHOW
+    checker = asyncio.create_task(_check_entrants(r)) if r["qualified"] is not None else None
     try:
         await _round(r)
     except asyncio.CancelledError:
@@ -901,6 +998,8 @@ async def _round_sequence(r: dict) -> None:
             SHOW = {"state": "idle"}
             await HUB.overlays()
     finally:
+        if checker is not None:
+            checker.cancel()
         if ROUND is r:
             ROUND = None
             await HUB.status()
@@ -911,7 +1010,7 @@ async def _round(r: dict) -> None:
     for at in post_times(r["seconds"], CONFIG["enter_posts"]):
         if await _until(r, r["started"] + at):
             break
-        _say_soon(fill(CONFIG["enter_message"], _values(r, left=_seconds(max(1, round(r["seconds"] - at))))), r["channel"])
+        _say_soon(how_to_enter(r, max(1, round(r["seconds"] - at))), r["channel"])
     else:
         await _until(r, r["started"] + r["seconds"])
     r["closed_at"] = time.time()
@@ -945,7 +1044,8 @@ def entries_view() -> dict | None:
     names = [u["name"] for u in r["entrants"].values()]
     return {"prize": r["prize"], "word": r["word"], "channel": r["channel"], "seconds": r["seconds"],
             "left": max(0.0, round(r["started"] + r["seconds"] - time.time(), 1)), "closed": "closed_at" in r,
-            "taking": r["taking"], "count": len(names), "latest": names[-8:][::-1]}
+            "taking": r["taking"], "count": len(names), "latest": names[-8:][::-1],
+            "who": who_can_win(r["eligible"]), "qualified": r["qualified"]}
 
 
 # --------------------------------------------------------------------------
@@ -973,8 +1073,8 @@ def status() -> dict:
     if SHOW.get("entry"):                           # the winners-list row of the winner on screen: the tab shows their code
         show["entry"] = SHOW["entry"]
     return {"show": show, "prizes": [public_prize(p) for p in CONFIG["prizes"]], "entries": entries_view(),
-            "eligible": CONFIG["eligible"], "channel": draw_channel(), "problem": connection_problem(),
-            "history": hist, "overlays": len(HUB.overlay), "channels": [r["login"] for r in tc.configured_channels()]}
+            "eligible": CONFIG["eligible"], "who": who_can_win(CONFIG["eligible"]), "channel": draw_channel(), "problem": connection_problem(),
+            "history": hist, "overlays": len(HUB.overlay), "old_overlays": len(HUB.old), "channels": [r["login"] for r in tc.configured_channels()]}
 
 
 # A place per OBS scene (with the OBS Link plugin): in a scene the card can sit somewhere else, be another size,
@@ -1047,6 +1147,7 @@ class Hub:
     def __init__(self) -> None:
         self.overlay: dict[WebSocket, bool] = {}     # overlay socket -> is it the tab's preview?
         self.panels: set[WebSocket] = set()
+        self.old: set[WebSocket] = set()             # overlays running a page of another version
         self.fixed: dict[WebSocket, str] = {}        # overlays opened with ?scene=: they do not follow OBS
 
     def look_of(self, ws: WebSocket) -> dict:
@@ -1134,7 +1235,8 @@ async def _body(request: Request) -> dict:
 
 
 def _page(name: str) -> HTMLResponse:
-    return HTMLResponse((STATIC_DIR / name).read_text(encoding="utf-8"), headers=_NOCACHE)
+    return HTMLResponse((STATIC_DIR / name).read_text(encoding="utf-8").replace("__GIVEAWAYS_VERSION__", VERSION),
+                        headers=_NOCACHE)
 
 
 @router.get("", response_class=HTMLResponse)
@@ -1566,10 +1668,14 @@ async def ws_overlay(ws: WebSocket, preview: str = ""):
     """The overlay's socket (?preview=1: the tab's preview, which also gets the tab's preview-only tests)."""
     await ws.accept()
     HUB.overlay[ws] = preview in ("1", "true", "yes")
+    if VERSION and not HUB.overlay[ws] and ws.query_params.get("v") != VERSION:
+        HUB.old.add(ws)
+        await HUB.status()
     if "scene" in ws.query_params:                   # ?scene=Name: that scene's place, whatever is live in OBS
         HUB.fixed[ws] = ws.query_params["scene"]
     try:
-        await ws.send_text(json.dumps({"type": "show", "show": overlay_view(SHOW), "look": HUB.look_of(ws)}))
+        await ws.send_text(json.dumps({"type": "show", "show": overlay_view(SHOW), "look": HUB.look_of(ws),
+                                       "version": VERSION}))
         while True:
             await ws.receive_text()
     except (WebSocketDisconnect, Exception):
@@ -1577,6 +1683,9 @@ async def ws_overlay(ws: WebSocket, preview: str = ""):
     finally:
         HUB.overlay.pop(ws, None)
         HUB.fixed.pop(ws, None)
+        if ws in HUB.old:
+            HUB.old.discard(ws)
+            await HUB.status()
 
 
 @router.websocket("/ws")

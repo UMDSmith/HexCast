@@ -194,6 +194,16 @@ function render(){
     if(el.className !== cls) el.className = cls;
     var col = colorOf(c);
     if(el._col !== col){ el._col = col; el.style.setProperty('--c', col); }
+    // its own font, size, width and alignment; empty = the shared settings
+    var look = [c.font, c.size, c.width, c.align].join('|');
+    if(el._look !== look){
+      el._look = look;
+      if(c.font) loadFont(c.font);
+      el.style.fontFamily = c.font ? '"' + c.font + '", var(--font), "Segoe UI", system-ui, sans-serif' : '';
+      el.style.fontSize = c.size ? c.size + 'px' : '';
+      el.style.minWidth = c.width ? c.width + 'px' : '';
+      el.style.justifyContent = c.align === 'center' ? 'center' : c.align === 'right' ? 'flex-end' : '';
+    }
     if(el._l.textContent !== c.label) el._l.textContent = c.label;
     var fill = (full * 100).toFixed(1) + '%';
     if(el._fill !== fill){ el._fill = fill; el.style.setProperty('--fill', fill); }

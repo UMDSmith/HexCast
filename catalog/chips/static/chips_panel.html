@@ -146,6 +146,16 @@
         </select></label>
       </div>
       <div class="row">
+        <label class="f" style="flex:1 1 200px">Font<input type="text" id="add-font" maxlength="60" list="font-names"></label>
+        <datalist id="font-names"><option value="Anton"><option value="Bangers"><option value="Bebas Neue"><option value="Black Ops One"><option value="Cinzel"><option value="Creepster"><option value="Fredoka"><option value="Inter"><option value="Luckiest Guy"><option value="Montserrat"><option value="Orbitron"><option value="Oswald"><option value="Permanent Marker"><option value="Poppins"><option value="Press Start 2P"><option value="Roboto"><option value="Russo One"><option value="Teko"><option value="VT323"></datalist>
+        <label class="f" style="flex:0 0 130px">Text size (px)<input type="number" id="add-size" min="8" max="300" step="1"></label>
+        <label class="f" style="flex:0 0 150px" title="The chip is at least this wide, and still grows for a longer text">Chip width (px)<input type="number" id="add-width" min="0" max="1920" step="1" placeholder="fits the text"></label>
+        <label class="f" style="flex:0 0 130px">Align text<select id="add-align">
+          <option value="">Left</option><option value="center">Center</option><option value="right">Right</option>
+        </select></label>
+      </div>
+      <p class="hint" style="margin:7px 0 0">For this chip only, and remembered by its name. A blank font or size uses the shared one under <b>Text</b>. Alignment shows once the chip is wider than its text, so give it a width.</p>
+      <div class="row">
         <label class="f sw" title="Stays through restarts, a bot's new list and Remove the others, until you remove it"><input type="checkbox" id="add-perm"> Permanent</label>
         <label class="f" style="flex:0 0 80px">Color<input type="color" id="add-color" value="#22d3ee"></label>
         <label class="f sw"><input type="checkbox" id="add-usecolor"> use this color</label>
@@ -199,7 +209,7 @@
 
   <div class="card">
     <h2>Text</h2>
-    <p class="hint">The label is drawn in the chip's color; the time and the number have their own color.</p>
+    <p class="hint">For every chip that has no font or size of its own (set those with <b>Edit</b>). The label is drawn in the chip's color; the time and the number have their own color.</p>
     <div class="grid" id="g-text"></div>
   </div>
 
@@ -341,6 +351,7 @@ function loadConfig(cfg){
   renderPal();
   reflectVisible(cfg.visible);
   renderList(true);
+  showKind();
 }
 function collectConfig(){
   // only what this page edits: the landing spot is saved by dragging its marker in the preview
@@ -357,7 +368,7 @@ function applySoon(){
 }
 async function applyNow(){
   clearTimeout(_applyT);
-  try{ var d = await api('/chips/api/config', collectConfig()); CFG = d.config; renderList(true); }
+  try{ var d = await api('/chips/api/config', collectConfig()); CFG = d.config; renderList(true); showKind(); }
   catch(e){ toast('Save failed: ' + e.message); }
 }
 function reflectVisible(on){
@@ -443,6 +454,8 @@ function renderList(force){
 // ---- the add / edit form ---------------------------------------------------
 var EDITING = null;      // {id, kind, value}: the chip the form is changing, as it was when Edit was pressed
 function showKind(){
+  $('add-font').placeholder = 'shared' + (CFG ? ': ' + CFG.font_family : '');
+  $('add-size').placeholder = 'shared' + (CFG ? ': ' + CFG.font_size : '');
   var kind = $('add-kind').value;
   ['down', 'up', 'num'].forEach(function(k){
     Array.prototype.forEach.call(document.querySelectorAll('#form .k-' + k), function(el){ el.hidden = k !== kind; });
@@ -453,7 +466,8 @@ function showKind(){
 }
 function resetForm(){
   EDITING = null;
-  ['add-label', 'add-min', 'add-gone', 'add-value', 'add-goal', 'add-prefix', 'add-suffix'].forEach(function(id){ $(id).value = ''; });
+  ['add-label', 'add-min', 'add-gone', 'add-value', 'add-goal', 'add-prefix', 'add-suffix',
+   'add-font', 'add-size', 'add-width', 'add-align'].forEach(function(id){ $(id).value = ''; });
   $('add-decimals').value = '0';
   $('add-kind').value = 'label';
   $('add-perm').checked = false;
@@ -473,6 +487,10 @@ function editChip(c){
   $('add-prefix').value = c.prefix || '';
   $('add-suffix').value = c.suffix || '';
   $('add-decimals').value = String(Math.min(2, c.decimals || 0));
+  $('add-font').value = c.font || '';
+  $('add-size').value = c.size || '';
+  $('add-width').value = c.width || '';
+  $('add-align').value = c.align === 'left' ? '' : c.align || '';
   $('add-perm').checked = !!c.permanent;
   $('add-usecolor').checked = !!c.color;
   if(c.color && /^#[0-9a-f]{3,6}$/i.test(c.color)) $('add-color').value = hex6(c.color);
@@ -488,6 +506,11 @@ function formBody(){
   var same = e && e.kind === kind;
   var b = {label: label, permanent: $('add-perm').checked};
   if(e) b.id = e.id;
+  // a new chip with these left blank keeps the look remembered under its name
+  [['font', 'add-font'], ['size', 'add-size'], ['width', 'add-width'], ['align', 'add-align']].forEach(function(f){
+    var v = $(f[1]).value.trim();
+    if(e || v) b[f[0]] = v;
+  });
   if(kind === 'label'){
     if(!label) return 'Type a label first';
     b.ends_at = null;                                        // stops either kind of timer
@@ -582,6 +605,10 @@ function renderApi(){
     '#   permanent   1 = stays until removed by name: through restarts, a new list and /clear',
     '#   hidden      1 = off screen, but kept with its number and its spot (0 brings it back)',
     '#   color       optional; without it the chip takes the next default color',
+    '#   font, size  optional, for this chip only: a Google font name, the text size in px',
+    '#   width       optional: at least this wide, in px of 1920x1080',
+    '#   align       left, center or right: where the text sits in a chip wider than it',
+    '#               (these four are remembered by the chip\'s name; empty = back to the shared look)',
     '#   x, y        optional spot, in percent of the screen (the chip\'s top-left corner, or the',
     '#               point named in "anchor": center, top-right, bottom, ...); without them the',
     '#               chip goes where it was last put on this page',
