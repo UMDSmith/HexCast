@@ -899,11 +899,18 @@
     } else parts.push(src + ' not connected');
     if (pv) parts.push('preview ' + pv.fps + ' fps');
     var a = S.sel && live && obs.avatars && obs.avatars[S.sel];
-    if (a && a.visible) parts.push(S.sel + ' ' + a.ms + ' ms' + (a.mb ? ' \u00b7 ' + fmtMb(a.mb) : ''));
+    // procedural avatars are drawn by their own pages: the ones that cannot keep up are named, whichever is selected
+    var procs = live ? all.filter(function (n) { return obs.avatars[n].visible && obs.avatars[n].drawn != null; }) : [];
+    var slow = procs.filter(function (n) { var p = obs.avatars[n]; return p.drawn < Math.min(p.wanted, obs.fps || p.wanted) * 0.7 || (p.drawn < 15 && p.wanted >= 20); });
+    if (slow.length) parts.push('\u26a0 slow: ' + slow.map(function (n) { return n + ' ' + obs.avatars[n].drawn + ' fps'; }).join(', '));
+    if (procs.length && obs.browser === 'firefox') parts.push('this overlay is open in Firefox, which draws procedural avatars many times slower than OBS or Chrome');
+    if (a && a.visible && a.drawn != null) parts.push(S.sel + ' ' + a.drawn + ' fps' + (a.draw_ms != null ? ', ' + a.draw_ms + ' ms a frame' : '') + (a.mb ? ' \u00b7 ' + fmtMb(a.mb) : ''));
+    else if (a && a.visible) parts.push(S.sel + ' ' + a.ms + ' ms' + (a.mb ? ' \u00b7 ' + fmtMb(a.mb) : ''));
     else if (a && a.parked) parts.push(S.sel + ' not loaded (hidden)');
     else if (a && a.loaded) parts.push(S.sel + ' hidden, loaded' + (a.mb ? ' \u00b7 ' + fmtMb(a.mb) : ''));
     $('stats').textContent = parts.join('  \u00b7  ');
     $('stats').title = 'Frame time is the CPU work per frame (the GPU draws in parallel). Lower the update rate of avatars that hardly move to make them cheaper.\n' +
+      'A procedural avatar is drawn by its own page: its fps is how often it hands over a new picture, and its ms how long one takes.\n' +
       'Memory is about what the pictures of the loaded avatars take, unpacked (the OBS source holds them, on the graphics card too). A hidden avatar is let go of a minute after it was hidden, unless Keep ready is on.';
   }
   function fmtMb(mb) { return mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB'; }

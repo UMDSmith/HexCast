@@ -141,7 +141,7 @@
       var local = av.node.toLocal(new PIXI.Point(p.x + p.r*(c*x - s*y), p.y + p.r*(s*x + c*y)), sprite);
       return { x: local.x, y: local.y, rot: p.angle - (pin.angle0 || 0) };
     }
-    var rig = { pickPin: pickPin, pinFrame: pinFrame, frames: 0, drawMs: 0, dispose: dispose, play: play, stop: stop, update: update, values: values };
+    var rig = { pickPin: pickPin, pinFrame: pinFrame, frames: 0, drawMs: 0, drawAcc: 0, dispose: dispose, play: play, stop: stop, update: update, values: values };
     port.onmessage = function (ev) {
       var d = ev.data || {};
       if (disposed) { if (d.bitmap) d.bitmap.close(); return; }
@@ -167,6 +167,7 @@
         if (names.length) readPoints(d.anchors);
         rig.frames++;
         rig.drawMs = performance.now() - lastSent;
+        rig.drawAcc += rig.drawMs;
         sprite.texture.source.update();
         busy = false;
         if (playing && playing.serial === d.finished && !playing.loop) stop('finished');

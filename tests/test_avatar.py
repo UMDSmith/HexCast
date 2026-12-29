@@ -2439,8 +2439,35 @@ class _FakeOutput:
         return {"state": "running" if self.enabled else "off", "error": "", "fps": 30, "frames": len(self.pushed), "size": [1920, 1080], "browser": "chrome"}
 
 
+async def _nobody(host):
+    return False
+
+
+def test_spout_opens_this_hexcast_when_another_program_holds_localhost(av, monkeypatch):
+    """VS Code forwarding another PC's Hexcast takes 127.0.0.1:4747: the Spout picture was that PC's avatar."""
+    monkeypatch.setattr(av.mod.spout, "AVAILABLE", True)
+    monkeypatch.setattr(av.mod.spout, "Output", _FakeOutput)
+    _FakeOutput.made = []
+    asked = []
+
+    async def ours(host):
+        asked.append(host)
+        return True
+    monkeypatch.setattr(av.mod, "_is_us", ours)
+    av.post("/avatar/api/spout/main", json={"state": "on"})
+    out = av.mod.SPOUT["main"]
+    assert out.url.startswith(f"http://127.0.0.2:{av.mod.PORT}/avatar/overlay?") and out.engine_url.startswith(f"http://127.0.0.2:{av.mod.PORT}/")
+    assert asked == ["127.0.0.2"]                                  # the address someone else may hold is never asked
+    monkeypatch.setattr(av.mod, "_is_us", _nobody)                 # Hexcast listens on 127.0.0.1 only: as before
+    av.post("/avatar/api/spout/main", json={"fps": 60})
+    assert av.mod.SPOUT["main"].url.startswith(f"http://127.0.0.1:{av.mod.PORT}/")
+    av.post("/avatar/api/spout/main", json={"state": "off"})
+    assert av.get("/avatar/api/instance").json() == {"id": av.mod.INSTANCE}
+
+
 def test_spout_output_per_overlay_is_switched_saved_and_drawn_by_a_hidden_page(av, monkeypatch, renderers):
     sp = av.mod.spout
+    monkeypatch.setattr(av.mod, "_is_us", _nobody)
     monkeypatch.setattr(sp, "AVAILABLE", True)
     monkeypatch.setattr(sp, "Output", _FakeOutput)
     _FakeOutput.made = []
@@ -2758,3 +2785,30 @@ def test_keep_ready_is_saved_and_the_overlay_reports_its_memory(av, renderers):
     per = {"main": {"ms": 1.2, "visible": False, "loaded": False, "parked": True, "mb": 0}}
     asyncio.run(av.mod.on_render_message(c, {"type": "stats", "fps": 60, "frame_ms": 1.5, "avatars": per, "mb": 412.5, "w": 1920, "h": 1080}))
     assert c.stats["mb"] == 412.5 and c.stats["avatars"] == per
+
+
+def test_the_update_rate_is_the_one_asked_for():
+    """An avatar with an update rate of its own, on a 144 Hz screen (tests/avatar_engine_rate.js)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, str(HERE / "avatar_engine_rate.js"), str(ROOT / "catalog" / "avatar" / "static" / "avatar_engine.js")],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    rates = json.loads(r.stdout)
+    for asked in (20, 30, 60):
+        assert abs(rates[str(asked)]["hz"] - asked) <= 1                  # (30 came out as 25)
+        assert abs(rates[str(asked)]["time"] - 1) < 0.02                  # the steps still add up to real time
+
+
+def test_the_stats_say_how_fast_a_procedural_avatar_is_drawn(av):
+    av.post("/avatar/api/avatars", json={"name": "main"}).raise_for_status()
+    with av.websocket_connect("/avatar/ws/render?role=obs") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "stats", "fps": 60, "frame_ms": 0.5, "browser": "firefox",
+                      "avatars": {"main": {"ms": 0, "visible": True, "drawn": 4, "draw_ms": 287.0, "wanted": 30}}})
+        for _ in range(50):
+            stats = av.get("/avatar/api/status").json()["stats"]
+            if stats:
+                break
+        assert stats[0]["browser"] == "firefox" and stats[0]["avatars"]["main"]["drawn"] == 4

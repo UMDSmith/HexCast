@@ -398,11 +398,18 @@
         var a = this.avatars[n];
         per[n] = { ms: +(a.msAcc / Math.max(1, a.msN)).toFixed(2), visible: a.node.visible, loaded: !!a.model, parked: !!a.parked,
                    mb: +(a.memBytes(new Set()) / 1048576).toFixed(1) };
+        if (a.procedural) {                                                // drawn by its own page, not in this frame: how often, and how long a frame takes
+          var rg = a.procedural, fr = rg.frames - (rg.statFrames || 0);
+          per[n].drawn = Math.round(fr * 1000 / (now - ft.t0));
+          per[n].draw_ms = fr ? +(rg.drawAcc / fr).toFixed(1) : null;
+          per[n].wanted = Math.min((a.cfg.idle && a.cfg.idle.fps) || 60, this.app.ticker.maxFPS || 60);
+          rg.statFrames = rg.frames; rg.drawAcc = 0;
+        }
         total += a.memBytes(all);                                          // (pictures two avatars share, once)
         a.msAcc = a.msN = 0;
       }
       this.emit('stats', { fps: Math.round(ft.n * 1000 / (now - ft.t0)), frame_ms: +(ft.ms / Math.max(1, ft.n)).toFixed(2), avatars: per,
-                           mb: +(total / 1048576).toFixed(1), w: Math.round(this.app.screen.width), h: Math.round(this.app.screen.height) });
+                           mb: +(total / 1048576).toFixed(1), browser: /\bFirefox\//.test(navigator.userAgent) ? 'firefox' : '', w: Math.round(this.app.screen.width), h: Math.round(this.app.screen.height) });
       ft.n = 0; ft.ms = 0; ft.t0 = now;
     }
   };
@@ -933,6 +940,7 @@
     this.motionNow = null;       // the motion the API started, until it ends: {key, name, id} (see _motionEnded)
     this.frame = null;
     this.acc = 0;
+    this.pace = 0;               // time towards the next update at the avatar's own rate (see update)
     this.msAcc = 0; this.msN = 0;
     this.items = [];
     this.itemSig = '';
@@ -1440,7 +1448,11 @@
     if (!this.node.visible || !this.model) { this._lightTick(dt, now); return; }
     var fps = (this.cfg.idle && this.cfg.idle.fps) || 60;
     this.acc += dt;
-    if (fps < 59 && this.acc < 1 / fps - 0.002) return;
+    if (fps < 59) {                                        // (what is left over counts towards the next one: else 30 fps came out as 25 on a 144 Hz screen)
+      this.pace += dt;
+      if (this.pace < 1 / fps - 0.002) return;
+      this.pace = Math.min(this.pace - 1 / fps, 1 / fps);
+    }
     var step = this.acc;
     this.acc = 0;
     this._drive(step, now);

@@ -701,6 +701,8 @@ def overlay_info(oid: str) -> dict:
 
 SPOUT: dict[str, spout.Output] = {}          # overlay -> its output (while it is on, or was)
 PORT = 4747                                  # where the hidden browser finds Hexcast (the plugin's port; a request corrects it)
+HOST = "127.0.0.1"                           # ... and on which address (see _find_host)
+INSTANCE = uuid.uuid4().hex                  # this running Hexcast, told apart from another one that answers on the same port
 
 
 def spout_name(oid: str) -> str:
@@ -724,14 +726,32 @@ def _engine_dir() -> str:
 def _spout_url(oid: str, cfg: dict, engine: bool = False) -> str:
     path = "/avatar/overlay" if oid == DEFAULT_OVERLAY else f"/avatar/overlay/{quote(oid)}"
     if engine:                                    # the fast engine shows the page as it is (and takes its frames itself)
-        return f"http://127.0.0.1:{PORT}{path}?via=spout" + ("" if cfg["audio"] else "&audio=0")
-    return f"http://127.0.0.1:{PORT}{path}?spout=1&fps={cfg['fps']}"
+        return f"http://{HOST}:{PORT}{path}?via=spout" + ("" if cfg["audio"] else "&audio=0")
+    return f"http://{HOST}:{PORT}{path}?spout=1&fps={cfg['fps']}"
+
+
+async def _is_us(host: str) -> bool:
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=1) as client:
+            return (await client.get(f"http://{host}:{PORT}/avatar/api/instance")).json().get("id") == INSTANCE
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return False
+
+
+async def _find_host() -> None:
+    """The address the hidden browser opens. Another program can hold 127.0.0.1 on our port while Hexcast listens on every address:
+    VS Code forwarding the Hexcast of another PC does, and the picture was that PC's. All of 127.x is this PC and such a program takes
+    127.0.0.1 only, so 127.0.0.2 is asked first - and used when it is this very Hexcast that answers."""
+    global HOST
+    HOST = "127.0.0.2" if await _is_us("127.0.0.2") else "127.0.0.1"
 
 
 async def sync_spout() -> None:
     """Start the outputs that are switched on, stop the others (and one whose settings changed starts again)."""
     if not spout.AVAILABLE:
         return
+    if any(o["enabled"] for o in CONFIG.get("spout", SPOUT_DEFAULTS)["overlays"].values()):
+        await _find_host()
     conf = CONFIG.get("spout", SPOUT_DEFAULTS)
     for oid in list(SPOUT):
         want = conf["overlays"].get(oid)
@@ -2035,7 +2055,7 @@ async def on_render_message(c: Client, msg: dict) -> None:
             except (OSError, library.LibraryError):
                 pass
     elif t == "stats":
-        c.stats = {k: msg.get(k) for k in ("fps", "frame_ms", "avatars", "gpu", "mb", "w", "h")}
+        c.stats = {k: msg.get(k) for k in ("fps", "frame_ms", "avatars", "gpu", "mb", "browser", "w", "h")}
         c.stats["at"] = time.time()
         await HUB.panels({"type": "stats", "client": c.id, "role": c.role, "overlay": c.overlay, "via": c.via, **c.stats})
     elif t == "live_params":
@@ -3122,6 +3142,12 @@ async def ws_spout(ws: WebSocket):
                     out.error = f"the page: {str(msg.get('message') or '')[:200]}"
     except (WebSocketDisconnect, RuntimeError):
         pass
+
+
+@router.get("/api/instance")
+async def api_instance():
+    """Which running Hexcast this is (asked by itself, before it opens its own page for Spout)."""
+    return {"id": INSTANCE}
 
 
 @router.get("/api/spout")
