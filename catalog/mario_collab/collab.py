@@ -193,6 +193,17 @@ def access_key() -> str:
     return str(_read(SECRETS_PATH).get("access_key") or "").strip()
 
 
+def key_problem(key: str) -> str:
+    """A key goes along in a header, where only plain characters arrive as they were: "£" gets there as "Â£", and the
+    server fails on it (it answers 500) instead of saying that the key is wrong."""
+    for i, ch in enumerate(key, 1):
+        if not "!" <= ch <= "~":
+            what = "a space" if ch.isspace() else f"“{ch}”"
+            return (f"The access key has a character that does not get through to the collab server: {what} (number {i} of "
+                    f"{len(key)}). Copy the key again, or ask Mario for one with only plain letters, digits and signs.")
+    return ""
+
+
 def server_url() -> str:
     return CONFIG["server_url"] or SERVER_URL
 
@@ -230,14 +241,16 @@ class Client(VTuberClient):
             ws = await super()._open_socket()
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None) or getattr(exc, "status_code", None)
-            if status in (401, 403) and self.ws is None:      # (not while an open connection is being renewed)
-                self._give_up("The collab server did not accept the access key.")
+            bad_key = key_problem(self.access_key)
+            if (status in (401, 403) or bad_key) and self.ws is None:      # (not while an open connection is being renewed)
+                self._give_up(bad_key or "The collab server did not accept the access key.")
                 raise OSError("access key refused") from exc
             self._failures += 1
             self._hold_until = time.monotonic() + min(30.0, 2.0 ** min(self._failures, 5))
             if self._failures == 1:
-                why = f"it answered {status}" if status else str(exc) or type(exc).__name__
-                self._dispatch(self.on_error, f"The collab server cannot be reached ({why}).")
+                self._dispatch(self.on_error, f"The collab server has a problem (it answered {status}). Try again later, or "
+                               "tell Mario." if status else
+                               f"The collab server cannot be reached ({str(exc) or type(exc).__name__}).")
             raise OSError(str(exc) or type(exc).__name__) from exc
         self._failures = 0
         return ws
@@ -1035,7 +1048,9 @@ async def config(p: dict) -> dict:
         _write(CONFIG_PATH, CONFIG)
         sync_follow()
     changed()
+    warning = key_problem(access_key()) if "access_key" in p else ""
     return {"ok": True, "config": CONFIG, "key_set": bool(access_key()), "server": server_url(),
+            **({"warning": warning} if warning else {}),
             "room_fields": {k: {"default": d, "min": lo, "max": hi, "label": label}
                             for k, (d, lo, hi, label) in ROOM_FIELDS.items()},
             "rejoin": bool(CLIENTS) and IN_USE != _wanted()}

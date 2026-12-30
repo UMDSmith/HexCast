@@ -153,6 +153,8 @@ The settings are kept in `config/mario_collab.json`, the key in `config/mario_co
 ## Troubleshooting
 
 - **"The collab server did not accept the access key."** Check it with Mario. A key works only as he gave it to you, so copy it again.
+- **"The access key has a character that does not get through..."** The key may only have plain letters, digits and signs. A `£`, an accented letter or a long dash arrives garbled, and the server answers with an error (500). Copy the key again. If the character really is in it, ask Mario for another key.
+- **"The collab server has a problem (it answered 500)."** That is on the server's side. Try again later, or tell Mario.
 - **"Another program joined as ..."** The same name is used twice, for example by a second Hexcast. Give each its own name and join again.
 - **It was the AI's turn, but nothing happened.** The top of the last box on the tab says whether a bot is connected. The tab also says when a turn was passed on.
 - **"... is talking."** The answer came while somebody had the turn. Wait for `your_turn`.

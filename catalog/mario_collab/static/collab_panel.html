@@ -211,7 +211,7 @@ for (const k of TEXTS) $(k).onchange = () => save({[k]: $(k).value});
 $('b-key').onclick = async () => {
   if (!$('key').value.trim()) return toast('Paste the key first.');
   const r = await call('config', {access_key: $('key').value});
-  if (r){ $('key').value = ''; $('checked').textContent = ''; toast('Saved'); }
+  if (r){ $('key').value = ''; $('checked').textContent = r.warning || ''; toast('Saved'); }
 };
 $('b-check').onclick = async () => {
   $('b-check').disabled = true; $('checked').textContent = 'Asking the server…';

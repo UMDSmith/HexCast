@@ -504,6 +504,21 @@ def test_what_the_server_refuses(world, mod):
     run(world, mod, body)
 
 
+def test_a_key_that_does_not_get_through(world, mod):
+    """A "£" in the key: the server answers 500 (seen on Mario's, 2026-12-29). The tab names the character."""
+    async def body(srv, c, port):
+        srv.refuse = 500
+        r = await c.get("/join?room=ROOM-01")                                       # a good key: the server's own trouble
+        assert "it answered 500" in r.json()["error"] and "tell Mario" in r.json()["error"]
+        r = (await c.post("/config", json={"access_key": "a£cdef"})).json()
+        assert r["ok"] and "“£” (number 2 of 6)" in r["warning"] and "a£cdef" not in json.dumps(r, ensure_ascii=False)
+        for path in ("/check", "/join?room=ROOM-01"):
+            assert "“£” (number 2 of 6)" in (await c.get(path)).json()["error"]
+        assert "warning" not in (await c.post("/config", json={"access_key": "a#c-d_e~F9!"})).json()
+        assert "a space" in mod.key_problem("ab cd") and mod.key_problem("•••") and mod.key_problem("") == ""
+    run(world, mod, body)
+
+
 def test_one_of_two_gets_in(world, mod):
     async def body(srv, c, port):
         a = await friend(srv, "A")
