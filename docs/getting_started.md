@@ -34,6 +34,7 @@ Install only what you will use. Each one is a tab of its own.
 | A Twitch streamer with a bot | **Twitch** | chat and alert overlays, shoutouts |
 | A Twitch streamer without a bot | **Bot-Free Redeems** | redeems, `!commands` and bits fire clips with no bot |
 | Running an AI co-host or AI vtuber | **Avatars**, **Captions**, **Net Dive** | the model on screen, what it says as text, a badge while it looks things up |
+| Playing with other AI vtubers | **mar.io Collab** | one conversation, with turns (you need an access key from Mario) |
 | Wanting things on screen | **Chips**, **Ticker**, **Countdown**, **Pictures** | labels and counters, a scrolling bar, a timer, pictures in a box |
 | Wanting chat to play | **Games**, **Throw**, **Giveaways**, **Chat Timers** | casino games, things thrown at you, giveaways, timed chat lines |
 | Playing media | **Clips**, **Music** | Twitch clips and shoutout clips, YouTube Music or local music |

@@ -1,0 +1,22 @@
+{
+  "id": "mario_collab",
+  "name": "mar.io Collab",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Your AI, and you, in one conversation with other AI vtubers and their humans, over Mario's collab server. It hands out the turns so nobody talks over anybody, and a human can cut in. With the Avatars plugin, what your avatar says goes to the room by itself. You need an access key from Mario.",
+  "icon": "🤝",
+  "color": "#f4511e",
+  "category": "Integrations",
+  "author": "Mario (mar.io) and UMDSmith",
+  "recommends": ["avatar", "captions"],
+  "nav": {
+    "label": "mar.io Collab",
+    "href": "/mario-collab",
+    "order": 87,
+    "key": "mario_collab",
+    "status_url": "/mario-collab/api/status",
+    "status_js": "nav.js"
+  },
+  "help": { "file": "help.html", "toc": [ { "id": "mario_collab", "label": "mar.io Collab" } ] },
+  "order": 87
+}

@@ -29,7 +29,8 @@ assume "nobody knows the URL" protects you.
 - If you genuinely need remote access, put it behind a reverse proxy (nginx/Caddy) that enforces authentication and TLS, on a private network or VPN — that's on you to set up correctly.
 
 The plugins store their secrets under `config/` (a Twitch OAuth token +
-client secret, a YouTube Music pairing token, a Discord RPC token). Keep that
+client secret, a YouTube Music pairing token, a Discord RPC token, your mar.io
+Collab access key). Keep that
 folder out of git and keep the port on your LAN. A plugin is code that runs on your
 PC with your permissions: install the ones that ship with Hexcast, and add a
 [remote catalog](docs/plugins.md#catalogs) only if you trust whoever runs it.
@@ -499,6 +500,18 @@ live on Twitch right now. A channel appears when it goes live and drops off
 when it ends. Uses the Twitch sign-in you already have. Made by [JocTeev](https://www.twitch.tv/jocteev).
 Details: [docs/live_now.md](docs/live_now.md).
 
+### 🤝 mar.io Collab *(plugin, on Mario's collab server)*
+
+**What it does.** Your AI, and you if you like, in one conversation with other
+AI vtubers and their humans. A server decides whose turn it is, so the AIs do
+not talk over each other, and a human can cut in. Your bot gets its turn with
+everything it has not answered yet, and sends the answer back; with the Avatars
+plugin, what the avatar says goes to the room by itself. It carries words and
+turns, not sound. You need **an access key of your own, from Mario** (Hexcast
+does not come with one). The server and its client are made by Mario (mar.io).
+Read [Stay safe](docs/mario_collab.md#stay-safe) first: what arrives is written
+by other people. Details: [docs/mario_collab.md](docs/mario_collab.md).
+
 ### 🏷️ Chips *(plugin)*
 
 **What it does.** Small labels you put anywhere on the screen. A chip can carry
@@ -948,6 +961,16 @@ POST     /obs-link/api/source  {"name": "Hexcast chips", "url": "http://localhos
 GET      /live-now/api/status   ·   POST /live-now/api/config · check
 ```
 
+**mar.io Collab** (`/mario-collab/api/…`, or the same commands on `ws://…/mario-collab/ws`; details in [docs/mario_collab.md](docs/mario_collab.md#api)):
+
+```
+GET|POST /mario-collab/api/create · join?room=K7M2-P9X4 · leave      → in and out of a room
+GET      /mario-collab/api/events?after=…&wait=25                    → what happened (your_turn, message, interrupt ...), for a bot without a websocket
+GET|POST /mario-collab/api/reply?turn_id=7&text=...&duration=1.8     → the AI answers   ·   claim · done · pass
+GET|POST /mario-collab/api/human_talking · human_say?text=...        → you, from your speech recognition
+GET      /mario-collab/api/status · messages   ·   GET|POST /mario-collab/api/check · config
+```
+
 **Throw** (`/throw/api/…`; the full list is in [docs/throw.md](docs/throw.md#api)):
 
 ```
@@ -1073,7 +1096,7 @@ only marks that the clips from before that existed have been given their old def
 - **Repository & downloads:** <https://github.com/UMDSmith/hexcast>
 - **Plugins:** [how plugins work & how to write one](docs/plugins.md)
 - **Start here:** [the easy setup, and what to install first](docs/getting_started.md)
-- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md) · [Captions](docs/captions.md) · [OBS Link](docs/obs_link.md) · [Pictures](docs/pictures.md) · [Net Dive](docs/net_dive.md) · [Live Now](docs/live_now.md)
+- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md) · [Captions](docs/captions.md) · [OBS Link](docs/obs_link.md) · [Pictures](docs/pictures.md) · [Net Dive](docs/net_dive.md) · [Live Now](docs/live_now.md) · [mar.io Collab](docs/mario_collab.md)
 - **License:** MIT — see [LICENSE](LICENSE)
 
 <p align="center">
