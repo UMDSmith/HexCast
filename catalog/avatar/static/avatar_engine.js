@@ -670,8 +670,8 @@
     this.emit('select', name);
   };
 
-  /* an item under a page point: front items first (they are drawn over the model); back items
-     only where no model is in the way */
+  /* an item under a page point: front items first (they are drawn over the model), then those between its layers (also
+     where a layer covers them: they could not be grabbed otherwise); back items only where no model is in the way */
   Stage.prototype.pickItem = function (gx, gy) {
     var self = this;
     function scan(layer) {
@@ -688,7 +688,7 @@
       }
       return null;
     }
-    return scan('front') || (this.pick(gx, gy) ? null : scan('back'));
+    return scan('front') || scan('between') || (this.pick(gx, gy) ? null : scan('back'));
   };
 
   /* the next click on the preview names the part of avatar `name` under it (`cb(partId)`, null if none): the Colors tab's "pick on the model" */
@@ -888,9 +888,13 @@
     this.node.label = 'avatar:' + cfg.name;
     this.back = new PIXI.Container();
     this.holder = new PIXI.Container();
+    this.mid = new PIXI.Container();                       // over the model, under the front items: what sits between its layers (see layGaps)
     this.front = new PIXI.Container();
-    this.back.sortableChildren = this.front.sortableChildren = true;
-    this.node.addChild(this.back, this.holder, this.front);
+    this.back.sortableChildren = this.mid.sortableChildren = this.front.sortableChildren = true;
+    this.node.addChild(this.back, this.holder, this.mid, this.front);
+    this.slots = Object.create(null);                      // gap name -> the container of the items in it
+    this.gapOrder = [];                                    // the gaps the frame on screen was cut at, bottom up ...
+    this.gapAsked = [];                                    // ... and the ones it was asked for
     stage.root.addChild(this.node);
     this.model = null;
     this.modelId = '';
@@ -1066,7 +1070,7 @@
   Avatar.prototype.memBytes = function (seen) {
     var b = 0, i;
     if (this.png) this.png.layers.forEach(function (l) { if (l.sprite) b += texBytes(l.sprite.texture, seen); });
-    else if (this.procedural) b += dispBytes(this.procedural.sprite, seen);
+    else if (this.procedural) this.procedural.pictures.forEach(function (p) { b += dispBytes(p.sprite, seen); });
     else if (this.model) b += dispBytes(this.model, seen);
     for (i = 0; i < this.items.length; i++) b += this.items[i].l2d ? dispBytes(this.items[i].l2d, seen) : dispBytes(this.items[i].sprite, seen);
     if (this.bg && this.bg.img) b += dispBytes(this.bg.img, seen);
@@ -1087,6 +1091,7 @@
       this.procedural.stop('stopped');
       this.procedural.dispose();
       this.procedural = null;
+      this.layGaps([], []);
     } else if (this.png) this.png.destroy();                         // (lets go of its pictures)
     else if (this.model) { try { this.model.destroy(); } catch (e) {} }
     dropAssets(this._keys);                                          // a Live2D model's pictures: unloaded unless another avatar shows it
@@ -2421,13 +2426,54 @@
     }
   };
 
+  /* Items between the model's layers. A model can offer gaps (`meta.gaps`, bottom up; so far procedural avatars do): spots in
+     its drawing order where something else fits. While an item is in one, the model hands over its frame in pieces, cut
+     there: the first is the model's own sprite, the others are laid over it in `mid`, and the items of a gap go in between. */
+
+  /* what an item is drawn in: behind the model, in front of it, or in a gap */
+  Avatar.prototype.itemParent = function (cfg) {
+    if (cfg.layer === 'back') return this.back;
+    if (cfg.layer !== 'between' || !cfg.gap) return this.front;
+    var slot = this.slots[cfg.gap];
+    if (!slot) {
+      slot = this.slots[cfg.gap] = new PIXI.Container();
+      slot.sortableChildren = true;
+      this.mid.addChild(slot);
+      this.layGaps(this.gapOrder, this.gapAsked);
+    }
+    return slot;
+  };
+
+  /* the gaps something is in right now, bottom up: where the next frame has to be cut */
+  Avatar.prototype.gapsInUse = function () {
+    var items = this.items;
+    return ((this.meta && this.meta.gaps) || []).filter(function (g) {
+      return items.some(function (it) { return it.ready && it.cfg.layer === 'between' && it.cfg.gap === g && it.cfg.visible !== false; });
+    });
+  };
+
+  /* A frame is on screen that was asked to be cut at the gaps `asked` and came cut at `order` (bottom up): piece n is at
+     10 n in `mid` (piece 0 is the model's sprite, under it), and the items of a gap go on top of the piece that ends there.
+     A gap that is not in the frame (the pose has no such place): over the piece it would have cut. One that was not asked
+     for yet waits for the next frame, or it would flash in front of the model; one the model does not have is in front. */
+  Avatar.prototype.layGaps = function (order, asked) {
+    var all = (this.procedural && this.meta && this.meta.gaps) || [];
+    this.gapOrder = order; this.gapAsked = asked;
+    for (var g in this.slots) {
+      var slot = this.slots[g], at = all.indexOf(g), i = order.indexOf(g), below = 0;
+      for (var j = 0; i < 0 && j < order.length; j++) { var o = all.indexOf(order[j]); if (o >= 0 && o < at) below = j + 1; }
+      slot.zIndex = at < 0 ? 1e5 : i < 0 ? below * 10 + 4 : i * 10 + 5;
+      slot.visible = at < 0 || asked.indexOf(g) >= 0;
+    }
+  };
+
   function Item(av, cfg, meta) {
     this.av = av; this.cfg = cfg; this.meta = meta;
     this.node = new PIXI.Container();
     this.sprite = null;
     this.l2d = null;
     this.ready = false;
-    (cfg.layer === 'back' ? av.back : av.front).addChild(this.node);
+    av.itemParent(cfg).addChild(this.node);
     this.node.zIndex = cfg.order || 0;
     this._load();
   }
@@ -2482,9 +2528,9 @@
   };
 
   Item.prototype.setConfig = function (cfg) {
-    var layerChanged = cfg.layer !== this.cfg.layer;
+    var home = this.av.itemParent(cfg);
     this.cfg = cfg;
-    if (layerChanged) (cfg.layer === 'back' ? this.av.back : this.av.front).addChild(this.node);
+    if (this.node.parent !== home) home.addChild(this.node);
     this.node.zIndex = cfg.order || 0;
     if (!this.sprite) return;
     var natH = this.l2d ? (this.l2d.internalModel.originalHeight || 1) : (this.sprite.texture ? this.sprite.texture.height : this.sprite.height) || 1;

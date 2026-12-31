@@ -11,13 +11,60 @@
     frame.setAttribute('aria-hidden', 'true');
     frame.style.cssText = 'position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
     frame.tabIndex = -1;
-    var canvas = document.createElement('canvas');
-    var receiver = canvas.getContext('bitmaprenderer');
-    var ctx = receiver ? null : canvas.getContext('2d');
+    // The frame on screen: one picture, or - while items sit between the avatar's
+    // layers - the pieces it was cut into, bottom up. The first is `sprite`.
+    var pictures = [], asked = [];
     var preview = av.stage.role === 'preview', lastSent = -Infinity, queued = false;
     var sprite, timer, disposed = false, busy = false, sequence = 0, playing = null, values = {};
     var resolve, reject, clock = 0;
     var loaded = new Promise(function (yes, no) { resolve = yes; reject = no; });
+
+    function addPicture() {
+      var canvas = document.createElement('canvas');
+      canvas.width = rig.width;
+      canvas.height = rig.height;
+      var receiver = canvas.getContext('bitmaprenderer');
+      var ctx = receiver ? null : canvas.getContext('2d');
+      var p = { sprite: new PIXI.Sprite(PIXI.Texture.from(canvas, true)) };
+      p.sprite.anchor.set(0.5);
+      p.show = function (bitmap) {
+        if (receiver) receiver.transferFromImageBitmap(bitmap);
+        else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(bitmap, 0, 0);
+          bitmap.close();
+        }
+        p.sprite.texture.source.update();
+        p.sprite.visible = true;
+      };
+      pictures.push(p);
+      return p;
+    }
+    function dropPictures(keep) {
+      pictures.splice(keep).forEach(function (p) { p.sprite.destroy({ texture: true, textureSource: true }); });
+    }
+    // The pieces of a frame: what was drawn up to each gap, then the rest.
+    function piecesOf(d) {
+      var cuts = (Array.isArray(d.under) ? d.under : []).filter(function (u) { return u && u.bitmap instanceof ImageBitmap; });
+      return { gaps: cuts.map(function (u) { return String(u.gap); }),
+               bitmaps: cuts.map(function (u) { return u.bitmap; }).concat(d.bitmap || []) };
+    }
+    function showPieces(pieces) {
+      pieces.bitmaps.forEach(function (bitmap, i) {
+        var p = pictures[i];
+        if (!p) {
+          p = addPicture();
+          p.sprite.scale.set(sprite.scale.x, sprite.scale.y);
+          p.sprite.zIndex = i * 10;
+          av.mid.addChild(p.sprite);
+        }
+        p.show(bitmap);
+      });
+      // A pose can lack a gap for a moment. Free the memory once none is in use.
+      if (!asked.length) dropPictures(pieces.bitmaps.length);
+      for (var i = pieces.bitmaps.length; i < pictures.length; i++) pictures[i].sprite.visible = false;
+      av.layGaps(pieces.gaps, asked);
+    }
 
     function dispose() {
       if (disposed) return;
@@ -25,7 +72,7 @@
       clearTimeout(timer);
       port.close();
       frame.remove();
-      if (sprite) sprite.destroy({ texture: true, textureSource: true });
+      dropPictures(0);
       reject(new Error('renderer unloaded'));
     }
     function fail(message) {
@@ -94,9 +141,12 @@
       for (k in av.exprs) if (av.exprs[k].w > 0) expressions[k] = av.exprs[k].w;
       busy = true;
       timeout(30000);
-      port.postMessage({ type: 'draw', values: values, expressions: expressions, motion: playing,
+      var packet = { type: 'draw', values: values, expressions: expressions, motion: playing,
         time: clock, overrides: overrides,
-        emotion: av.emo.name, intensity: av.emo.intensity });
+        emotion: av.emo.name, intensity: av.emo.intensity };
+      asked = av.gapsInUse();
+      if (asked.length) packet.gaps = asked;
+      port.postMessage(packet);
     }
     // A picked pin stores its offset in the moving frame's own axes, in radii.
     // The same pin can therefore be picked in a half-size preview and resolved
@@ -141,34 +191,25 @@
       var local = av.node.toLocal(new PIXI.Point(p.x + p.r*(c*x - s*y), p.y + p.r*(s*x + c*y)), sprite);
       return { x: local.x, y: local.y, rot: p.angle - (pin.angle0 || 0) };
     }
-    var rig = { pickPin: pickPin, pinFrame: pinFrame, frames: 0, drawMs: 0, drawAcc: 0, dispose: dispose, play: play, stop: stop, update: update, values: values };
+    var rig = { pickPin: pickPin, pinFrame: pinFrame, pictures: pictures, frames: 0, drawMs: 0, drawAcc: 0, dispose: dispose, play: play, stop: stop, update: update, values: values };
     port.onmessage = function (ev) {
       var d = ev.data || {};
-      if (disposed) { if (d.bitmap) d.bitmap.close(); return; }
+      if (disposed) { piecesOf(d).bitmaps.forEach(function (b) { b.close(); }); return; }
       if (d.type === 'error') return fail('procedural renderer failed');
       if (!sprite && d.type === 'ready') {
         if (![d.width,d.height].every(function (v) { return Number.isInteger(v) && v > 0 && v <= 4096; })) return fail('invalid renderer size');
         clearTimeout(timer);
-        canvas.width = d.width;
-        canvas.height = d.height;
-        sprite = rig.sprite = new PIXI.Sprite(PIXI.Texture.from(canvas, true));
-        sprite.anchor.set(0.5);
-        rig.width = canvas.width;
-        rig.height = canvas.height;
+        rig.width = d.width;
+        rig.height = d.height;
+        sprite = rig.sprite = addPicture().sprite;
         resolve(rig);
       } else if (sprite && busy && d.type === 'frame' && d.bitmap instanceof ImageBitmap) {
         clearTimeout(timer);
-        if (receiver) receiver.transferFromImageBitmap(d.bitmap);
-        else {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(d.bitmap, 0, 0);
-          d.bitmap.close();
-        }
+        showPieces(piecesOf(d));
         if (names.length) readPoints(d.anchors);
         rig.frames++;
         rig.drawMs = performance.now() - lastSent;
         rig.drawAcc += rig.drawMs;
-        sprite.texture.source.update();
         busy = false;
         if (playing && playing.serial === d.finished && !playing.loop) stop('finished');
         // Coalesce pending ticks. Submit at most one fresh pose when the worker

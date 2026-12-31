@@ -1415,6 +1415,16 @@
     if (current && names.indexOf(current) < 0) opts += '<option value="' + esc(current) + '" selected>' + esc(current) + ' (this model has no such pin point)</option>';
     return opts;
   }
+  /* the spots between a model's layers it lets an item into (`behind_bangs` reads "behind bangs") */
+  function gapsOf(a) { return ((a && S.models[a.model]) || {}).gaps || []; }
+  function gapLabel(g) { return esc(String(g).replace(/[_-]+/g, ' ')); }
+  function layerOptions(a, it) {
+    var gaps = gapsOf(a), now = it.layer === 'between' ? 'gap:' + it.gap : it.layer;
+    var opt = function (v, label) { return '<option value="' + esc(v) + '"' + (v === now ? ' selected' : '') + '>' + label + '</option>'; };
+    var between = gaps.map(function (g) { return opt('gap:' + g, gapLabel(g)); }).join('');
+    if (it.layer === 'between' && gaps.indexOf(it.gap) < 0) between += opt(now, gapLabel(it.gap) + ' (not on this model: in front)');
+    return opt('front', 'in front') + opt('back', 'behind') + (between ? '<optgroup label="Between its layers">' + between + '</optgroup>' : '');
+  }
   function renderItems() {
     var a = cur(); if (!a) return;
     renderAnchors();
@@ -1426,13 +1436,14 @@
     $('it-list').innerHTML = (a.items || []).map(function (it) {
       var meta = lib[it.item] || {}, pic = meta.icon || meta.url || '', glued = !!(it.pin || it.anchor);
       var f = function (k, label, min, max, step) { return '<div class="f"><span>' + label + '</span><div class="ctl"><input type="range" min="' + min + '" max="' + max + '" step="' + step + '" data-ik="' + k + '" value="' + it[k] + '"><span class="val">' + fmt(it[k]) + '</span></div></div>'; };
-      var where = it.anchor ? '&#128204; on the pin point ' + esc(it.anchor) : it.pin ? '&#128204; pinned to ' + esc(it.pin.mesh) : it.layer === 'back' ? 'behind the model' : 'in front';
+      var where = it.anchor ? '&#128204; on the pin point ' + esc(it.anchor) : it.pin ? '&#128204; pinned to ' + esc(it.pin.mesh) : it.layer === 'between' ? '' : it.layer === 'back' ? 'behind the model' : 'in front';
+      if (it.layer === 'between') where += (where ? ' &middot; ' : '') + 'between its layers: ' + gapLabel(it.gap);
       return '<div class="it' + (open[it.id] ? ' open' : '') + '" data-id="' + esc(it.id) + '"><div class="thumb" style="background-image:url(\'' + esc(pic) + '\')"></div>' +
         '<div style="min-width:0"><b>' + esc(meta.name || it.item) + '</b> <span class="dim mono">' + esc(it.id) + '</span><br><span class="dim" style="font-size:12px">' + where + (it.locked ? ' &middot; &#128274; locked' : '') + '</span></div>' +
         '<div class="btns"><button class="sm" data-a="vis">' + (it.visible ? 'Hide' : 'Show') + '</button><button class="sm" data-a="edit">Edit</button><button class="sm danger" data-a="del">&times;</button></div>' +
         '<div class="ctls">' + (glued ? '' : f('x', 'Across %', -60, 160, 0.5) + f('y', 'Down %', -60, 160, 0.5)) + f('scale', 'Size', 0.05, 6, 0.01) + f('rotation', 'Rotation', -180, 180, 1) + f('opacity', 'Opacity', 0, 1, 0.01) +
         '<div class="f"><span>Pin point</span><div class="ctl"><select data-ik="anchor" class="grow">' + anchorOptions(names, it.anchor || '', it.pin ? 'the spot pinned here' : 'none (free)') + '</select></div></div>' +
-        '<div class="f"><span>Layer</span><div class="ctl"><select data-ik="layer"><option value="front"' + (it.layer === 'front' ? ' selected' : '') + '>in front</option><option value="back"' + (it.layer === 'back' ? ' selected' : '') + '>behind</option></select>' +
+        '<div class="f"><span>Layer</span><div class="ctl"><select data-ik="layer" title="In front of the model, behind it, or - when the model offers gaps - between its layers">' + layerOptions(a, it) + '</select>' +
         '<label class="sw"><input type="checkbox" data-ik="flip"' + (it.flip ? ' checked' : '') + '> flip</label>' +
         '<label class="sw" title="It cannot be dragged or resized in the preview, and clicks go through it to the model"><input type="checkbox" data-ik="locked"' + (it.locked ? ' checked' : '') + '> lock</label></div></div>' +
         (meta.kind === 'sequence' ? f('fps', 'Frames / s', 1, 60, 1) : '') +
@@ -1449,9 +1460,11 @@
     var v = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : parseFloat(el.value);
     if (el.nextElementSibling && el.nextElementSibling.classList.contains('val')) el.nextElementSibling.textContent = fmt(v);
     var a = cur(), it = (a.items || []).filter(function (x) { return x.id === row.dataset.id; })[0];
-    if (it) it[el.dataset.ik] = v;
+    var p = {}; p[el.dataset.ik] = v;
+    if (el.dataset.ik === 'layer') p = /^gap:/.test(v) ? { layer: 'between', gap: v.slice(4) } : { layer: v, gap: '' };
+    if (it) Object.assign(it, p);
     if (stage && stage.avatars[a.name]) stage.avatars[a.name]._syncItems();
-    var p = {}; p[el.dataset.ik] = v; itemSend(row.dataset.id, p);
+    itemSend(row.dataset.id, p);
   });
   $('it-list').addEventListener('change', function (e) { if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox') e.target.dispatchEvent(new Event('input', { bubbles: true })); });
   $('it-list').addEventListener('click', function (e) {

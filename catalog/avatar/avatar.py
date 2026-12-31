@@ -338,13 +338,15 @@ def _anchor_name(v: Any) -> str:
 def _norm_item(it: Any) -> dict | None:
     if not isinstance(it, dict) or not it.get("item"):
         return None
+    gap = _anchor_name(it.get("gap")) if it.get("layer") == "between" else ""
     return {
         "id": str(it.get("id") or uuid.uuid4().hex[:8])[:16],
         "item": library.slug(str(it["item"]), "item"),
         "x": _num(it.get("x"), -50, 150, 50), "y": _num(it.get("y"), -50, 150, 30),
         "scale": _num(it.get("scale"), 0.02, 20, 1), "rotation": _num(it.get("rotation"), -360, 360, 0),
         "flip": bool(it.get("flip")), "opacity": _num(it.get("opacity"), 0, 1, 1),
-        "layer": "back" if it.get("layer") == "back" else "front", "order": int(_num(it.get("order"), -30, 30, 0)),
+        "layer": "back" if it.get("layer") == "back" else "between" if gap else "front", "gap": gap,
+        "order": int(_num(it.get("order"), -30, 30, 0)),
         "fps": _num(it.get("fps"), 1, 60, 12), "visible": bool(it.get("visible", True)), "pin": _norm_pin(it.get("pin")),
         "anchor": _anchor_name(it.get("anchor")), "locked": bool(it.get("locked")),
     }
@@ -924,6 +926,28 @@ def _check_anchor(a: dict, name: str) -> str:
         have = ", ".join(sorted(table, key=str.lower)) or "none yet - make one on the Avatars tab (Items > Pin points)"
         raise CommandError(f"{a['name']}'s model has no pin point {name!r} (it has: {have})", 404)
     return real
+
+
+def _check_gap(a: dict, cmd: dict) -> dict:
+    """An item call with its `layer` and `gap` made to agree: naming a gap of the model puts the item in it (`layer` is then
+    "between"), "front" and "back" take it out. An unknown gap is an error that lists the ones the model has."""
+    if cmd.get("layer") in ("front", "back"):
+        return {**cmd, "gap": ""}
+    gap = _anchor_name(cmd.get("gap"))
+    if not gap and cmd.get("layer") != "between":
+        return cmd
+    try:
+        have = library.gaps(a["model"]) if a.get("model") else []
+    except library.LibraryError:
+        have = []
+    if not have:
+        raise CommandError(f"{a['name']}'s model has no gaps between its layers to put an item in (a procedural avatar's "
+                           "renderer can offer them) - use layer 'front' or 'back'", 404)
+    real = _anchor_real(have, gap) if gap else None
+    if real is None:
+        raise CommandError((f"{a['name']}'s model has no gap {gap!r}" if gap else "say which `gap` it goes in")
+                           + f" (it has: {', '.join(have)})", 404 if gap else 400)
+    return {**cmd, "layer": "between", "gap": real}
 
 
 def _mount_chain(name: str, to: str) -> list[str]:
@@ -1721,6 +1745,8 @@ async def _items_command(a: dict, kind: str, cmd: dict) -> dict:
     items = a["items"]
     if kind != "items_clear" and cmd.get("anchor"):
         cmd = {**cmd, "anchor": _check_anchor(a, _anchor_name(cmd["anchor"]))}          # (an error that lists the model's pin points)
+    if kind in ("item_add", "item_update"):
+        cmd = _check_gap(a, cmd)
     if kind == "items_clear":
         a["items"] = []
     elif kind == "item_add":
@@ -2108,7 +2134,7 @@ def avatar_info(name: str) -> dict:
         "loaded": bool(info), "parameters": info.get("parameters", []), "parts": info.get("parts", []),
         "art_meshes": info.get("drawables", []), "art_mesh_parts": info.get("drawable_parts", []),
         "hit_areas": info.get("hit_areas", []), "color_presets": sorted(_color_presets_of(a), key=str.lower),
-        "anchors": sorted(_anchors_of(a["model"]), key=str.lower), "attach": a.get("attach"),
+        "anchors": sorted(_anchors_of(a["model"]), key=str.lower), "gaps": meta.get("gaps", []), "attach": a.get("attach"),
         "color_default": library.color_default(a["model"]) if a.get("model") else "",
         "expressions": [e["name"] for e in meta.get("expressions", [])],
         "motions": [{"name": m["name"], "group": m["group"], "index": m["index"]} for m in meta.get("motions", [])],
@@ -2974,7 +3000,7 @@ API_ROUTES = [
     "POST /avatar/api/avatars/<name>/speak         audio (multipart / raw / {url} / {audio_b64}), ?wait=1",
     "POST /avatar/api/avatars/<name>/stop_speaking",
     "POST /avatar/api/avatars/<name>/lipsync       {state:on|off|toggle} - the Mouth tab's Lipsync tick box (saved); the answer has the new state",
-    "POST /avatar/api/avatars/<name>/item_add      {item, x, y, scale, layer, pin, anchor, locked} - anchor: one of the model's pin points (GET .../info lists them); item_update takes the same",
+    "POST /avatar/api/avatars/<name>/item_add      {item, x, y, scale, layer, gap, pin, anchor, locked} - anchor: one of the model's pin points, gap: a spot between its layers (GET .../info lists both); item_update takes the same",
     "POST /avatar/api/avatars/<name>/attach        {to, anchor, x, y, dx, dy, layer, follow_angle, mirror} - hang this avatar from another on the same overlay (a mini model on a head); it rides the pin point",
     "POST /avatar/api/avatars/<name>/detach        {x, y, scale, rotation, flip} - let go; back to its own spot unless you send another",
     "GET  /avatar/api/models/<id>/anchors          the model's pin points  |  POST {name, pin} saves one (the tab makes pins), POST .../<name>/delete",

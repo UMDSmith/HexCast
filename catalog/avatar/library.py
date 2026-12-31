@@ -558,7 +558,7 @@ def _procedural_meta(mid: str, folder: Path) -> dict:
         "motions": [{"name": name, "group": name, "index": 0} for name in names("motions")],
         "mappings_from": "", "hotkeys": [], "idle_motion": "", "use_physics": False,
         "color_presets": sorted(color_presets(mid), key=str.lower),
-        "color_default": color_default(mid), "anchors": anchors(mid),
+        "color_default": color_default(mid), "anchors": anchors(mid), "gaps": gaps(mid),
     }
 
 
@@ -709,23 +709,33 @@ def import_vts_colors(mid: str, found: dict, default: bool | None = None) -> dic
     return {"added": added, "replaced": replaced, "unchanged": unchanged, "default": dflt if dflt in table else ""}
 
 
-def _rig_anchors(folder: Path) -> dict:
-    """Permanent, named attachment frames supplied by a procedural model."""
+def _rig_names(folder: Path, key: str) -> list[str]:
+    """The names a procedural model's manifest lists under `key` (`anchors`, `gaps`), each once (without regard to case)."""
     if not (folder / PROCEDURAL).is_file():
-        return {}
+        return []
     spec = _read_json(folder / PROCEDURAL)
-    names = spec.get("anchors") if isinstance(spec, dict) else None
+    names = spec.get(key) if isinstance(spec, dict) else None
     if not isinstance(names, list):
-        return {}
-    out, seen = {}, set()
+        return []
+    out, seen = [], set()
     for name in names[:60]:
         if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", name)
                 or name.lower() in seen or name in ("constructor", "prototype")):
             continue
         seen.add(name.lower())
-        out[name] = {"mesh": "rig:" + name, "tri": [0, 0, 0], "bary": [0, 0, 0],
-                     "angle0": 0, "follow_angle": True, "builtin": True}
+        out.append(name)
     return out
+
+
+def _rig_anchors(folder: Path) -> dict:
+    """Permanent, named attachment frames supplied by a procedural model."""
+    return {name: {"mesh": "rig:" + name, "tri": [0, 0, 0], "bary": [0, 0, 0],
+                   "angle0": 0, "follow_angle": True, "builtin": True} for name in _rig_names(folder, "anchors")}
+
+
+def gaps(mid: str) -> list[str]:
+    """The spots between a model's layers an item can sit in, bottom up. A procedural model's renderer offers them."""
+    return _rig_names(model_dir(mid), "gaps")
 
 
 def anchors(mid: str) -> dict:
@@ -978,7 +988,7 @@ def _install_procedural(spec: Path, hint: str) -> str:
     if not isinstance(manifest, dict) or type(manifest.get("version")) is not int or manifest["version"] != 1:
         raise LibraryError("expected a version 1 procedural.json")
     for key, kind in (("id", str), ("name", str), ("inputs", list), ("ranges", dict),
-                      ("motions", list), ("expressions", list)):
+                      ("motions", list), ("expressions", list), ("gaps", list)):
         if key in manifest and not isinstance(manifest[key], kind):
             raise LibraryError(f"invalid {key} in procedural.json")
 

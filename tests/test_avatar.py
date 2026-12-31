@@ -169,6 +169,85 @@ def test_procedural_moving_pins_and_user_offsets(av, tmp_path, monkeypatch):
     assert av.get(path).json()["anchors"] == m["anchors"]
 
 
+def test_items_go_in_the_gaps_a_model_offers(av, tmp_path, monkeypatch):
+    from hexcast_core import paths
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    m = _upload(av, _procedural_zip({"version": 1, "name": "Sparrow", "gaps": ["under_wing", "behind_beak", "Under_Wing", "no good", 7]}))
+    assert m["gaps"] == ["under_wing", "behind_beak"]                                  # bottom up, as the manifest lists them
+    av.post("/avatar/api/avatars", json={"name": "bird", "model": m["id"]})
+    base = "/avatar/api/avatars/bird"
+    assert av.get(base + "/info").json()["gaps"] == ["under_wing", "behind_beak"]
+    item = av.post("/avatar/api/items/upload", files={"file": ("Twig.png", _png(), "image/png")}).json()["item"]["id"]
+
+    def send(kind, **kw):
+        r = av.post(f"{base}/{kind}", json={"id": "twig", **kw})
+        return r.status_code, (r.json()["items"][0] if r.status_code == 200 else r.json()["error"])
+
+    code, it = send("item_add", item=item, gap="UNDER_WING")                           # naming a gap is enough
+    assert code == 200 and (it["layer"], it["gap"]) == ("between", "under_wing")
+    assert send("item_update", x=20)[1]["gap"] == "under_wing"
+    it = send("item_update", layer="between", gap="behind_beak")[1]
+    assert (it["layer"], it["gap"]) == ("between", "behind_beak")
+    for layer in ("back", "front"):
+        it = send("item_update", layer=layer)[1]
+        assert (it["layer"], it["gap"]) == (layer, "")
+    code, error = send("item_update", gap="tail")
+    assert code == 404 and "under_wing, behind_beak" in error
+    code, error = send("item_update", layer="between")
+    assert code == 400 and "under_wing, behind_beak" in error
+    # the avatar shows something else for a while: the item keeps its gap and can still be moved
+    send("item_update", gap="under_wing")
+    av.post(base, json={"model": ""})
+    code, it = send("item_update", x=30)
+    assert code == 200 and (it["x"], it["layer"], it["gap"]) == (30, "between", "under_wing")
+    code, error = send("item_update", gap="under_wing")
+    assert code == 404 and "no gaps" in error
+
+
+def test_a_bad_gap_list_is_an_import_error(av, tmp_path, monkeypatch):
+    from hexcast_core import paths
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    r = av.post("/avatar/api/models/upload", files={"file": ("b.zip", _procedural_zip({"version": 1, "gaps": "hand"}), "application/zip")})
+    assert r.status_code == 400 and "gaps" in r.json()["error"]
+    av.post("/avatar/api/avatars", json={"name": "main", "model": _upload(av)["id"]})
+    assert av.get("/avatar/api/avatars/main/info").json()["gaps"] == []                # a Live2D model offers none
+
+
+@pytest.fixture(scope="module")
+def gaps():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, str(HERE / "avatar_engine_gaps.js"), str(ROOT / "catalog" / "avatar" / "static" / "avatar_engine.js")],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_a_renderer_only_hears_of_gaps_that_are_in_use(gaps):
+    assert gaps["plain"] == {"packet": False, "drawn": "halo < whole < hat", "pictures": 1}
+    assert gaps["cut"]["asked"] == ["under_outfit"]
+    assert gaps["moved"] == {"asked": None, "drawn": "whole < hat < plush", "pictures": 1}       # (and the extra picture is let go of)
+    assert gaps["hiddenAsks"] is None
+
+
+def test_an_item_is_drawn_between_the_pieces_of_a_frame(gaps):
+    assert gaps["waits"] == "whole < hat"                             # not in front of the avatar until the first cut frame is there
+    assert gaps["cut"]["drawn"] == "body < plush < outfit+head < hat" and gaps["cut"]["size"] == 1.8
+    assert gaps["three"]["asked"] == ["in_hand", "under_outfit", "behind_bangs"]
+    assert gaps["three"]["drawn"] == "palm < mug < body < plush < outfit+face < clip < bangs"
+    assert gaps["reordered"] == "face < clip < bangs < plush < palm < mug < hand"
+    assert gaps["picked"] is True and gaps["pickedBack"] is False
+
+
+def test_a_frame_without_a_gap_still_shows_everything(gaps):
+    assert gaps["missing"] == "palm < mug < body+outfit+face < plush < clip < bangs"
+    assert gaps["extra"] == "palm < mug < extra < body < plush < face < clip < top"
+    assert gaps["ignored"] == gaps["noGap"]["drawn"] == "whole < plush" and gaps["noGap"]["asked"] is None
+    assert gaps["disposed"] == "plush"
+    assert gaps["open"] == 0                                          # no picture is left behind in memory
+
+
 def test_procedural_import_preserves_existing_ids(av, tmp_path, monkeypatch):
     from hexcast_core import paths
     monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)

@@ -4,7 +4,9 @@
 'use strict';
 const fs = require('fs'), vm = require('vm');
 
-function load(file, extra) {                 // extra.PIXI: classes the stub should have for real (a Point with x and y ...)
+// extra.PIXI: classes the stub should have for real (a Point with x and y ...); extra.globals: what else the page has;
+// extra.files: scripts to run after the engine
+function load(file, extra) {
   const env = { clock: 1.7e9 };
   class C {
     constructor() { this.children = []; this.style = {}; this.position = { set() {} }; this.scale = { set() {} }; }
@@ -16,8 +18,9 @@ function load(file, extra) {                 // extra.PIXI: classes the stub sho
   sb.window.HexLipsync = { Analyzer: function () {
     this.out = { level: 0, open: 0, form: 0, volume: 0, frequency: 0.5, silence: 1, A: 0, I: 0, U: 0, E: 0, O: 0 };
     this.update = () => this.out; this.reset = () => {}; this.configure = () => {}; this.attachAnalyser = () => {}; } };
+  Object.assign(sb, extra && extra.globals);
   vm.createContext(sb);
-  vm.runInContext(fs.readFileSync(file, 'utf8'), sb);
+  [file].concat((extra && extra.files) || []).forEach(f => vm.runInContext(fs.readFileSync(f, 'utf8'), sb));
   return { HA: sb.window.HexAvatar, env };
 }
 

@@ -178,7 +178,54 @@ port.postMessage({
 
 Measure x and y as fractions of the bitmap width and height from the upper left. Use clockwise radians for angle (default 0). The pick radius is a fraction of bitmap height (default 0.05). Place an item by name for exact alignment. A click inside a radius stores the offset relative to the point's axes and radius, preserving placement across preview sizes. Where circles overlap the smallest relative distance wins. A missing point falls back to free placement for that frame. A user can save a custom offset with its own name. Built-in points belong to the model. Older packages without points keep free placement.
 
-For a prop that wraps behind individual fingers, draw the prop and the fingers in the renderer's own layer order. A Library item draws in front of or behind the entire avatar.
+#### Gaps between layers
+
+A Library item draws in front of or behind the whole avatar, unless the character offers *gaps* (Avatars 1.20): named spots in its drawing order where an item fits. Each gap is one line in the renderer. It costs nothing while no item uses it.
+
+1. List the gaps in `procedural.json`, bottom to top: `"gaps": ["in_right_hand", "under_outfit", "behind_bangs"]`. Up to 60 names, with the same spelling rules as pin points. Name each one after where the item ends up; the tab shows `behind_bangs` as "behind bangs".
+2. A draw packet has `gaps` when items are in some of them: `gaps: ["behind_bangs"]`. Without it, draw as always.
+3. When the drawing reaches one of those gaps, set aside what is on the canvas so far, and go on with an empty canvas.
+4. Send the pieces as `under`, in the order they were drawn. `bitmap` is what was drawn after the last gap.
+
+```js
+let asked = [], under = [];
+
+// Call this where an item may go, on the canvas the finished frame comes from.
+function gap(name) {
+  if (asked.includes(name)) under.push({gap: name, bitmap: canvas.transferToImageBitmap()});
+}
+
+function draw(data) {
+  // clear the canvas, then from back to front:
+  drawBody();
+  drawFace();
+  gap('behind_bangs');
+  drawBangs();
+}
+
+port.onmessage = ({data}) => {
+  if (data.type !== 'draw') return;
+  asked = data.gaps || [];
+  under = [];
+  const finished = draw(data);
+  const bitmap = canvas.transferToImageBitmap();
+  port.postMessage({type: 'frame', bitmap, under, finished}, [bitmap, ...under.map(u => u.bitmap)]);
+};
+```
+
+`transferToImageBitmap` belongs to an `OffscreenCanvas`; it takes the picture and leaves the canvas empty, with its transform and clip as they were. With WebGL, clear the canvas after it. With a canvas that is an element of the page, use `createImageBitmap(canvas)` followed by clearing the canvas, and await the bitmap before sending.
+
+Things to know:
+
+- **Both sides have to be drawn separately.** When two parts are one painting (an outfit painted onto the body), there is nothing to cut. Draw the whole painting, call `gap()`, then draw the part that belongs in front once more on its own. Do that second drawing only when the gap is asked for.
+- **Cut where edges are hard.** A part that fades softly into what is below it (a sleeve into a shoulder) shows that fade over the item. Put the gap below both parts instead.
+- **Effects stop at the gap.** `source-atop`, `multiply` and the like only see what was drawn since the last gap.
+- **Keep every piece the size of the frame**, and put it all in the same `frame` message, so the pieces are of one pose.
+- **A gap can be missing from a pose** (no hand in view). Leave it out of `under`; its items are then in front of the piece it would have cut. The order may also change from pose to pose.
+- **Add a pin point near the gap** ([above](#moving-pin-points)), so an item in it has something to follow.
+- Each gap in use is one more full picture per frame. Offer as many as make sense, but expect a large canvas to feel two or three at once.
+
+A prop that has to be shaped by the character, such as fingers curling around it one by one or a hat bending around horns, is still better drawn by the renderer itself.
 
 Test a new rig in the preview and overlay, including a held input during load, speech returning to silence, a looping motion interrupted by a second motion, and a model switch. Keep artwork and character code separate from catalog source.
 
@@ -223,6 +270,8 @@ Items pin to a PNGtuber's layers (they follow its bounce and wobble).
 ## Items
 
 On the **Items** tab add items from the library to the avatar. Their position is in % of the model's box (0,0 its top left), their size 1 = a quarter of the model's height, and they sit **in front of** or **behind** the model. They move, scale and turn with the avatar.
+
+**Between its layers.** A procedural avatar can offer *gaps*: spots between its layers, such as behind the hair or in the hand, where an item goes behind one part and in front of another. They are listed in the item's **Layer** menu under *Between its layers*, and in `gaps` of `GET /avatar/api/avatars/<name>/info`; a bot uses `"gap": "behind_bangs"` in `item_add` / `item_update`. Pin the item as well and it follows the avatar's movement. On a model without that gap the item is in front. Gaps take items; an avatar hanging from another one and a locked Soundboard clip still go in front or behind. Whoever makes the character decides which gaps there are ([how](#gaps-between-layers)).
 
 **Pin** an item and it is glued to the part of the model under it — a hat to the head, a drink to a hand — following that art mesh as it moves, tilts and turns (the item keeps its angle relative to it). Drag a pinned item in the preview and it re-pins wherever you drop it; drop it off the model and it is unpinned. Items take the avatar's light.
 
@@ -464,7 +513,7 @@ For values every frame (your own lipsync, head motion from a tracker of your own
 | `POST …/show` · `POST …/hide` | `{"fade": 0.4, "save": false}`; `POST …/visible` `{"state": "on"\|"off"\|"toggle"}` (or `{"visible": false}`) does the same, and `toggle` flips whatever it is now. The answer has `visible`. Without `save` it's for now: the saved **Visible** setting comes back when Hexcast restarts. Over the WebSocket: `{"cmd": "visible", "avatar": "main", "state": "toggle"}` |
 | `POST …/speak` | the audio: a multipart file field `audio`, the raw bytes as the body, or JSON `{"url": "https://…"}` / `{"audio_b64": "…"}`; options `volume` (0–2), `text` (for the log), `interrupt` (stop what is playing; otherwise lines queue), `wait=1` (answer when the line has finished) |
 | `POST …/stop_speaking` | |
-| `POST …/item_add` | `{"item": "halo", "id": "halo1", "x": 50, "y": 5, "scale": 1, "rotation": 0, "layer": "front"\|"back", "opacity": 1, "flip": false, "fps": 12, "anchor": "head_top", "locked": false}` — `anchor` glues it to one of the model's pin points (`…/info` lists them) |
+| `POST …/item_add` | `{"item": "halo", "id": "halo1", "x": 50, "y": 5, "scale": 1, "rotation": 0, "layer": "front"\|"back", "opacity": 1, "flip": false, "fps": 12, "anchor": "head_top", "locked": false}` — `anchor` glues it to one of the model's pin points; `"gap": "behind_bangs"` instead of `layer` puts it between the model's layers, for a model that offers gaps (`…/info` lists both). An unknown name is an error that lists the ones there are |
 | `POST …/item_update` | `{"id": "halo1", …any of the above…, "visible": false, "pin": null, "anchor": ""}` |
 | `POST …/attach` | `{"to": "hex", "anchor": "head_top", "x": 50, "y": 20, "dx": 0, "dy": -45, "layer": "front"\|"back", "follow_angle": true, "mirror": false}` — hang this avatar from another on the same overlay (a mini model on a head); `anchor` is a pin point of the *parent's* model, else `x` / `y` are a spot in its box (% of it) and `dx` / `dy` nudge this avatar's centre (% of its own size). Later calls change only what they name; a new `to` starts afresh. Saved with the avatar. An unknown parent or pin point, itself, a loop or more than 4 deep is an error |
 | `POST …/detach` | `{}` lets go (back to its own `x` / `y`), or `{"x": 61, "y": 70, "scale": 0.4, "rotation": 0, "flip": false}` to put it somewhere |
