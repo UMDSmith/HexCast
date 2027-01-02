@@ -33,6 +33,8 @@
  *   settings [[key, label, kind, extra, title]]   the Settings card (kind: int num text bool select clip category)
  *   reasons {reason: label}    ledger reasons of this game on top of the common ones
  *   textRows {key: [label, tooltip]}   the editor's text rows (keys of `appearance` that are in TEXT_MAX)
+ *   colors [[key, label, tooltip, fn(theme)]]   the editor's colour rows (keys of `appearance`): '' = the theme's own
+ *                              colour, which fn(THEMES[theme]) names so that the swatch can show it
  *   hint, scene, ledgerNote, doc       card wording (scene: 'scene' / 'board'; doc: docs/<doc>.md)
  *   controls(id), play(id), extra(id), footer(id)   markup of the game controls, the "play as" form, extra cards,
  *                              the cards under the API card (id(name) = element id)
@@ -480,6 +482,7 @@
     var self = this, k = this.key, def = this.def, keys = def.appearance, D = def.look, R = this.R();
     var P = 'rp-' + k + '-ed-';
     var texts = keys.filter(function (t) { return TEXT_MAX[t]; });
+    var colors = def.colors || [];
     var w = pick(this.cfgFull(), keys);
     w.x = clamp(num(w.x, 50), 0, 100);
     w.y = clamp(num(w.y, 50), 0, 100);
@@ -516,6 +519,10 @@
               '<button data-pos="15,85" title="Bottom Left">↙</button><button data-pos="50,85" title="Bottom">↓</button><button data-pos="85,85" title="Bottom Right">↘</button>' +
             '</div></div>' +
           selectRow(P + 'theme', 'Theme', def.themes) +
+          (colors.length ? '<div class="editor-row wrap"><label>Colors</label>' + colors.map(function (c) {
+            return '<span class="tog" style="display:inline-flex;align-items:center;gap:6px;font-size:12px" title="' + esc(c[2] || '') + '">' + esc(c[1]) +
+              ' <input type="color" id="' + P + c[0] + '"><button class="pick" id="' + P + c[0] + '-n" title="Back to the theme\'s own color">theme</button></span>';
+          }).join('') + '</div>' : '') +
           texts.map(textRow).join('') +
           '<div class="editor-row wrap"><label>Rules</label>' +
             '<label class="tog" style="min-width:122px"><input type="checkbox" id="' + P + 'show_rules"> rules box (bets open)</label>' +
@@ -630,18 +637,33 @@
       el.textContent = n + '/' + TEXT_MAX[t];
       el.style.color = n > TEXT_MAX[t] ? 'var(--amber-soft)' : '';
     }
+    // the theme's own colour (dimmed) until one is picked
+    function paintColors() {
+      var th = (R && R.THEMES && R.THEMES[w.theme]) || null;
+      colors.forEach(function (c) {
+        var own = /^#[0-9a-f]{6}$/i.test(w[c[0]] || ''), el = q('#' + P + c[0]);
+        el.value = own ? w[c[0]] : (th && c[3] && c[3](th)) || '#888888';
+        el.classList.toggle('dflt', !own);
+        q('#' + P + c[0] + '-n').disabled = !own;
+      });
+    }
     function syncControls() {
       slider.value = w.scale;
       theme.value = w.theme;
       if (theme.value !== w.theme) { theme.value = D.theme; w.theme = D.theme; }
       texts.forEach(function (t) { q('#' + P + t).value = w[t]; paintText(t); });
+      paintColors();
       cbs.forEach(function (c) { q('#' + P + c).checked = !!w[c]; });
       pmax.value = w.players_max;
       vol.value = w.sfx_volume;
       paintVol();
     }
     syncControls();
-    theme.onchange = function () { w.theme = theme.value; pushCfg(); };
+    theme.onchange = function () { w.theme = theme.value; paintColors(); pushCfg(); };
+    colors.forEach(function (c) {
+      q('#' + P + c[0]).oninput = function () { w[c[0]] = this.value; this.classList.remove('dflt'); q('#' + P + c[0] + '-n').disabled = false; pushCfg(); };
+      q('#' + P + c[0] + '-n').onclick = function () { w[c[0]] = ''; paintColors(); pushCfg(); };
+    });
     texts.forEach(function (t) {
       var el = q('#' + P + t);
       el.oninput = function () { w[t] = cut(el.value, TEXT_MAX[t]); paintText(t); pushCfg(); };   // empty = the default, live

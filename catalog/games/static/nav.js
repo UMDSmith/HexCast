@@ -16,6 +16,7 @@
     hexfall: { betting: 'taking bets', dropping: 'dropping a hex', over: 'game over' },
     climb: { betting: 'taking bets', climbing: 'climbing', over: 'game over' },
     derby: { betting: 'taking bets', racing: 'racing' },
+    slots: { betting: 'taking bets', spinning: 'rolling', over: 'showing result' },
     blackjack: { betting: 'taking bets', dealing: 'dealing', insurance: 'offering insurance', action: 'players acting', resolve: 'dealing out', dealer: 'dealer playing', settle: 'paying out', over: 'game over' } };
 
   function gameWord(key, state) {

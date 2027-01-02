@@ -14,7 +14,15 @@ posted by the account Hexcast is signed in as, so it needs a sign-in.
 
 The connection to Twitch is the shared twitch_core library (the same sign-in and channels as the Twitch plugin).
 Chat commands and bits come from the chat, so they work with only a channel name (anonymous chat); redeems need a
-sign-in as the channel's own account. There is no bot API: the routes below are the tab's.
+sign-in as the channel's own account.
+
+Every command has its own "who can use it": everyone, followers, subscribers, VIPs, mods or only the broadcaster, each
+level letting the ones above it in. Somebody it is not for can get a line in chat. A bot (or any other program) with
+commands of its own can ask the same question: POST /redeems/api/may, or {"cmd": "may"} on the socket /redeems/ws.
+Those two are the only routes meant for bots; the others are the tab's.
+
+The followers level, the line in chat and the question for bots come from the Command Permissions plugin by JocTeev
+(https://www.twitch.tv/jocteev), who shared it with Hexcast.
 
 The Twitch plugin asks `claims()` before an alert fires its own clip, so a redeem or a cheer with a sound here never
 plays two.
@@ -22,6 +30,7 @@ plays two.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import random
@@ -60,10 +69,19 @@ MAX_CLIPS = 10                  # sounds on one row (one of them plays, at rando
 MAX_WORDS = 5                   # commands on one row ("!airhorn !horn")
 MAX_MESSAGE = 500               # a chat line, as long as Twitch takes one
 KINDS = ("redeem", "command", "bits")
-WHO = ("everyone", "subs", "vips", "mods", "broadcaster")
+WHO = ("everyone", "followers", "subs", "vips", "mods", "broadcaster")       # each level lets the later ones in too
 RANK = {w: i for i, w in enumerate(WHO)}
-WHO_SAYS = {"subs": "subscribers", "vips": "VIPs", "mods": "moderators", "broadcaster": "the broadcaster"}
-DEFAULT_CONFIG: dict[str, Any] = {"on": True, "triggers": []}
+WHO_SAYS = {"followers": "followers", "subs": "subscribers", "vips": "VIPs", "mods": "moderators",
+            "broadcaster": "the broadcaster"}
+MAX_OUTSIDE = 50                # commands of other programs in the tab
+DEFAULT_CONFIG: dict[str, Any] = {
+    "on": True,
+    "tell": True,               # somebody a command is not for gets a line in chat ({user}, {command}, {who}, {channel})
+    "say_followers": "@{user} that one is for followers. Hit follow and try it again, it works right away!",
+    "say_others": "@{user} that one is for {who}.",
+    "triggers": [],
+    "outside": [],              # commands a bot answers itself and asks about: {command, what, by, who}
+}
 TRIGGER_DEFAULTS: dict[str, Any] = {
     "id": "",
     "kind": "redeem",           # redeem | command | bits
@@ -80,7 +98,7 @@ TRIGGER_DEFAULTS: dict[str, Any] = {
     "throw_how": "throw",       # throw (each flies at the streamer) | rain (from above; the ones that land hit) |
                                 # stream (a jet from one side) | drop (they land on the streamer and slide off) |
                                 # giant (one big one) | bullseye (starts a round)
-    "who": "everyone",          # command: who may use it (everyone | subs | vips | mods | broadcaster)
+    "who": "everyone",          # command: who may use it (everyone | followers | subs | vips | mods | broadcaster)
     "cooldown": 30,             # command: seconds before anyone can use it again
     "user_cooldown": 0,         # command: seconds before the same viewer can use it again
     "channel": "primary",       # primary | all | a channel's login
@@ -187,10 +205,7 @@ def clean_trigger(raw: Any, base: dict | None = None) -> dict:
         t["message"] = " ".join(str(raw["message"] if raw["message"] is not None else "").split())
     if len(t["message"]) > MAX_MESSAGE:
         raise Problem(f"a chat message is at most {MAX_MESSAGE} characters")
-    if "who" in raw:
-        t["who"] = str(raw["who"] or "everyone").strip().lower()
-    if t["who"] not in WHO:
-        raise Problem(f"'{t['who']}' is not one of {', '.join(WHO)}")
+    t["who"] = clean_who(raw["who"] if "who" in raw else t["who"])
     if "channel" in raw:
         t["channel"] = str(raw["channel"] if raw["channel"] is not None else "").strip()
     channel = tc.clean_login(t["channel"]) or "primary"
@@ -202,12 +217,43 @@ def clean_trigger(raw: Any, base: dict | None = None) -> dict:
     return {k: t[k] for k in TRIGGER_DEFAULTS}
 
 
+def clean_who(value: Any) -> str:
+    who = str(value or "everyone").strip().lower()
+    if who not in WHO:
+        raise Problem(f"'{who}' is not one of {', '.join(WHO)}")
+    return who
+
+
+def clean_outside(raw: Any) -> dict:
+    """A command of another program: {"command": "!shame", "what": "the wall", "by": "My bot", "who": "followers"}."""
+    if not isinstance(raw, dict):
+        raise Problem("a command is an object")
+    words = clean_command(str(raw.get("command") or "").strip()[:200]).split()
+    if not words:
+        raise Problem("which command? send {\"command\": \"shame\"}")
+    text = {k: " ".join(str(raw.get(k) or "").split()) for k in ("what", "by")}
+    return {"command": words[0], "what": text["what"][:80], "by": text["by"][:40] or "Another program",
+            "who": clean_who(raw.get("who"))}
+
+
 def clean_config(raw: Any) -> dict:
     if not isinstance(raw, dict):
         raw = {}
     cfg = dict(DEFAULT_CONFIG)
-    if "on" in raw:
-        cfg["on"] = bool(raw["on"])
+    for key in ("on", "tell"):
+        if key in raw:
+            cfg[key] = bool(raw[key])
+    for key in ("say_followers", "say_others"):
+        if key in raw:
+            cfg[key] = " ".join(str(raw[key] if raw[key] is not None else "").split()) or DEFAULT_CONFIG[key]
+            if len(cfg[key]) > MAX_MESSAGE:
+                raise Problem(f"a chat message is at most {MAX_MESSAGE} characters")
+    outside = raw.get("outside", [])
+    if not isinstance(outside, list):
+        raise Problem("outside is a list")
+    if len(outside) > MAX_OUTSIDE:
+        raise Problem(f"at most {MAX_OUTSIDE} commands of other programs")
+    cfg["outside"] = list({o["command"]: o for o in map(clean_outside, outside)}.values())
     rows = raw.get("triggers", [])
     if not isinstance(rows, list):
         raise Problem("triggers is a list")
@@ -319,10 +365,12 @@ def match_command(text: str, login: str) -> dict | None:
 
 
 def rank(msg: dict, login: str) -> int:
-    """Where a chatter stands: 0 everyone, 1 subscriber, 2 VIP, 3 moderator, 4 the broadcaster."""
+    """Where a chatter stands by what the chat line says: a RANK, from everyone to the broadcaster. Nothing in a line
+    says who follows: a follower is "everyone" here, and follows() asks Twitch when it matters."""
     f = msg.get("flags") or {}
-    who = str((msg.get("user") or {}).get("login") or "").lower()
-    if f.get("broadcaster") or who == login:
+    user, ch = msg.get("user") or {}, tc.STATE.channel(login)
+    who, uid = str(user.get("login") or "").lower(), str(user.get("id") or "")
+    if f.get("broadcaster") or (who and who == login) or (uid and ch is not None and uid == str(ch.id or "")):
         return RANK["broadcaster"]
     if f.get("mod"):
         return RANK["mods"]
@@ -581,6 +629,165 @@ def _secs(n: float) -> str:
     return f"{n} s" if n < 120 else f"{math.ceil(n / 60)} min"
 
 
+# --------------------------------------------------------------------------
+# who may use a command (from Command Permissions, by JocTeev - https://www.twitch.tv/jocteev)
+# --------------------------------------------------------------------------
+
+FOLLOWS_FOR = 1800.0            # how long "follows" is believed
+NOT_FOR = 20.0                  # "does not follow": soon asked again (a new follow also arrives as an event, at once)
+ASK_MAX = 4.0                   # longer than this without an answer from Twitch: they may
+TELL_ONE = 120.0                # the line in chat: this far apart for one viewer ...
+TELL_ALL = 6.0                  # ... and this far apart in one channel
+MAX_KNOWN = 5000
+KNOWN: dict[tuple[str, str], tuple[bool, float]] = {}     # (channel, user id) -> (follows, since when that is known)
+TOLD: dict[tuple[str, str], float] = {}                   # (channel, viewer; "" = anybody) -> when they were told
+FOLLOW_ERR: dict[str, str] = {}                           # channel -> why Twitch did not say who follows, the last time
+JOBS: set[asyncio.Task] = set()                           # commands waiting for Twitch to say who follows
+
+
+def _follow_setup(login: str) -> str:
+    """What keeps Hexcast from asking Twitch who follows a channel, or ''."""
+    ch = tc.STATE.channel(login)
+    if ch is None:
+        return (f"#{login} is not a channel Hexcast watches - add it in the Twitch connection box" if login
+                else "no channel - add yours in the Twitch connection box")
+    try:
+        acct = tc.acting_account(ch, "moderator:read:followers")
+    except tc.TwitchError as exc:
+        return str(exc)
+    # Twitch shows the followers to the channel and its mods only. Whether this account is one, the follow events say:
+    # they need the same.
+    if any(re.match(r"channel\.follow \(40[13]\b", f) for f in ch.subs_failed):
+        if acct.user_login.lower() == login:
+            return f"Twitch refused to show who follows #{login} - connect {login} again in the Twitch connection box"
+        return f"Twitch does not show {acct.user_login} who follows - make it a moderator of #{login}, or sign in as {login}"
+    return ""
+
+
+def _follow_problem(login: str) -> str:
+    return _follow_setup(login) or FOLLOW_ERR.get(login, "")
+
+
+def _known(uid: str, login: str) -> bool | None:
+    """Whether they follow, when Twitch said so not long ago."""
+    got = KNOWN.get((login, uid))
+    if got is None or time.time() - got[1] > (FOLLOWS_FOR if got[0] else NOT_FOR):
+        return None
+    return got[0]
+
+
+async def follows(uid: str, login: str) -> bool:
+    """Whether a viewer follows the channel. No answer from Twitch counts as yes: a hiccup must not lock people out
+    (the row's status line says so meanwhile)."""
+    known = _known(uid, login)
+    if known is not None:
+        return known
+    if not uid or _follow_setup(login):
+        return True
+    asked = time.time()
+    try:
+        since = await asyncio.wait_for(tc.followed_at(uid, login), ASK_MAX)
+    except Exception as exc:
+        quiet = isinstance(exc, (asyncio.TimeoutError, httpx.HTTPError))
+        why = "Twitch did not answer when asked who follows" if quiet else str(exc) or type(exc).__name__
+        if FOLLOW_ERR.get(login) != why:
+            tc.note(f"bot-free redeems: #{login}: {why} - everybody can use the followers commands meanwhile")
+        FOLLOW_ERR[login] = why
+        return True
+    FOLLOW_ERR.pop(login, None)
+    got = KNOWN.get((login, uid))
+    if since is None and got is not None and got[0] and got[1] >= asked:
+        return True                                 # they followed while Twitch was being asked
+    if len(KNOWN) >= MAX_KNOWN:
+        KNOWN.clear()
+    KNOWN[(login, uid)] = (since is not None, time.time())
+    return since is not None
+
+
+async def tell(who: str, viewer: str, name: str, word: str, login: str) -> bool:
+    """Say in chat who a command is for, to somebody it is not for - not too often. True when the line went out.
+    (A command only the broadcaster may use stays a secret.)"""
+    if not CONFIG["on"] or not CONFIG["tell"] or who not in ("followers", "subs", "vips", "mods"):
+        return False
+    now = time.time()
+    if now - TOLD.get((login, viewer), -1e18) < TELL_ONE or now - TOLD.get((login, ""), -1e18) < TELL_ALL:
+        return False
+    TOLD[(login, viewer)] = TOLD[(login, "")] = now
+    if len(TOLD) > MAX_LAST_BY:
+        for key in [k for k, ts in TOLD.items() if now - ts >= TELL_ONE]:
+            TOLD.pop(key, None)
+    line = CONFIG["say_followers" if who == "followers" else "say_others"]
+    err = await say(fill(line, login, user=name, command=word, who=WHO_SAYS[who]), login)
+    if err:
+        tc.note(f"bot-free redeems: {word} in #{login}: {err}")
+    return not err
+
+
+async def turn_away(who: str, viewer: str, name: str, word: str, login: str, t: dict | None = None) -> bool:
+    """A command that is not for them: noted in Recent, and said in chat (True when it was)."""
+    entry = log("command", word, name, login, "skipped", f"only {WHO_SAYS[who]} can use it", t)
+    entry["said"] = await tell(who, viewer, name, word, login)
+    await HUB.status()
+    return entry["said"]
+
+
+def _held(t: dict, viewer: str, name: str, login: str, standing: int) -> str:
+    """Which cooldown holds a command back, or ''."""
+    if standing >= RANK["broadcaster"]:             # the broadcaster is never held up (testing on stream)
+        return ""
+    now = time.time()
+    wait = t["cooldown"] - (now - LAST_USED.get((t["id"], login), -1e18))
+    if wait > 0:
+        return f"on cooldown ({_secs(wait)} left)"
+    wait = t["user_cooldown"] - (now - LAST_BY.get((t["id"], login, viewer), -1e18))
+    return f"{name} used it - wait {_secs(wait)}" if wait > 0 else ""
+
+
+async def use_command(t: dict, word: str, user: dict, login: str, standing: int) -> None:
+    """A command row somebody typed: who may and the cooldowns checked, then it plays."""
+    name = str(user.get("name") or user.get("login") or "someone")
+    viewer = str(user.get("login") or name).lower()
+    may = standing >= RANK[t["who"]]
+    if not may and t["who"] != "followers":
+        await turn_away(t["who"], viewer, name, word, login, t)
+        return
+    why = _held(t, viewer, name, login, standing)
+    if not why and not may:
+        if not await follows(str(user.get("id") or ""), login):
+            await turn_away(t["who"], viewer, name, word, login, t)
+            return
+        why = _held(t, viewer, name, login, standing)          # (somebody else may have used it meanwhile)
+    if why:
+        log("command", word, name, login, "skipped", why, t)
+        await HUB.status()
+        return
+    row, mine = (t["id"], login), (t["id"], login, viewer)
+    before = LAST_USED.get(row), LAST_BY.get(mine)
+    LAST_USED[row] = LAST_BY[mine] = time.time()    # from before it plays: one that comes in meanwhile is held
+    err = "stopped"
+    try:
+        err = await fire(t, "command", word, name, login)
+    finally:
+        if err:                                     # a sound nobody heard does not start the cooldown
+            for d, key, was in ((LAST_USED, row, before[0]), (LAST_BY, mine, before[1])):
+                d.pop(key, None)
+                if was is not None:
+                    d[key] = was
+    _forget_old_viewers(time.time())
+
+
+async def _in_its_own_time(t: dict, word: str, user: dict, login: str, standing: int) -> None:
+    try:
+        await use_command(t, word, user, login, standing)
+    except Exception as exc:
+        tc.note(f"bot-free redeems: {word} in #{login} failed: {type(exc).__name__}: {exc}")
+
+
+def stop_jobs() -> None:
+    for job in list(JOBS):
+        job.cancel()
+
+
 async def on_chat(msg: dict, ch: tc.ChannelRT) -> None:
     """A chat line: a cheer plays its bits row, a command its command row (who may, and the cooldowns, checked)."""
     if not CONFIG["on"]:
@@ -605,32 +812,21 @@ async def on_chat(msg: dict, ch: tc.ChannelRT) -> None:
         return
     word = command_word(str(msg.get("text") or ""))
     standing = rank(msg, login)
-    if standing < RANK[t["who"]]:
-        log("command", word, name, login, "skipped", f"only {WHO_SAYS[t['who']]} can use it", t)
-        await HUB.status()
+    if (t["who"] == "followers" and standing < RANK["followers"]
+            and _known(str(user.get("id") or ""), login) is None and not _follow_setup(login)):
+        job = asyncio.get_running_loop().create_task(_in_its_own_time(t, word, user, login, standing))
+        JOBS.add(job)                               # Twitch has to be asked: the rest of chat does not wait for it
+        job.add_done_callback(JOBS.discard)
         return
-    now = time.time()
-    viewer = str(user.get("login") or name).lower()
-    if standing < RANK["broadcaster"]:             # the broadcaster is never held up (testing on stream)
-        wait = t["cooldown"] - (now - LAST_USED.get((t["id"], login), -1e18))
-        if wait > 0:
-            log("command", word, name, login, "skipped", f"on cooldown ({_secs(wait)} left)", t)
-            await HUB.status()
-            return
-        wait = t["user_cooldown"] - (now - LAST_BY.get((t["id"], login, viewer), -1e18))
-        if wait > 0:
-            log("command", word, name, login, "skipped", f"{name} used it - wait {_secs(wait)}", t)
-            await HUB.status()
-            return
-    if not await fire(t, "command", word, name, login):
-        LAST_USED[(t["id"], login)] = now           # (a sound nobody heard does not start the cooldown)
-        LAST_BY[(t["id"], login, viewer)] = now
-        _forget_old_viewers(now)
+    await use_command(t, word, user, login, standing)
 
 
 async def on_event(kind: str, ev: dict, msg_id: str | None, ch: tc.ChannelRT) -> None:
     """A channel point redemption plays its reward's row. Cooldowns and limits are the reward's own, on Twitch:
-    the viewer has spent the points by now, so nothing here holds a redeem back."""
+    the viewer has spent the points by now, so nothing here holds a redeem back. (And a new follower is one from
+    now on: the followers commands work for them right away.)"""
+    if kind == "channel.follow" and ev.get("user_id"):
+        KNOWN[(ch.login, str(ev["user_id"]))] = (True, time.time())
     if kind != REDEEM or not CONFIG["on"]:
         return
     if not SEEN.first(f"redeem:{ev.get('id') or msg_id or ''}"):
@@ -743,7 +939,15 @@ def problem(t: dict, earlier: list[dict], clips: list[str] | None, things: list[
     why = _redeem_problem(logins[0]) if t["kind"] == "redeem" else _chat_problem(logins[0])
     if not why and t["message"]:
         why = next((w for w in map(_say_problem, logins) if w), "")
+    if not why and t["kind"] == "command" and t["who"] == "followers":
+        why = _open_to_all(logins)
     return why
+
+
+def _open_to_all(logins: list[str]) -> str:
+    """Why a followers command is open to everybody at the moment, or ''."""
+    why = next((w for w in map(_follow_problem, logins) if w), "")
+    return f"everybody can use it for now, Hexcast cannot see who follows: {why}" if why else ""
 
 
 async def status() -> dict:
@@ -757,8 +961,11 @@ async def status() -> dict:
     channels = []
     for r in tc.configured_channels():
         channels.append({"login": r["login"], "label": r.get("label", ""), "enabled": r.get("enabled", True),
-                         "redeems": _redeem_problem(r["login"]), "chat": _chat_problem(r["login"])})
-    return {"on": CONFIG["on"], "triggers": rows, "recent": list(RECENT)[::-1], "channels": channels,
+                         "redeems": _redeem_problem(r["login"]), "chat": _chat_problem(r["login"]),
+                         "say": _say_problem(r["login"])})
+    p = tc.primary_login()
+    outside = [{**o, "problem": _open_to_all([p]) if o["who"] == "followers" else ""} for o in CONFIG["outside"]]
+    return {"on": CONFIG["on"], "triggers": rows, "outside": outside, "recent": list(RECENT)[::-1], "channels": channels,
             "clips": clips, "throw": things, "panels": len(HUB.panels), "now": time.time()}
 
 
@@ -802,7 +1009,64 @@ async def fetch_rewards(login: str = "") -> list[dict]:
 
 
 # --------------------------------------------------------------------------
-# routes - the tab's (there is no bot API)
+# commands of other programs: a bot asks who may use them
+# --------------------------------------------------------------------------
+
+def _outside(body: dict) -> dict:
+    """The command a program asks about. One that is new gets its place in the tab, with the `who` it came with;
+    from then on the tab decides."""
+    global CONFIG
+    new = clean_outside(body)
+    for o in CONFIG["outside"]:
+        if o["command"] == new["command"]:
+            return o
+    if len(CONFIG["outside"]) < MAX_OUTSIDE:
+        CONFIG = save_config({**CONFIG, "outside": [*CONFIG["outside"], new]})
+    return new
+
+
+async def hello(body: dict) -> dict:
+    """{"command": "shame", "what": "the wall", "by": "My bot", "who": "followers"} - a program tells which command it
+    has, when it starts."""
+    o = _outside(body)
+    if o not in CONFIG["outside"]:
+        raise Problem(f"the tab holds {MAX_OUTSIDE} commands of other programs - remove one there first")
+    await HUB.status()
+    return {"ok": True, "command": o["command"], "who": o["who"]}
+
+
+async def may(body: dict) -> dict:
+    """{"command": "shame", "id": "123", "name": "Ann", "flags": {"sub": false, "vip": false, "mod": false}} - may
+    this viewer use it? `told`: they just got the line in chat that says who it is for."""
+    login = tc.clean_login(str(body.get("channel") or "")) or tc.primary_login()
+    if body.get("channel") and tc.STATE.channel(login) is None:
+        raise Problem(f"'{login}' is not a channel Hexcast watches")
+    flags = body.get("flags") if isinstance(body.get("flags"), dict) else {}
+    uid, name = str(body.get("id") or "").strip(), str(body.get("name") or body.get("login") or "").strip()[:40]
+    n = len(CONFIG["outside"])
+    o = _outside(body)
+    if len(CONFIG["outside"]) != n:
+        await HUB.status()
+    user = {"id": uid, "login": str(body.get("login") or name).strip().lower(), "name": name or "someone"}
+    answer = {"ok": True, "command": o["command"], "who": o["who"], "told": False}
+    standing = rank({"flags": flags, "user": user}, login)
+    if standing >= RANK[o["who"]]:
+        return answer
+    if o["who"] == "followers":
+        if not uid:
+            return {**answer, "note": "send the viewer's Twitch user id: without it nobody can be looked up"}
+        if await follows(uid, login):
+            why = _follow_problem(login)
+            return {**answer, "note": f"Hexcast cannot see who follows, so everybody may: {why}"} if why else answer
+    told = await turn_away(o["who"], user["login"] or uid, user["name"], o["command"], login)
+    return {**answer, "ok": False, "told": told}
+
+
+SOCKET_CALLS = {"hello": hello, "may": may}
+
+
+# --------------------------------------------------------------------------
+# routes
 # --------------------------------------------------------------------------
 
 router = APIRouter(prefix="/redeems", tags=["bot_free_redeems"])
@@ -841,11 +1105,12 @@ async def api_config():
 
 @router.post("/api/config")
 async def api_set_config(request: Request):
-    """{on?, triggers?} - what is left out stays; `triggers` replaces the whole list."""
+    """{on?, triggers?, tell?, say_followers?, say_others?} - what is left out stays; `triggers` replaces the whole
+    list. (The commands of other programs are changed one by one: /api/outside.)"""
     global CONFIG
     try:
         body = await _body(request)
-        CONFIG = save_config({**CONFIG, **{k: body[k] for k in ("on", "triggers") if k in body}})
+        CONFIG = save_config({**CONFIG, **{k: body[k] for k in ("on", "triggers", "tell", "say_followers", "say_others") if k in body}})
     except Problem as exc:
         return _bad(exc)
     keep = {t["id"] for t in CONFIG["triggers"]}
@@ -854,6 +1119,43 @@ async def api_set_config(request: Request):
             d.pop(k, None)
     await HUB.status()
     return {"ok": True, "config": CONFIG}
+
+
+@router.post("/api/outside")
+async def api_outside(request: Request):
+    """The tab's: {"command": "!shame", "who": "subs"} changes who may use a command of another program,
+    {"command": "!shame", "remove": true} takes it off the list."""
+    global CONFIG
+    try:
+        body = await _body(request)
+        asked = clean_outside(body)
+        if not any(o["command"] == asked["command"] for o in CONFIG["outside"]):
+            return _bad(Problem(f"{asked['command']} is not in the list"), 404)
+        rows = [o if o["command"] != asked["command"] else None if body.get("remove") else {**o, "who": asked["who"]}
+                for o in CONFIG["outside"]]
+        CONFIG = save_config({**CONFIG, "outside": [o for o in rows if o]})
+    except Problem as exc:
+        return _bad(exc)
+    await HUB.status()
+    return {"ok": True, "outside": CONFIG["outside"]}
+
+
+@router.post("/api/hello")
+async def api_hello(request: Request):
+    """For bots, see hello()."""
+    try:
+        return await hello(await _body(request))
+    except (Problem, ValueError) as exc:
+        return _bad(exc)
+
+
+@router.post("/api/may")
+async def api_may(request: Request):
+    """For bots, see may()."""
+    try:
+        return await may(await _body(request))
+    except (Problem, ValueError) as exc:
+        return _bad(exc)
 
 
 @router.get("/api/rewards")
@@ -912,14 +1214,31 @@ async def api_test(request: Request):
 
 @router.websocket("/ws")
 async def ws_status(ws: WebSocket):
-    """The tab's live status: {"type": "status", "status": {...}} now and after anything changes."""
+    """The tab's live status: {"type": "status", "status": {...}} now and after anything changes. And for bots:
+    {"cmd": "may", "command": "shame", "id": "123", ..., "rid": 1} (and "hello") like the REST calls; the reply is
+    {"type": "result", "cmd": "may", "ok": true, ...} with the `rid` you sent."""
     await ws.accept()
     HUB.panels.add(ws)
     await tc.ensure_started()
     try:
         await ws.send_text(json.dumps({"type": "status", "status": await status()}))
         while True:
-            await ws.receive_text()                 # (nothing to answer - this only keeps the socket open)
+            try:
+                msg = json.loads(await ws.receive_text())
+            except ValueError:
+                await ws.send_text(json.dumps({"type": "result", "ok": False, "error": "not JSON"}))
+                continue
+            if not isinstance(msg, dict):
+                continue
+            kind = str(msg.get("cmd") or "")
+            try:
+                res = await SOCKET_CALLS[kind](msg) if kind in SOCKET_CALLS else {
+                    "ok": False, "error": f"unknown cmd '{kind}' - one of {', '.join(SOCKET_CALLS)}"}
+            except Problem as exc:
+                res = {"ok": False, "error": str(exc)}
+            if msg.get("rid") is not None:
+                res["rid"] = msg["rid"]
+            await ws.send_text(json.dumps({"type": "result", "cmd": kind, **res}))
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:

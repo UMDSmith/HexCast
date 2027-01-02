@@ -12,6 +12,7 @@ def setup(ctx):
     redeems.attach(ctx.app, ctx.port)
     for stop in (tc.on_chat(redeems.on_chat), tc.on_event(redeems.on_event), tc.on_status(redeems.on_status)):
         ctx.on_shutdown(stop)
+    ctx.on_shutdown(redeems.stop_jobs)
 
 
 async def teardown(ctx):

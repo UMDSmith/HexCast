@@ -1,0 +1,21 @@
+{
+  "id": "games_slots",
+  "name": "Slot Machine",
+  "version": "1.1.0",
+  "parent": "games",
+  "description": "A slot machine for chat: a bet starts it, everybody who bet rides the same roll on three reels with five win lines. Your own pictures on the reels, each with its own odds, payout and voice - or your avatars.",
+  "icon": "🎰",
+  "color": "#e0392b",
+  "category": "Games",
+  "author": "UMDSmith",
+  "help": {
+    "file": "help.html",
+    "toc": [
+      {
+        "id": "slots",
+        "label": "Slot Machine"
+      }
+    ]
+  },
+  "order": 90
+}

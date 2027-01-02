@@ -92,6 +92,19 @@
     .tr-line .tr-btns{margin-top:0;min-height:0}
   }
 
+  /* what chat hears, and the commands of other programs */
+  .tell{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+  .tell-lines{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:12px}
+  .tell .hint{margin:10px 0 0}
+  .tell .warnline{margin:12px 0 0}
+  .out{display:grid;grid-template-columns:minmax(150px,1fr) minmax(220px,300px) auto;gap:12px;align-items:center;
+       border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:8px;background:#0d0d12}
+  .out b{display:block;overflow-wrap:anywhere} .out small{color:var(--dim);font-size:12.5px}
+  .out .bad{grid-column:1/-1;color:var(--warn);font:12.5px/1.6 var(--mono)}
+  .credit{color:var(--dim);font-size:12.5px;text-align:center;margin:22px 0 0}
+  .credit a{color:var(--ink)}
+  @media (max-width:620px){ .out{grid-template-columns:1fr auto} .out select{grid-column:1/-1;grid-row:2} }
+
   /* what happened */
   .recent{font:12.5px/1.5 var(--mono)}
   .recent .ev{display:grid;grid-template-columns:70px 22px minmax(120px,1fr) minmax(90px,.8fr) 2fr;gap:10px;padding:6px 0;border-top:1px solid var(--line)}
@@ -174,13 +187,34 @@
     <h2>Chat commands</h2>
     <p class="hint">A chat line that starts with the command plays the sound - <code>!airhorn</code>, or several on one row
       (<code>!airhorn !horn</code>) - or answers in chat: <code>!discord</code> with your Discord address in
-      <i>Say in chat</i> and no sound. Choose who may use it; the cooldown holds it for everyone and the second one for the same
-      viewer. You, the broadcaster, are never held up, so you can test.</p>
+      <i>Say in chat</i> and no sound. Choose who may use it - everyone, your followers, subscribers, VIPs or mods; the
+      cooldown holds it for everyone and the second one for the same viewer. You, the broadcaster, are never held up, so
+      you can test.</p>
     <p class="hint">With more than one command a list appears here: pick the command you want to change and only that
       one is shown. All of them stay on.</p>
     <div id="cmd-note" class="warnline" hidden></div>
     <div id="list-command"></div>
     <div class="row" style="margin-top:4px"><button class="sec" data-add="command">+ Add a command</button></div>
+    <div class="tell" id="tell-box" hidden>
+      <label class="sw"><input type="checkbox" id="tell"> Tell a viewer in chat when a command is not for them</label>
+      <div id="tell-more">
+        <div class="tell-lines">
+          <label class="f">For a followers command<input id="say_followers" maxlength="500"></label>
+          <label class="f">For a subscriber, VIP or mod command<input id="say_others" maxlength="500"></label>
+        </div>
+        <p class="hint">Said once every 2 minutes at most to the same viewer. Filled in for you: <code>{user}</code>,
+          <code>{command}</code>, <code>{channel}</code>, and <code>{who}</code> (subscribers, VIPs or moderators). Empty a
+          box and save to get our line back. A command that is only for you never says anything.</p>
+        <div class="warnline" id="tell-note" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="outside-card" hidden>
+    <h2>Commands of your bot</h2>
+    <p class="hint">Commands another program answers itself. It asks Hexcast who may use them, and you choose that here.
+      A change counts right away, there is nothing to save.</p>
+    <div id="list-outside"></div>
   </div>
 
   <div class="card">
@@ -197,6 +231,9 @@
     <p class="hint">The last redeems, commands and cheers, newest first, and what each one did.</p>
     <div class="recent" id="recent"></div>
   </div>
+
+  <p class="credit">Command permissions (followers commands, the line in chat, the check for bots) made by
+    <a href="https://www.twitch.tv/jocteev" target="_blank" rel="noopener">JocTeev</a> and shared with Hexcast.</p>
 </main>
 
 <div class="savebar"><span class="dirty" id="dirty"></span>
@@ -214,7 +251,8 @@ function toast(msg){
 }
 var MAX_CLIPS = 10, MAX_ROWS = 200;
 var KINDS = ['redeem', 'command', 'bits'];
-var WHO = [['everyone', 'Everyone'], ['subs', 'Subscribers, VIPs and mods'], ['vips', 'VIPs and mods'],
+var WHO = [['everyone', 'Everyone'], ['followers', 'Followers, subscribers, VIPs and mods'],
+           ['subs', 'Subscribers, VIPs and mods'], ['vips', 'VIPs and mods'],
            ['mods', 'Moderators only'], ['broadcaster', 'Only me (the broadcaster)']];
 var SAVED = null;            // the config as saved
 var DRAFT = null;            // what the tab shows (edits not saved yet)
@@ -239,8 +277,11 @@ function cleanRows(rows){
     return c;
   });
 }
+function settings(cfg){                                  // what Save sends (the bot's commands are not part of it)
+  return {on: cfg.on, tell: cfg.tell, say_followers: cfg.say_followers, say_others: cfg.say_others, triggers: cleanRows(cfg.triggers)};
+}
 function isDirty(){
-  return SAVED && DRAFT && JSON.stringify(SAVED) !== JSON.stringify({on: DRAFT.on, triggers: cleanRows(DRAFT.triggers)});
+  return SAVED && DRAFT && JSON.stringify(settings(SAVED)) !== JSON.stringify(settings(DRAFT));
 }
 function markDirty(){ $('dirty').textContent = isDirty() ? 'Not saved yet' : ''; }
 function blank(kind){
@@ -357,8 +398,7 @@ function rowHtml(t, i){
   else if(t.kind === 'command') trigger = '<label class="f">Command<input class="r-command" value="' + esc(t.command) + '" placeholder="!airhorn" maxlength="200"></label>';
   else trigger = '<label class="f">At least (bits)<input type="number" class="r-bits" min="1" max="1000000" value="' + esc(t.bits) + '"></label>';
   if(t.kind === 'command'){
-    more += '<label class="f">Who can use it<select class="r-who">' + WHO.map(function(w){
-      return '<option value="' + w[0] + '"' + (w[0] === t.who ? ' selected' : '') + '>' + esc(w[1]) + '</option>'; }).join('') + '</select></label>';
+    more += '<label class="f">Who can use it<select class="r-who">' + whoOptions(t.who) + '</select></label>';
     more += '<label class="f">Cooldown (seconds)<input type="number" class="r-cooldown" min="0" max="86400" value="' + esc(t.cooldown) + '"></label>';
     more += '<label class="f">Same viewer again after (seconds)<input type="number" class="r-ucooldown" min="0" max="86400" value="' + esc(t.user_cooldown) + '"></label>';
   }
@@ -423,8 +463,50 @@ function dropRow(i){
   }
 }
 
+function whoOptions(sel){
+  return WHO.map(function(w){ return '<option value="' + w[0] + '"' + (w[0] === sel ? ' selected' : '') + '>' + esc(w[1]) + '</option>'; }).join('');
+}
+
+/* ---------------------------------------------------------------- the line in chat, and the commands of other programs */
+var TELLS = ['followers', 'subs', 'vips', 'mods'];       // who a line in chat is said for
+function outside(){ return (STATUS && STATUS.outside) || []; }
+function paintTell(){
+  var limited = DRAFT.triggers.some(function(t){ return t.kind === 'command' && TELLS.indexOf(t.who) >= 0; })
+    || outside().some(function(o){ return TELLS.indexOf(o.who) >= 0; });
+  $('tell-box').hidden = !limited;                       // (nobody is held back: nothing to tell)
+  $('tell-more').hidden = !DRAFT.tell;
+  var ch = channels()[0], why = ch && ch.say ? ch.say.replace(/^chat message: /, '') : '';
+  $('tell-note').hidden = !why;
+  $('tell-note').textContent = why ? 'Hexcast cannot say it yet: ' + sentence(why) : '';
+}
+var outDrawn = '';
+function paintOutside(){
+  var list = outside(), now = JSON.stringify(list);
+  $('outside-card').hidden = !list.length;
+  if(now === outDrawn) return;
+  outDrawn = now;
+  var at = document.activeElement, on = at && at.closest && at.closest('.out') ? [at.closest('.out').dataset.cmd, at.tagName] : null;
+  $('list-outside').innerHTML = list.map(function(o){
+    return '<div class="out" data-cmd="' + esc(o.command) + '"><span><b>' + esc(o.command) + '</b><small>' + esc([o.what, o.by].filter(function(x){ return x; }).join(' - ')) + '</small></span>'
+      + '<select class="o-who" aria-label="Who can use ' + esc(o.command) + '">' + whoOptions(o.who) + '</select>'
+      + '<button class="sec o-del" title="Take it off this list. If the program asks about it again, it comes back.">&times;</button>'
+      + (o.problem ? '<div class="bad">' + esc(o.problem) + '</div>' : '') + '</div>';
+  }).join('');
+  if(on) document.querySelectorAll('.out').forEach(function(row){
+    if(row.dataset.cmd === on[0] && row.querySelector(on[1])) row.querySelector(on[1]).focus();
+  });
+}
+function setOutside(body, done){
+  fetch('/redeems/api/outside', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
+    .then(function(r){ return r.json(); })
+    .then(function(d){ toast(d.ok ? done : d.error || 'Not changed'); if(!d.ok){ outDrawn = ''; paintOutside(); } },
+          function(){ toast('Not changed - Hexcast did not answer'); outDrawn = ''; paintOutside(); });
+}
+
 function render(){
   $('on').checked = !!DRAFT.on;
+  $('tell').checked = !!DRAFT.tell;
+  ['say_followers', 'say_others'].forEach(function(k){ if($(k).value !== DRAFT[k]) $(k).value = DRAFT[k]; });
   KINDS.forEach(function(kind){
     var html = '', idx = rowsOf(kind);
     if(PICKED[kind] && idx.length > 1){
@@ -489,6 +571,8 @@ function paintStatus(){
   });
   paintPicker();
   paintNotes();
+  paintTell();
+  paintOutside();
   paintRecent();
 }
 
@@ -512,7 +596,7 @@ function paintRecent(){
   $('recent').innerHTML = rows.length ? rows.map(function(e){
     var what = e.what + (showCh && e.channel ? '  #' + e.channel : '');
     var did = [e.clip ? 'played ' + e.clip : '', e.said ? 'said it in chat' : ''].filter(function(x){ return x; }).join(' + ');
-    var res = e.result === 'played' ? did + (e.note ? ' (' + e.note + ')' : '') : e.result === 'failed' ? (e.clip ? e.clip + ': ' : '') + e.note : e.note;
+    var res = e.result === 'played' ? did + (e.note ? ' (' + e.note + ')' : '') : e.result === 'failed' ? (e.clip ? e.clip + ': ' : '') + e.note : e.note + (e.said ? ' - told them in chat' : '');
     return '<div class="ev"><span class="t">' + esc(clock(e.ts)) + '</span><span title="' + esc(e.kind) + '">' + (icon[e.kind] || '') + '</span>'
       + '<span>' + esc(what) + '</span><span class="who">' + esc(e.user) + '</span>'
       + '<span class="res ' + esc(e.result) + '">' + esc(res) + '</span></div>';
@@ -542,7 +626,7 @@ function load(){
 function save(){
   document.querySelectorAll('.tr').forEach(readRow);
   DRAFT.on = $('on').checked;
-  var body = {on: DRAFT.on, triggers: cleanRows(DRAFT.triggers)};
+  var body = settings(DRAFT);
   var unfinished = body.triggers.filter(function(t){
     return (!t.clips.length && !t.message && !t.throw) || (t.kind === 'redeem' && !t.reward && !t.reward_id) || (t.kind === 'command' && !t.command.trim());
   }).length;
@@ -574,11 +658,17 @@ function test(t, b){
 document.addEventListener('input', function(e){
   var card = e.target.closest('.tr');
   if(card){ readRow(card); paintStatus(); }
+  if(e.target.id === 'say_followers' || e.target.id === 'say_others') DRAFT[e.target.id] = e.target.value;
   markDirty();
 });
 document.addEventListener('change', function(e){
   var card = e.target.closest('.tr');
-  if(e.target.id === 'on') DRAFT.on = e.target.checked;
+  if(e.target.id === 'on' || e.target.id === 'tell') DRAFT[e.target.id] = e.target.checked;
+  if(e.target.classList.contains('o-who')){
+    var cmd = e.target.closest('.out').dataset.cmd;
+    setOutside({command: cmd, who: e.target.value}, cmd + ': ' + e.target.selectedOptions[0].textContent);
+    return;
+  }
   if(e.target.classList.contains('pick-sel')){
     var kind = e.target.dataset.kind;
     SEL[kind] = +e.target.value; render();
@@ -639,6 +729,11 @@ document.addEventListener('click', function(e){
     DRAFT.triggers.forEach(function(t){ if(t.kind === 'redeem') logins[rewardChannel(t)] = 1; });
     logins[primary()] = 1;
     Object.keys(logins).forEach(function(l){ loadRewards(l, true); });
+    return;
+  }
+  if(b.classList.contains('o-del')){
+    var cmd = b.closest('.out').dataset.cmd;
+    setOutside({command: cmd, remove: true}, cmd + ' is off the list');
     return;
   }
   if(!card) return;

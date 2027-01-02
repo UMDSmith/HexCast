@@ -52,10 +52,29 @@
     only that one is shown, so a long list stays easy to work in. The list is in alphabetical order and notes a row
     that is switched off, not saved yet or needs a look. Every row keeps working whether it is shown or not, and
     <b>Save</b> saves all of them.</p>
-  <p class="hint"><b>Who can use it:</b> everyone; subscribers, VIPs and mods; VIPs and mods; moderators; or only
-    you. <b>Cooldown</b> (30 seconds to begin with) holds the command for everyone after it plays; <b>Same viewer again
+  <p class="hint"><b>Who can use it:</b> everyone; followers, subscribers, VIPs and mods; subscribers, VIPs and mods;
+    VIPs and mods; moderators; or only you. <b>Cooldown</b> (30 seconds to begin with) holds the command for everyone after it plays; <b>Same viewer again
     after</b> holds it for the viewer who used it (0 = off). You, the broadcaster, are never held up, so you can test
-    on stream. A command that is on cooldown or not allowed does nothing in chat - the Recent list says why.</p>
+    on stream. A command that is on cooldown does nothing in chat - the Recent list says why.</p>
+  <p class="hint"><b>Followers commands</b> need a sign-in in the Twitch connection box, as your channel or as one of its
+    moderators: Twitch tells only them who follows. Somebody who follows just now can use the command right away. When
+    Twitch cannot say who follows, everybody can use the command and the row says so.</p>
+  <p class="hint"><b>Told in chat.</b> A viewer who types a command that is not for them gets a line in chat, once every 2
+    minutes at most. Below the commands you can change the two lines or switch this off; the boxes show as soon as a
+    command has a limit. It needs a sign-in, like every line in chat. A command that is only for you stays silent.</p>
+
+  <h3>Commands of your bot</h3>
+  <p class="hint">Do you have a bot with commands of its own? It can ask Hexcast who may use them. Its commands then show in
+    the tab under <b>Commands of your bot</b>, where you choose who each one is for. Without such a bot the box is not
+    there.</p>
+  <table class="api">
+    <tr><td>POST /redeems/api/may</td><td>when somebody uses a command: <code>{"command":"shame","id":"123","name":"Ann","flags":{"sub":false,"vip":false,"mod":false}}</code>
+      gives <code>{"ok":true}</code> or <code>{"ok":false,"told":true}</code> (<code>told</code>: Hexcast just said the line
+      in chat). <code>id</code> is the viewer's Twitch user id</td></tr>
+    <tr><td>POST /redeems/api/hello</td><td>when the bot starts, to list a command: <code>{"command":"shame","what":"the wall","by":"My bot","who":"followers"}</code>.
+      <code>who</code> only counts the first time, after that the tab decides</td></tr>
+    <tr><td>WS /redeems/ws</td><td>the same two: <code>{"cmd":"may","command":"shame","id":"123","name":"Ann","rid":1}</code></td></tr>
+  </table>
 
   <h3>Bits</h3>
   <p class="hint">A cheer of at least the amount plays the sound. With several amounts the biggest one the cheer
@@ -124,5 +143,11 @@
     Twitch dropped the line and says why (a blocked term, the same line twice in a row).</p>
   <p class="hint"><b>A command does nothing.</b> It has to be the first word of the line. Check <b>Who can use it</b> and
     the cooldowns (Recent says which one held it).</p>
+  <p class="hint"><b>"everybody can use it for now".</b> Hexcast cannot see who follows, and the row says why: nobody is
+    signed in, the account was signed in before the permission existed (connect it again), it is not a moderator of
+    your channel, or Twitch did not answer.</p>
+
+  <p class="hint">Command permissions (followers commands, the line in chat, the check for bots) made by
+    <a href="https://www.twitch.tv/jocteev" target="_blank" rel="noopener">JocTeev</a> and shared with Hexcast.</p>
 </div>
 </section>

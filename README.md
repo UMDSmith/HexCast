@@ -49,7 +49,7 @@ self-contained, with its own overlay and settings panel, and gets its own tab in
 the top bar once installed. Add as many or as few as you like; none of them
 changes how the soundboard behaves, and a plugin you never install costs you
 nothing — not even its Python packages. **Games** goes one level further: each
-game (Roulette, Craps, Russian Roulette, Trivia, Hexfall, Soul Climb, Blackjack, Hellhound Derby) is its own add-on, installed from
+game (Roulette, Craps, Russian Roulette, Trivia, Hexfall, Soul Climb, Blackjack, Hellhound Derby, Slot Machine) is its own add-on, installed from
 the **+** inside the Games tab. See [docs/plugins.md](docs/plugins.md).
 
 Everything runs on your own machine and streams to OBS over your LAN.
@@ -197,11 +197,12 @@ tab shows the same box, so you set Twitch up once.
 your soundboard clips - straight from Twitch, for streamers with **no bot or AI in
 between**. A row can also answer in chat: `!discord` posts your Discord address,
 `!uptime` how long you have been live. Pick a reward (from your channel's real list), a command or a bits
-amount and the sound it plays, the line it says, or both; commands get who-may-use-it and cooldowns, a row
+amount and the sound it plays, the line it says, or both; commands get who-may-use-it (everyone, followers,
+subscribers, VIPs, mods) and cooldowns, and a viewer a command is not for is told so in chat. A row
 can hold several sounds (one plays at random), and a Recent list says what played
-and why something did not. Commands and bits need only your channel name; redeems
+and why something did not. A bot with commands of its own can ask who may use them (`POST /redeems/api/may`). Commands and bits need only your channel name; redeems
 need a sign-in as the channel, and a line said in chat needs a sign-in too. The sounds play on the soundboard overlay (`/overlay`).
-See [docs/bot_free_redeems.md](docs/bot_free_redeems.md).
+Command permissions by [JocTeev](https://www.twitch.tv/jocteev). See [docs/bot_free_redeems.md](docs/bot_free_redeems.md).
 
 ### ⏲️ Chat Timers *(plugin)*
 
@@ -390,8 +391,12 @@ the Games panel and placed with the same **Edit Mode** as the soundboard:
   **winner** by its race number. The odds come from each hound's form (a hot
   streak pays less), and the race is chaos: tumbles, bites, slime, flaming arses,
   junk from the crowd, trash talk and photo finishes. See [docs/derby.md](docs/derby.md).
+- **Slot Machine** — three reels, five win lines, and **your own pictures** on them:
+  drop in images, whole PNGtuber folders or your avatars. Everybody who bets rides
+  the same roll; the winner talks (its own voice clips, or your bot's voice). Six
+  themes, own colors, odds and payouts worked out for you. See [docs/slots.md](docs/slots.md).
 
-All the round games (Russian Roulette, Trivia, Hexfall, Soul Climb, Blackjack, Hellhound Derby) are placed and styled in the same **Edit Mode** editor as
+All the round games (Russian Roulette, Trivia, Hexfall, Soul Climb, Blackjack, Hellhound Derby, Slot Machine) are placed and styled in the same **Edit Mode** editor as
 roulette and craps (sample game, ▶ Preview, **Test in OBS**), and carry your
 branding, not ours: the title (`title`: "Russian Roulette" / "TRIVIA") and
 trivia's name for your own questions (`lore_label`: "Channel Lore") are
@@ -410,7 +415,7 @@ response until it lands. **Launch/landing clips play on the base soundboard
 overlay (`/overlay`)** — keep both browser sources in your scene. See
 [docs/games.md](docs/games.md), [docs/craps.md](docs/craps.md),
 [docs/russian_roulette.md](docs/russian_roulette.md), [docs/trivia.md](docs/trivia.md),
-[docs/hexfall.md](docs/hexfall.md), [docs/climb.md](docs/climb.md), [docs/blackjack.md](docs/blackjack.md) and [docs/derby.md](docs/derby.md).
+[docs/hexfall.md](docs/hexfall.md), [docs/climb.md](docs/climb.md), [docs/blackjack.md](docs/blackjack.md), [docs/derby.md](docs/derby.md) and [docs/slots.md](docs/slots.md).
 Every bet in every game is against the bank (the bot), paid through the same
 ledger; Hexcast never reads chat — your bot turns chat commands into API calls,
 so any AI vtuber's bot can run them.
@@ -631,7 +636,7 @@ installs its own Python packages, so nothing is downloaded for a plugin you don'
 ```bash
 python hexcast.py plugins list
 python hexcast.py plugins install twitch music discord
-python hexcast.py plugins install games games_roulette games_craps games_russian games_trivia games_hexfall games_climb games_blackjack games_derby
+python hexcast.py plugins install games games_roulette games_craps games_russian games_trivia games_hexfall games_climb games_blackjack games_derby games_slots
 python hexcast.py plugins install --all
 ```
 
@@ -888,7 +893,7 @@ GET|POST /games/api/russian/stop               → end it: stakes refunded, surv
 GET|POST /games/api/russian/preview            → {overrides, seconds} → Test in OBS: that look on screen for a few seconds (never the game)
 ```
 
-**Games (Hexfall, Soul Climb, Blackjack, Hellhound Derby)** — round games with the same shape as Russian Roulette's API above
+**Games (Hexfall, Soul Climb, Blackjack, Hellhound Derby, Slot Machine)** — round games with the same shape as Russian Roulette's API above
 (`/start`, `/bet`, `/remove`, `/next`, `/stop`, `/preview`, `/table`, `/user/{name}`, `/ledger`, `/history`, `/bets`):
 
 ```
@@ -899,6 +904,9 @@ GET|POST /games/api/blackjack/action           → {user, action: hit|stand|doub
 GET  /games/api/blackjack/seats                → who sits where, their cards, chips and the queue
 GET|POST /games/api/derby/bet                  → {user, amount, number} → debits; paid the hound's multiplier if it wins
 GET  /games/api/derby/form                     → the form book the odds come from (races, wins, streaks) · POST /form/clear
+GET|POST /games/api/slots/bet                  → {user, amount} → debits; the first bet starts the machine, paid amount × the picture's payout per line (/pull rolls now)
+POST /games/api/slots/voice                    → the winner's voice while the reels turn: audio file, url or base64, + text (STATE game.roll.say says who wins and what)
+GET|POST /games/api/slots/symbols              → the pictures on the reels, their odds, payouts, lines and voices · POST /upload adds a file
 ```
 
 **Games (Trivia)** — bet before each question, answer, ride or cash out:
@@ -1057,7 +1065,7 @@ hexcast/
 ├── static/                    # the core's web files: control panel, top bar, the + store page, settings, memory, help
 ├── catalog/                   # every plugin that ships with Hexcast — what the + tab installs from
 │   ├── twitch/  twitch_core/  bot_free_redeems/  chat_timers/  giveaways/  music/  avatar/  discord/  clips/  countdown/  ticker/  chips/  ytdlp/
-│   └── games/  games_roulette/  games_craps/  games_russian/  games_trivia/  games_hexfall/  games_climb/  games_blackjack/  games_derby/
+│   └── games/  games_roulette/  games_craps/  games_russian/  games_trivia/  games_hexfall/  games_climb/  games_blackjack/  games_derby/  games_slots/
 │                              #   each: plugin.json, its Python, static/ (panel + overlay), help.html, requirements.txt
 ├── plugins/                   # the plugins you installed (a copy of their catalog folder; gitignored)
 ├── docs/                      # plugins.md + one doc per plugin: twitch, music, avatar, discord, clips, countdown, games, craps, ticker, chips …
@@ -1096,7 +1104,7 @@ only marks that the clips from before that existed have been given their old def
 - **Repository & downloads:** <https://github.com/UMDSmith/hexcast>
 - **Plugins:** [how plugins work & how to write one](docs/plugins.md)
 - **Start here:** [the easy setup, and what to install first](docs/getting_started.md)
-- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md) · [Captions](docs/captions.md) · [OBS Link](docs/obs_link.md) · [Pictures](docs/pictures.md) · [Net Dive](docs/net_dive.md) · [Live Now](docs/live_now.md) · [mar.io Collab](docs/mario_collab.md)
+- **Plugin docs:** [Twitch](docs/twitch.md) · [Bot-Free Redeems](docs/bot_free_redeems.md) · [Chat Timers](docs/chat_timers.md) · [Giveaways](docs/giveaways.md) · [Music](docs/music.md) · [Discord](docs/discord.md) · [Clips](docs/clips.md) · [Countdown](docs/countdown.md) · [Games & Roulette](docs/games.md) · [Craps](docs/craps.md) · [Russian Roulette](docs/russian_roulette.md) · [Trivia](docs/trivia.md) · [Hexfall](docs/hexfall.md) · [Soul Climb](docs/climb.md) · [Blackjack](docs/blackjack.md) · [Hellhound Derby](docs/derby.md) · [Slot Machine](docs/slots.md) · [Ticker](docs/ticker.md) · [Chips](docs/chips.md) · [Throw](docs/throw.md) · [Captions](docs/captions.md) · [OBS Link](docs/obs_link.md) · [Pictures](docs/pictures.md) · [Net Dive](docs/net_dive.md) · [Live Now](docs/live_now.md) · [mar.io Collab](docs/mario_collab.md)
 - **License:** MIT — see [LICENSE](LICENSE)
 
 <p align="center">

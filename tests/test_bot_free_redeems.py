@@ -446,6 +446,256 @@ def test_the_reward_list_comes_from_twitch(world, rd, monkeypatch):
     assert "own account" in c.get("/redeems/api/rewards").json()["error"]
 
 
+# ---------------------------------------------------------------- who may use a command: followers, and the line in chat
+
+SEES_FOLLOWERS = CHATTY + ["moderator:read:followers"]
+
+
+@pytest.fixture
+def fans(rd, monkeypatch):
+    """Twitch's follower list, faked: fans.of[channel] = the user ids, fans.asked what was asked, fans.down an error."""
+    f = types.SimpleNamespace(of={}, asked=[], down=None, slow=0)
+
+    async def followed_at(uid, channel=""):
+        f.asked.append((channel, uid))
+        if f.slow:
+            await asyncio.sleep(f.slow)
+        if f.down:
+            raise f.down
+        return 1.0 if uid in f.of.get(channel, ()) else None
+    monkeypatch.setattr(rd.tc, "followed_at", followed_at)
+    watch(rd.tc, scopes=SEES_FOLLOWERS)
+    return f
+
+
+def line(text, who="ann", uid="5", mid="", bits=0, **flags):
+    return {"id": mid, "text": text, "bits": bits, "user": {"id": uid, "login": who, "name": who.title()}, "flags": flags, "badges": []}
+
+
+def types_(rd, *msgs, channel="hexacore_ai"):
+    """Chat lines one after the other, then whatever waits for Twitch's answer runs to its end."""
+    async def go():
+        for m in msgs:
+            await rd.on_chat(m, rd.tc.STATE.channel(channel))
+        while rd.JOBS:
+            await asyncio.gather(*rd.JOBS)
+    run(go())
+
+
+def test_a_followers_command(rd, fans):
+    rows(rd, {"kind": "command", "command": "!horn", "who": "followers", "clips": ["airhorn"], "cooldown": 0})
+    fans.of["hexacore_ai"] = {"7"}
+    types_(rd, line("!horn"))
+    assert rd.board.played == [] and last(rd)["note"] == "only followers can use it" and last(rd)["said"]
+    assert rd.said == [("hexacore_ai", "@Ann that one is for followers. Hit follow and try it again, it works right away!")]
+    types_(rd, line("!horn", who="fan", uid="7"))
+    assert rd.board.played == ["airhorn"]
+    asked = len(fans.asked)
+    types_(rd, line("!horn", who="sub", uid="8", sub=True), line("!horn", who="vip", uid="9", vip=True),
+           line("!horn", who="mod", uid="10", mod=True), line("!horn", who="hexacore_ai", uid="11"))
+    assert len(rd.board.played) == 5 and len(fans.asked) == asked            # they need not follow, and Twitch is not asked
+    ch = rd.tc.STATE.channel("hexacore_ai")
+    run(rd.on_event("channel.follow", {"user_id": "5"}, "e1", ch))           # Ann follows: it works right away
+    types_(rd, line("!horn"))
+    assert len(rd.board.played) == 6
+
+
+def test_who_follows_is_remembered_and_a_no_is_asked_again_soon(rd, fans):
+    rows(rd, {"kind": "command", "command": "!horn", "who": "followers", "clips": ["airhorn"], "cooldown": 0})
+    types_(rd, line("!horn"))
+    types_(rd, line("!horn"))
+    assert len(fans.asked) == 1
+    fans.of["hexacore_ai"] = {"5"}
+    rd.clock.now += rd.NOT_FOR + 1
+    types_(rd, line("!horn"))
+    rd.clock.now += rd.FOLLOWS_FOR - 1
+    types_(rd, line("!horn"))
+    assert rd.board.played == ["airhorn"] * 2 and len(fans.asked) == 2
+
+
+def test_the_channel_it_was_typed_in_counts(rd, fans):
+    watch(rd.tc, ({"login": "hexacore_ai"}, {"login": "second_one"}), scopes=SEES_FOLLOWERS)
+    rows(rd, {"kind": "command", "command": "!horn", "who": "followers", "clips": ["airhorn"], "cooldown": 0, "channel": "all"})
+    fans.of["second_one"] = {"5"}
+    types_(rd, line("!horn"), channel="second_one")
+    assert rd.board.played == ["airhorn"] and rd.said == []
+    types_(rd, line("!horn", who="bob", uid="6"), channel="second_one")
+    assert [c for c, _ in rd.said] == ["second_one"] and {c for c, _ in fans.asked} == {"second_one"}
+
+
+def test_without_an_answer_from_twitch_everybody_may_and_the_row_says_so(world, rd, fans, monkeypatch):
+    t = rows(rd, {"kind": "command", "command": "!horn", "who": "followers", "clips": ["airhorn"], "cooldown": 0})[0]
+    c = TestClient(world.app)
+
+    def says():
+        return c.get("/redeems/api/status").json()["triggers"][0]["problem"]
+    assert says() == ""
+    fans.down = rd.tc.TwitchError("Twitch would not say who follows (503)")
+    types_(rd, line("!horn"))
+    assert rd.board.played == ["airhorn"] and "everybody can use it" in says() and "503" in says()
+    fans.down = None
+    types_(rd, line("!horn", who="bob", uid="6"))
+    assert rd.board.played == ["airhorn"] and says() == ""                   # back: the limit holds again
+    monkeypatch.setattr(rd, "ASK_MAX", 0.02)
+    fans.slow = 5
+    types_(rd, line("!horn", who="cat", uid="7"))
+    assert len(rd.board.played) == 2 and "did not answer" in says()
+    # Twitch shows the followers only to the channel and its mods: an empty answer to anybody else means nothing
+    fans.slow, n = 0, len(fans.asked)
+    rd.FOLLOW_ERR.clear()
+    no = ["channel.follow (403 subscription missing proper authorization)"]
+    rd.tc.STATE.channel("hexacore_ai").subs_failed = no
+    types_(rd, line("!horn", who="dan", uid="8"))
+    assert len(rd.board.played) == 3 and len(fans.asked) == n and "connect hexacore_ai again" in says()
+    watch(rd.tc, account="my_bot", scopes=SEES_FOLLOWERS)
+    rd.tc.STATE.channel("hexacore_ai").subs_failed = no
+    assert "make it a moderator of #hexacore_ai" in says()
+    watch(rd.tc, scopes=CHATTY)                                              # a sign-in from before the permission
+    types_(rd, line("!horn", who="eve", uid="9"))
+    assert len(rd.board.played) == 4 and "moderator:read:followers" in says()
+    assert t["who"] == "followers"
+
+
+def test_chat_does_not_wait_for_twitch(rd, fans):
+    rows(rd, {"kind": "command", "command": "!horn", "who": "followers", "clips": ["airhorn"], "cooldown": 0},
+         {"kind": "command", "command": "!bonk", "clips": ["bonk"], "cooldown": 0})
+    fans.of["hexacore_ai"], fans.slow = {"5"}, 0.05
+    types_(rd, line("!horn"), line("!bonk", who="bob", uid="6"))
+    assert rd.board.played == ["bonk", "airhorn"]
+
+
+def test_two_followers_at_once_share_the_cooldown(rd, fans):
+    rows(rd, {"kind": "command", "command": "!horn", "who": "followers", "clips": ["airhorn"], "cooldown": 30})
+    fans.of["hexacore_ai"], fans.slow = {"5", "6"}, 0.02
+    types_(rd, line("!horn"), line("!horn", who="bob", uid="6"))
+    assert rd.board.played == ["airhorn"] and "on cooldown" in last(rd)["note"]
+    n = len(fans.asked)
+    types_(rd, line("!horn", who="cat", uid="7"))                            # on cooldown anyway: nobody is looked up
+    assert len(fans.asked) == n and "on cooldown" in last(rd)["note"] and rd.said == []
+
+
+def test_a_sound_nobody_heard_gives_a_follower_the_cooldown_back(rd, fans):
+    rows(rd, {"kind": "command", "command": "!horn", "who": "followers", "clips": ["airhorn"], "cooldown": 30})
+    fans.of["hexacore_ai"] = {"5"}
+    rd.board.reply = (200, {"delivered": 0})
+    types_(rd, line("!horn"))
+    assert rd.LAST_USED == {} and rd.LAST_BY == {}
+    rd.board.reply = None
+    types_(rd, line("!horn"))
+    assert rd.board.played == ["airhorn"] and len(rd.LAST_USED) == 1
+
+
+def test_the_line_in_chat(rd, fans):
+    rows(rd, {"kind": "command", "command": "!sub", "who": "subs", "clips": ["airhorn"]},
+         {"kind": "command", "command": "!me", "who": "broadcaster", "clips": ["ding"]})
+    types_(rd, line("!sub"))
+    assert rd.said == [("hexacore_ai", "@Ann that one is for subscribers.")]
+    types_(rd, line("!sub"))                                                 # the same viewer: not again for 2 minutes
+    types_(rd, line("!sub", who="bob", uid="6"))                             # somebody else a moment later: not yet
+    assert len(rd.said) == 1 and not last(rd)["said"]
+    rd.clock.now += rd.TELL_ALL
+    types_(rd, line("!sub", who="bob", uid="6"))
+    assert len(rd.said) == 2
+    rd.clock.now += rd.TELL_ONE
+    types_(rd, line("!me"))                                                  # a command that is only the streamer's: a secret
+    assert len(rd.said) == 2 and "only the broadcaster" in last(rd)["note"]
+    rd.CONFIG.update(say_others="{user}: {command} in {channel} is for {who}, {what}")
+    types_(rd, line("@bob !SUB please"))                                     # (a reply: the command, not the name)
+    assert rd.said[-1][1] == "Ann: !sub in hexacore_ai is for subscribers, {what}" and last(rd)["what"] == "!sub"
+    rd.clock.now += rd.TELL_ONE
+    rd.CONFIG["tell"] = False
+    types_(rd, line("!sub"))
+    rd.CONFIG.update(tell=True, on=False)
+    types_(rd, line("!sub"))
+    assert len(rd.said) == 3
+
+
+def test_a_cheer_does_not_get_past_a_limit(rd, fans):
+    rows(rd, {"kind": "command", "command": "!horn", "who": "mods", "clips": ["airhorn"]},
+         {"kind": "bits", "bits": 1, "clips": ["ding"]})
+    types_(rd, line("!horn Cheer1", bits=1))
+    assert rd.board.played == ["ding"]                                       # the bits sound they paid for, and only that
+
+
+def test_the_lines_are_settings(world, rd):
+    c = TestClient(world.app)
+    cfg = c.get("/redeems/api/config").json()
+    assert cfg["tell"] is True and "{user}" in cfg["say_followers"] and "{who}" in cfg["say_others"]
+    cfg = c.post("/redeems/api/config", json={"tell": False, "say_followers": "  follow  first ", "say_others": ""}).json()["config"]
+    assert cfg["tell"] is False and cfg["say_followers"] == "follow first" and cfg["say_others"] == rd.DEFAULT_CONFIG["say_others"]
+    assert c.post("/redeems/api/config", json={"say_others": "x" * 501}).status_code == 400
+    assert rd.load_config() == rd.CONFIG == cfg
+
+
+# ---------------------------------------------------------------- the commands of a bot
+
+NO_FLAGS = {"mod": False, "vip": False, "sub": False}
+
+
+def test_a_bot_asks_who_may_use_its_command(world, rd, fans):
+    c = TestClient(world.app)
+    r = c.post("/redeems/api/hello", json={"command": "Shame", "what": "the wall", "by": "My bot", "who": "followers"}).json()
+    assert r == {"ok": True, "command": "!shame", "who": "followers"}
+    fans.of["hexacore_ai"] = {"7"}
+
+    def may(**more):
+        return c.post("/redeems/api/may", json={"command": "!shame", "flags": NO_FLAGS, **more}).json()
+    assert may(id="5", name="Ann") == {"ok": False, "command": "!shame", "who": "followers", "told": True}
+    assert rd.said[-1][1].startswith("@Ann that one is for followers") and last(rd)["what"] == "!shame"
+    assert may(id="5", name="Ann")["told"] is False                          # told a moment ago
+    assert may(id="7", name="Fan")["ok"] and may(id="5", name="Ann", flags={"sub": True})["ok"]
+    rd.tc.STATE.channel("hexacore_ai").id = "11"
+    assert may(id="11", name="Hexacore_AI")["ok"] and may(id="11", name="ヘクサ")["ok"]      # the streamer, always
+    r = may(name="Ann")
+    assert r["ok"] and "user id" in r["note"]
+    fans.down = rd.tc.TwitchError("no")
+    assert may(id="99", name="Zed")["ok"] and "everybody may" in may(id="99", name="Zed")["note"]
+    assert c.post("/redeems/api/may", json={"id": "5"}).status_code == 400
+    assert c.post("/redeems/api/may", json={"command": "x", "channel": "not_watched"}).status_code == 400
+    assert c.post("/redeems/api/hello", json={"command": "x", "who": "friends"}).status_code == 400
+
+
+def test_the_tab_decides_about_a_bots_command_and_can_take_it_off(world, rd, fans):
+    c = TestClient(world.app)
+    c.post("/redeems/api/hello", json={"command": "shame", "who": "followers"})
+    assert c.post("/redeems/api/outside", json={"command": "!shame", "who": "mods"}).json()["ok"]
+    assert c.post("/redeems/api/hello", json={"command": "shame", "who": "everyone"}).json()["who"] == "mods"
+    s = c.get("/redeems/api/status").json()["outside"]
+    assert [(o["command"], o["who"], o["by"], o["problem"]) for o in s] == [("!shame", "mods", "Another program", "")]
+    c.post("/redeems/api/config", json={"on": True, "triggers": []})         # saving the rows leaves them alone
+    assert len(rd.load_config()["outside"]) == 1
+    assert c.post("/redeems/api/outside", json={"command": "!shame", "remove": True}).json() == {"ok": True, "outside": []}
+    assert c.post("/redeems/api/outside", json={"command": "!shame", "who": "mods"}).status_code == 404
+    assert c.post("/redeems/api/may", json={"command": "!new", "id": "5", "name": "Ann"}).json()["ok"]    # asking adds it too
+    assert [o["command"] for o in rd.CONFIG["outside"]] == ["!new"]
+    for i in range(rd.MAX_OUTSIDE):
+        r = c.post("/redeems/api/hello", json={"command": f"c{i}"})
+    assert r.status_code == 400 and len(rd.CONFIG["outside"]) == rd.MAX_OUTSIDE
+
+
+def test_a_bot_asks_over_the_socket(world, rd, fans):
+    with TestClient(world.app).websocket_connect("/redeems/ws") as ws:
+        def call(**msg):
+            ws.send_json(msg)
+            while (m := ws.receive_json())["type"] != "result":
+                pass
+            return m
+        assert ws.receive_json()["type"] == "status"
+        assert call(cmd="hello", command="shame", who="followers", rid=1) == {
+            "type": "result", "cmd": "hello", "ok": True, "command": "!shame", "who": "followers", "rid": 1}
+        r = call(cmd="may", command="shame", id="5", name="Ann", flags=NO_FLAGS, rid="b")
+        assert r["ok"] is False and r["rid"] == "b"
+        assert "one of hello, may" in call(cmd="draw")["error"] and not call(cmd="may")["ok"]
+        ws.send_text("nonsense")
+        assert ws.receive_json()["error"] == "not JSON"
+
+
+def test_the_tab_credits_jocteev(world, rd):
+    page = TestClient(world.app).get("/redeems").text
+    assert "https://www.twitch.tv/jocteev" in page.split('id="recent"')[1].split("</main>")[0]     # at the bottom
+    assert "jocteev" in (STATIC.parent / "help.html").read_text(encoding="utf-8")
+
+
 def test_the_tab_and_its_dot(world, rd):
     c = TestClient(world.app)
     page = c.get("/redeems").text

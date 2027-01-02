@@ -98,7 +98,7 @@ keeps working whether it is shown or not, and **Save** saves all of them.
 | Setting | |
 | --- | --- |
 | **Command** | `!airhorn`, or a few on one row: `!airhorn !horn` (up to 5). Capitals do not matter. A word typed without `!` gets one |
-| **Who can use it** | everyone · subscribers, VIPs and mods · VIPs and mods · moderators only · only you (the broadcaster) |
+| **Who can use it** | everyone · followers, subscribers, VIPs and mods · subscribers, VIPs and mods · VIPs and mods · moderators only · only you (the broadcaster). See [Who can use a command](#who-can-use-a-command) |
 | **Cooldown (seconds)** | after it plays, nobody can use it again for this long (30 to begin with; 0 = no cooldown) |
 | **Same viewer again after (seconds)** | the viewer who used it waits this long (0 = off) |
 | **Say in chat** | optional: the command's answer in chat (see [A line in chat](#a-line-in-chat)) |
@@ -106,9 +106,75 @@ keeps working whether it is shown or not, and **Save** saves all of them.
 The command has to be the **first word** of the chat line (`!airhorn lol` plays, `lol !airhorn` does not). A reply
 to someone (`@name !airhorn`) counts too.
 
-You, the broadcaster, are never held up by a cooldown, so you can test on stream. A command that is on cooldown or
-not allowed does nothing in chat. The Recent list says why it did not play. A sound nobody heard (the clip is gone,
+You, the broadcaster, are never held up by a cooldown, so you can test on stream. A command that is on cooldown does
+nothing in chat. The Recent list says why it did not play. A sound nobody heard (the clip is gone,
 the overlay is closed) does not start the cooldown, unless the row's chat line went out.
+
+## Who can use a command
+
+Each choice also lets in everybody after it: everyone, followers, subscribers, VIPs, moderators, you. You can always
+use everything.
+
+**Followers.** Twitch tells only the channel itself and its moderators who follows, so this needs a sign-in in the
+Twitch connection box as your channel, or as an account that moderates it (the scope is `moderator:read:followers`,
+asked for at sign-in). The check is for the channel where the command was typed. Somebody who follows just now can use
+the command right away; somebody who stops following can use it for up to half an hour more. When Twitch cannot say who
+follows (no sign-in, no permission, no answer), **everybody can use the command** and its row says so, so a hiccup at
+Twitch never locks your viewers out.
+
+**Told in chat.** A viewer who types a command that is not for them gets a line in chat. The boxes for it are below the
+commands, as soon as a command has a limit:
+
+| Setting | |
+| --- | --- |
+| **Tell a viewer in chat when a command is not for them** | the switch (on to begin with) |
+| **For a followers command** | `@{user} that one is for followers. Hit follow and try it again, it works right away!` |
+| **For a subscriber, VIP or mod command** | `@{user} that one is for {who}.` |
+
+`{user}`, `{command}`, `{channel}` and `{who}` (subscribers, VIPs or moderators) are filled in. The same viewer is told
+once every 2 minutes at most, and a channel gets at most one such line every 6 seconds. It needs a sign-in, like every
+line in chat. A command that is only for you says nothing, so nobody learns about it.
+
+Channel point rewards cannot be limited here: Twitch has taken the points by then. A reward has its own limits on
+Twitch.
+
+## Commands of your bot
+
+A bot (or any other program) that answers commands of its own can ask Hexcast who may use them. They show in the tab
+under **Commands of your bot**, where you choose who each one is for; a change counts right away. Without such a bot
+the box is not there.
+
+**When somebody uses a command**, ask:
+
+```
+POST /redeems/api/may
+{"command": "shame", "id": "123456", "name": "Ann", "flags": {"sub": false, "vip": false, "mod": false}}
+```
+
+| Answer | |
+| --- | --- |
+| `{"ok": true, "command": "!shame", "who": "followers", "told": false}` | they may |
+| `{"ok": false, "command": "!shame", "who": "followers", "told": true}` | they may not. `told`: Hexcast just said the line in chat; with `false` it did not (said not long ago, or switched off) |
+| `{"ok": true, ..., "note": "..."}` | they may, because Hexcast could not check: the note says why |
+
+- `id` is the viewer's Twitch **user id**. Without it nobody can be looked up as a follower.
+- `flags` come from the badges in chat. Leave out what is false. The streamer is recognised by the id or the name.
+- `channel` (optional) is the channel it happened in; left out, it is your primary channel.
+- A command Hexcast does not know yet gets its place in the tab, for everyone.
+
+**When the bot starts**, it can list its commands, with who they are for to begin with:
+
+```
+POST /redeems/api/hello
+{"command": "shame", "what": "the wall of shame", "by": "My bot", "who": "followers"}
+```
+
+`who` is `everyone`, `followers`, `subs`, `vips`, `mods` or `broadcaster`. It only counts the first time: after that the
+tab decides. **×** in the tab takes a command off the list; if the bot asks about it again, it comes back.
+
+Both work over the socket `/redeems/ws` too: `{"cmd": "may", "command": "shame", "id": "123456", "name": "Ann", "rid": 1}`
+is answered with `{"type": "result", "cmd": "may", "rid": 1, "ok": true, ...}`. The same socket sends the tab's
+`{"type": "status"}` messages; skip those.
 
 ## Bits
 
@@ -190,7 +256,7 @@ what happened. It is **played** (and which sound) and/or **said it in chat**, or
 
 - no sound set for this reward
 - on cooldown (and how long is left), or the same viewer has to wait
-- only subscribers / VIPs / moderators / the broadcaster can use it
+- only followers / subscribers / VIPs / moderators / the broadcaster can use it (and whether they were told in chat)
 - less than the smallest bits sound
 - the clip is not on the Soundboard
 - the clip is still in its Soundboard cooldown
@@ -264,8 +330,18 @@ AutoMod settings, the same line sent twice in a row, followers-only chat for an 
 
 **"not on the Soundboard".** The clip was renamed or deleted on the Soundboard. Pick it again in the row.
 
+**"everybody can use it for now, Hexcast cannot see who follows".** The row of a followers command, when its limit does
+not hold at the moment. It says why: nobody is signed in, the account was signed in before Hexcast asked for
+`moderator:read:followers` (press **Connect a Twitch account** again as that user), the account is not a moderator of
+your channel, or Twitch did not answer.
+
 **The reward list says Affiliate or Partner.** Twitch has channel points only for those channels. Chat commands and
 bits work for everyone.
 
 **A sound plays twice.** The Twitch tab's redeem or bits alert has a Soundboard clip too, and the Twitch plugin is
 older than 1.3.2. Update it from the **+** tab, or clear the alert's clip.
+
+---
+
+Command permissions (followers commands, the line in chat, the check for bots) made by
+[JocTeev](https://www.twitch.tv/jocteev) and shared with Hexcast.

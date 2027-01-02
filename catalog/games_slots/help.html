@@ -1,0 +1,37 @@
+<section id="slots">
+<div class="card">
+  <h2>Slot Machine <span class="tag">/games#slots</span></h2>
+  <p class="hint">Three reels, five win lines, your own pictures, on the games overlay (<code>/games/overlay</code>, or
+    <code>?game=slots</code>). The first bet opens a short window; then the lever goes down <b>once for everybody</b> who is in,
+    and three alike in a row or diagonal pay each bet &times; the picture's payout, for every line. Bets made while the reels turn
+    are for the next roll. Details: <code>docs/slots.md</code>.</p>
+  <h3>Your pictures</h3>
+  <ol>
+    <li>In the <b>Pictures</b> card press <b>＋ Add pictures</b> or <b>＋ Add a folder</b>, or drop them onto the card. PNGtuber
+      files that say <code>mouth_open</code> / <code>mouth_closed</code> become one picture that talks; a folder of PNGtuber folders
+      adds them all. With the Avatars plugin, <b>＋ From my avatars</b> lists your PNGtubers
+      and models to pick from, and the PNGtubers of a folder.</li>
+    <li><b>The order is the rarity.</b> The top one comes up most and pays least, the bottom one is the jackpot: drag by the grip.
+      Odds and payouts are worked out for you; untick that to type your own.</li>
+    <li>Click a picture to frame it, give it lines to say and voice clips. <b>▶</b> plays a test roll that it wins; no coins move.</li>
+  </ol>
+  <p class="hint">Pictures are stored at 384 pixels at most, so the reels stay smooth. Themes, and
+    <b>✎ Position, size &amp; colors</b>, are under the live preview.</p>
+  <h3>The winner's voice from your bot</h3>
+  <p class="hint">From the start of the spin the STATE says who wins and what the bubble says (<code>game.roll.say</code>). A bot with
+    text-to-speech sends the audio to <code>/voice</code> while the reels turn; it plays when they stop.</p>
+  <table class="api">
+    <tr><td>GET|POST /games/api/slots/bet</td><td><code>{user, amount}</code> → <code>debits</code>, <code>rolls_in_ms</code>, <code>next</code> (true: for the roll after this one); the first bet starts the machine, betting again adds</td></tr>
+    <tr><td>GET|POST /games/api/slots/remove</td><td><code>{user}</code> — take the bet back before its roll (<code>refund</code>)</td></tr>
+    <tr><td>GET|POST /games/api/slots/pull</td><td>roll now instead of waiting (alias <code>/next</code>)</td></tr>
+    <tr><td>POST /games/api/slots/voice</td><td>the winner's voice: file field <code>audio</code>, raw audio, <code>{url}</code> or <code>{audio_b64}</code>, plus <code>text</code></td></tr>
+    <tr><td>GET|POST /games/api/slots/test</td><td><code>{symbol, lines}</code> — a roll for show, nothing in the ledger; <code>symbol</code> picks who wins</td></tr>
+    <tr><td>GET|POST /games/api/slots/symbols</td><td>the pictures, in order; <code>POST /symbols/{id}</code> changes some fields of one (<code>{"on": false}</code>); <code>POST /upload</code> stores a picture or a sound</td></tr>
+    <tr><td>GET /games/api/slots/table · user/{name} · ledger · history · bets</td><td>the STATE · one player · this game's ledger events (<code>payout</code> credits) · the last rolls + stats · every payout with its exact odds</td></tr>
+    <tr><td>GET|POST /games/api/slots/stop</td><td>reels already turning count, open bets are refunded</td></tr>
+  </table>
+  <pre>curl "http://localhost:4747/games/api/slots/bet?user=alice&amp;amount=100"
+curl -X POST http://localhost:4747/games/api/slots/voice -F audio=@elmo.mp3 -F text="Elmo loves your money"
+curl "http://localhost:4747/games/api/slots/bets"</pre>
+</div>
+</section>
