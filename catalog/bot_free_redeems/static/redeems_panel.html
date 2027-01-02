@@ -63,6 +63,7 @@
   .tr-btns{gap:6px}
   .tr-btns .r-del{padding:9px 12px}
   .tr-more{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-top:12px;align-items:end}
+  @media (min-width:821px){ .tr-more .wide{grid-column:span 2} }
   .clips{display:flex;flex-direction:column;gap:6px}
   .clip{display:flex;gap:6px;align-items:center}
   .clip button{padding:7px 10px}
@@ -95,7 +96,7 @@
   /* what chat hears, and the commands of other programs */
   .tell{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
   .tell-lines{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:12px}
-  .tell .hint{margin:10px 0 0}
+  .tell p.hint{margin:10px 0 0}
   .tell .warnline{margin:12px 0 0}
   .out{display:grid;grid-template-columns:minmax(150px,1fr) minmax(220px,300px) auto;gap:12px;align-items:center;
        border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:8px;background:#0d0d12}
@@ -398,7 +399,7 @@ function rowHtml(t, i){
   else if(t.kind === 'command') trigger = '<label class="f">Command<input class="r-command" value="' + esc(t.command) + '" placeholder="!airhorn" maxlength="200"></label>';
   else trigger = '<label class="f">At least (bits)<input type="number" class="r-bits" min="1" max="1000000" value="' + esc(t.bits) + '"></label>';
   if(t.kind === 'command'){
-    more += '<label class="f">Who can use it<select class="r-who">' + whoOptions(t.who) + '</select></label>';
+    more += '<label class="f wide">Who can use it<select class="r-who">' + whoOptions(t.who) + '</select></label>';
     more += '<label class="f">Cooldown (seconds)<input type="number" class="r-cooldown" min="0" max="86400" value="' + esc(t.cooldown) + '"></label>';
     more += '<label class="f">Same viewer again after (seconds)<input type="number" class="r-ucooldown" min="0" max="86400" value="' + esc(t.user_cooldown) + '"></label>';
   }
